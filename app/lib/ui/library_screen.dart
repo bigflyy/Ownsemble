@@ -10,6 +10,7 @@ import '../library/play_stats.dart';
 import '../library/song_filter.dart';
 import '../library/song_version.dart';
 import '../library/track.dart';
+import '../karaoke/karaoke_exports.dart';
 import '../lyrics/lyrics_controller.dart';
 import '../lyrics/lyrics_edit.dart' show editedSource;
 import '../lyrics/heard_lyrics.dart' show heardSource;
@@ -39,6 +40,8 @@ import 'filter_bar.dart';
 import 'for_you.dart';
 import 'for_you_page.dart';
 import 'hear_words_ui.dart';
+import 'karaoke_dialog.dart';
+import 'karaoke_status.dart';
 import 'library_controller.dart';
 import 'lyrics_choices_page.dart';
 import 'lyrics_edit_page.dart';
@@ -139,6 +142,7 @@ class LibraryScreen extends StatefulWidget {
     this.lyrics,
     this.lyricsFitter,
     this.lyricsHearer,
+    this.karaoke,
     this._settings,
   });
 
@@ -182,6 +186,9 @@ class LibraryScreen extends StatefulWidget {
 
   /// "Hear the words" (plan 10 I2f), for songs no source has lyrics for.
   final LyricsHearer? lyricsHearer;
+
+  /// Karaoke video exports (plan 11); no Karaoke video button when null.
+  final KaraokeExports? karaoke;
 
   final ShellSettings? _settings;
 
@@ -793,6 +800,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         playlist.editable &&
         entryKey != null &&
         playlists!.apiOfSource(playlistRef!.link!.sourceId) != null;
+    // Karaoke video (plan 11 D2): for the song the Lyrics place shows (the
+    // playing one), whose lines, fit and offset the video uses.
+    final karaokeHere =
+        widget.karaoke != null &&
+        inLibrary &&
+        widget.lyrics?.shownKey != null &&
+        widget.lyrics?.track?.id == track.id;
     final choice = await showMenu<Object>(
       context: context,
       position: RelativeRect.fromLTRB(
@@ -853,9 +867,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         if (track.hasCover ||
             (storage != null && inLibrary) ||
+            karaokeHere ||
             inStack ||
             inMadePlaylist)
           const PopupMenuDivider(),
+        if (karaokeHere)
+          const PopupMenuItem(
+            key: ValueKey('menu-karaoke'),
+            value: 'karaoke',
+            child: Text('Karaoke video...'),
+          ),
         if (track.hasCover)
           const PopupMenuItem(
             key: ValueKey('menu-view-cover'),
@@ -921,6 +942,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
       case 'remove':
         widget.playback.removeDownload(track);
+      case 'karaoke':
+        await exportShownKaraoke(
+          context,
+          lyrics: widget.lyrics!,
+          exports: widget.karaoke!,
+          hearer: widget.lyricsHearer,
+          onChangeLyrics: library.openLyricsChoices,
+        );
       case 'favorite':
         collections!.setFavorite(track, true);
       case 'unfavorite':
@@ -1018,6 +1047,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         lyricsButton: _lyricsButton(),
                         moreItems: _playerMore,
                       ),
+                    if (widget.karaoke case final karaoke?)
+                      KaraokeStatusRow(exports: karaoke),
                     if (widget.sync case final sync?)
                       SyncStatusBar(
                         sync: sync,
@@ -1322,6 +1353,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           HearHeadingButton(
                             hearer: widget.lyricsHearer!,
                             compact: listWidth < lyricsHeadingWordsWidth,
+                          ),
+                        // Not in the smallest window, where the heading
+                        // has no room left: the playing song's menu has it.
+                        if (view.kind == ViewKind.lyrics &&
+                            widget.lyrics != null &&
+                            widget.karaoke != null &&
+                            listWidth >= karaokeHeadingMinWidth)
+                          KaraokeHeadingButton(
+                            lyrics: widget.lyrics!,
+                            exports: widget.karaoke!,
+                            hearer: widget.lyricsHearer,
+                            compact: listWidth < lyricsHeadingWordsWidth,
+                            onChangeLyrics: library.openLyricsChoices,
                           ),
                         if (view.kind == ViewKind.lyricsEdit && _edit != null)
                           LyricsEditActions(

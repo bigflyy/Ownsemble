@@ -66,7 +66,10 @@ Future<bool> askToDownloadHearModels(
 ///
 /// With [pick] the song is heard in [language] (null: Automatic), which is
 /// kept for the song (plan 10 I2j); without it, in the song's kept pick.
-Future<void> hearShownWords(
+///
+/// Returns what the run came to, null when it did not start (the question
+/// declined, the place moved on).
+Future<HearOutcome?> hearShownWords(
   BuildContext context,
   LyricsHearer hearer, {
   String? forKey,
@@ -76,14 +79,14 @@ Future<void> hearShownWords(
   final messenger = ScaffoldMessenger.of(context);
   final key = forKey ?? hearer.lyrics.shownKey;
   final title = hearer.lyrics.track?.title ?? '';
-  if (hearer.lyrics.shownKey != key) return;
+  if (hearer.lyrics.shownKey != key) return null;
   if (hearer.mustAsk) {
     final agreed = await askToDownloadHearModels(
       context,
       megabytes: hearer.nowMegabytes,
       laterMegabytes: hearer.laterMegabytes,
     );
-    if (!agreed || !context.mounted) return;
+    if (!agreed || !context.mounted) return null;
   }
   final outcome = pick
       ? await hearer.hearShownAs(language, forKey: key)
@@ -122,6 +125,7 @@ Future<void> hearShownWords(
       ..hideCurrentSnackBar()
       ..showSnackBar(bar);
   }
+  return outcome;
 }
 
 /// The run of the song shown: what it does now, a bar, and Stop.

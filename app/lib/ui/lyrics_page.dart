@@ -28,9 +28,14 @@ const lyricsNarrowWidth = 640.0;
 /// Below this width of the place every Lyrics heading button is an icon
 /// (the heading's rule, user 2026-11-25: words for all buttons or none):
 /// with words, Timing, Fit to recording, Hear the words, Edit and Choose
-/// lyrics need about 700 px beside the title (measured in the shots), and
-/// Words / Lines (plan 10 J6) about 100 more.
-const lyricsHeadingWordsWidth = 1000.0;
+/// lyrics need about 700 px beside the title (measured in the shots),
+/// Words / Lines (plan 10 J6) about 100 more, and Karaoke video (plan 11
+/// D2) about 150 more.
+const lyricsHeadingWordsWidth = 1150.0;
+
+/// Below this width of the place the heading has no room for Karaoke video
+/// even as an icon (34 px short at a 480 px window, session 68 shots).
+const karaokeHeadingMinWidth = 480.0;
 
 /// How long a hand scroll stops the lines from following the song.
 const lyricsHandScrollPause = Duration(seconds: 4);

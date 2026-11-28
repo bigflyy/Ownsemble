@@ -7,6 +7,16 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import 'bench/speed_bench.dart';
+import 'karaoke/instrumental_job.dart';
+import 'karaoke/karaoke_audio.dart';
+import 'karaoke/karaoke_background.dart';
+import 'karaoke/karaoke_exporter.dart';
+import 'karaoke/karaoke_exports.dart';
+import 'karaoke/karaoke_files.dart';
+import 'karaoke/karaoke_measure.dart';
+import 'karaoke/karaoke_models.dart';
+import 'karaoke/karaoke_separate.dart';
+import 'karaoke/video_tools.dart';
 import 'library/day_range.dart';
 import 'library/library_store.dart';
 import 'library/search_index.dart';
@@ -40,6 +50,7 @@ import 'ui/collections_controller.dart';
 import 'ui/cover_tile.dart';
 import 'ui/for_you.dart';
 import 'ui/library_controller.dart';
+import 'ui/karaoke_dialog.dart' show readStoredCover;
 import 'ui/library_screen.dart';
 import 'ui/outside_songs.dart';
 import 'ui/playlists.dart';
@@ -636,6 +647,9 @@ Future<void> main(List<String> args) async {
     HearBundle.whisper => whisperBundle,
     HearBundle.gpu => hearGpuBundle,
   };
+  // Plan 11: karaoke video exports, made below; hearing and fitting wait
+  // for them, and they for hearing and fitting (one heavy job at a time).
+  late final KaraokeExports karaoke;
   final hearer = LyricsHearer(
     lyrics: lyrics,
     bundleReady: (bundle) => bundleReady(modelsRoot, bundleOf(bundle)),
@@ -746,14 +760,123 @@ Future<void> main(List<String> args) async {
     saveLanguage: store.saveHearLanguage,
     // One heavy lyrics job at a time (Codex review): a fit or a fit check
     // keeps hearing from starting, and hearing keeps them.
-    busyElsewhere: () => fitter.job == null
-        ? null
-        : 'A fit to the recording is running; hear the words after it.',
+    busyElsewhere: () => fitter.job != null
+        ? 'A fit to the recording is running; hear the words after it.'
+        : karaoke.busy
+        ? 'A karaoke video is being made; hear the words after it.'
+        : null,
     log: logPerf,
   );
-  fitter.busyElsewhere = () => hearer.job == null
-      ? null
-      : 'The words of a song are being heard; fit after it.';
+  fitter.busyElsewhere = () => hearer.job != null
+      ? 'The words of a song are being heard; fit after it.'
+      : karaoke.busy
+      ? 'A karaoke video is being made; fit after it.'
+      : null;
+  // Plan 11 D1-D3: karaoke videos. The video maker (ffmpeg, the public
+  // release video-tools-1) and the voice remover (Inst HQ 4, UVR's
+  // repository) go into the models folder on the first export that needs
+  // them; the voice is taken out on the CPU in the hear helper, a new one
+  // per export, ended after it. Each export has its own job folder under
+  // karaoke-tmp; the next start removes what a closed window left.
+  final karaokeScratch = Directory(p.join(options.dataDir, 'karaoke-tmp'));
+  removeOldKaraokeJobs(karaokeScratch);
+  final karaokeMeasure = KaraokeMeasure();
+  // For checks only: OWNSEMBLE_KARAOKE_OUT puts the videos in that folder
+  // instead of the user's Videos\Ownsemble.
+  final karaokeOut = Platform.environment['OWNSEMBLE_KARAOKE_OUT'];
+  Directory karaokeFolder() => karaokeOut == null || karaokeOut.isEmpty
+      ? karaokeVideosFolder()
+      : Directory(karaokeOut);
+  final exporter = KaraokeExporter(
+    toolReady: () => bundleReady(modelsRoot, videoToolsBundle),
+    downloadTool: (onProgress, stop) => downloadBundle(
+      videoToolsBundle,
+      modelsRoot,
+      freeBytes: () => freeBytesAt(options.dataDir),
+      onProgress: onProgress,
+      stop: stop,
+    ),
+    ffmpegPath: () =>
+        bundleFile(modelsRoot, videoToolsBundle, ffmpegFileName).path,
+    audioOf: audioOf,
+    routeKeyOf: lyrics.routeKeyOf,
+    decode: (audioPath, outPath) =>
+        decodeForKaraoke(p.join(appDir, 'libmpv-2.dll'), audioPath, outPath),
+    background: karaokeBackground,
+    measure: karaokeMeasure.call,
+    scratchRoot: () => karaokeScratch,
+    outputFolder: karaokeFolder,
+    separatorReady: () => bundleReady(modelsRoot, karaokeInstBundle),
+    downloadSeparator: (onProgress, stop) => downloadBundle(
+      karaokeInstBundle,
+      modelsRoot,
+      freeBytes: () => freeBytesAt(options.dataDir),
+      onProgress: onProgress,
+      stop: stop,
+    ),
+    separate: (audioPath, outPath, onProgress, stop) async {
+      final temp = Directory(p.join(p.dirname(outPath), 'separate'))
+        ..createSync(recursive: true);
+      final onnx = p.join(appDir, 'onnxruntime.dll');
+      final JobRunner worker;
+      final Future<void> Function() closeWorker;
+      if (hearInHelper) {
+        final helper = ProcessJobRunner(
+          helperPath: hearHelperPath,
+          onnxRuntimePath: onnx,
+          log: logPerf,
+        );
+        worker = helper;
+        closeWorker = helper.close;
+      } else {
+        final inApp = SttWorker(onnxRuntimePath: onnx, log: logPerf);
+        worker = inApp;
+        closeWorker = inApp.close;
+      }
+      try {
+        await runInstrumental(
+          runner: worker,
+          job: InstrumentalJob(
+            audioPath: audioPath,
+            outPath: outPath,
+            modelPath: bundleFile(
+              modelsRoot,
+              karaokeInstBundle,
+              instHq4FileName,
+            ).path,
+            mpvPath: p.join(appDir, 'libmpv-2.dll'),
+            tempDir: temp.path,
+            threads: sttThreads!,
+          ),
+          onProgress: onProgress,
+          stop: stop,
+        );
+      } finally {
+        await closeWorker();
+      }
+    },
+    freeBytes: () => freeBytesAt(options.dataDir),
+    log: logPerf,
+  );
+  karaoke = KaraokeExports(
+    exporter: exporter,
+    outputFolder: karaokeFolder,
+    toolMegabytes: videoToolsBundle.megabytes,
+    separatorMegabytes: karaokeInstBundle.megabytes,
+    openFolder: showFileInFolder,
+    coverOf: (track) => readStoredCover([
+      ...track.largeCovers,
+      ?track.coverUrl,
+    ], covers.storedPath),
+    isStored: storage.hasFile,
+    busyElsewhere: () => hearer.job != null
+        ? 'the words of a song are being heard'
+        : fitter.job != null
+        ? 'a fit to the recording is running'
+        : null,
+  );
+  hearer.addListener(karaoke.recheck);
+  fitter.addListener(karaoke.recheck);
   // What runs of an earlier start left: their scratch folders, and vocals
   // of runs stopped long ago and never tried again. Before any run can
   // start (no click before the first frame).
@@ -881,6 +1004,7 @@ Future<void> main(List<String> args) async {
       lyrics: lyrics,
       lyricsFitter: fitter,
       lyricsHearer: hearer,
+      karaoke: karaoke,
       settings: settings,
     ),
   );
@@ -1128,6 +1252,7 @@ class OwnsembleApp extends StatelessWidget {
     this.lyrics,
     this.lyricsFitter,
     this.lyricsHearer,
+    this.karaoke,
   });
 
   final CoverStore covers;
@@ -1146,6 +1271,7 @@ class OwnsembleApp extends StatelessWidget {
   final LyricsController? lyrics;
   final LyricsFitter? lyricsFitter;
   final LyricsHearer? lyricsHearer;
+  final KaraokeExports? karaoke;
 
   @override
   Widget build(BuildContext context) {
@@ -1172,6 +1298,7 @@ class OwnsembleApp extends StatelessWidget {
             lyrics: lyrics,
             lyricsFitter: lyricsFitter,
             lyricsHearer: lyricsHearer,
+            karaoke: karaoke,
             settings: settings,
           ),
         ),
