@@ -49,6 +49,26 @@ void main() {
     expect(textOf(sung), endsWith('{\\k300}{\\kf50}one {\\k50}{\\kf100}two'));
   });
 
+  test('whole line: every word lights at the line start', () {
+    final line = LyricLine(
+      'one two',
+      startMs: 10000,
+      endMs: 12000,
+      words: const [WordTime(10000, 10500), WordTime(11000, 12000)],
+    );
+    final script = karaokeScript(
+      lines: KaraokeLines.of([line]),
+      shape: KaraokeShape.landscape,
+      title: 'Title',
+      artist: 'Artist',
+      durationMs: 60000,
+      measure: halfSize,
+      wholeLine: true,
+    );
+    final sung = eventsOf(script, 'Sung').single;
+    expect(textOf(sung), endsWith('{\\k300}{\\k0}one {\\k0}two'));
+  });
+
   test('a line without word times spreads its words by length', () {
     final lines = KaraokeLines.of([
       const LyricLine('aa b', startMs: 0, endMs: 1000),

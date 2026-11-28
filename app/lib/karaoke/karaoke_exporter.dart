@@ -45,6 +45,7 @@ class KaraokeRequest {
     required this.shapes,
     required this.voices,
     this.cover,
+    this.wholeLine = false,
   });
 
   final Track track;
@@ -64,6 +65,9 @@ class KaraokeRequest {
 
   /// The cover file's bytes, any format; null for a plain background.
   final Uint8List? cover;
+
+  /// The sung line lights all at once instead of word by word.
+  final bool wholeLine;
 
   int get videos => shapes.length * voices.length;
 }
@@ -399,8 +403,10 @@ class KaraokeExporter extends ChangeNotifier {
       // Another version chosen meanwhile: the saved file is that version's
       // recording, not the one the lines were timed to.
       if (routeKeyOf(track) != request.key) {
+        // Not tried again as it is: the lines are the old version's.
         return const KaraokeFailed(
           "The song's version changed while it was saved; export it again.",
+          retry: false,
         );
       }
       if (stop.stopped) throw const KaraokeStopped();
@@ -485,6 +491,7 @@ class KaraokeExporter extends ChangeNotifier {
             artist: track.artist,
             durationMs: durationMs,
             measure: measure,
+            wholeLine: request.wholeLine,
           );
           File(p.join(folder.path, renderScriptName))
               .writeAsStringSync(script, flush: true);

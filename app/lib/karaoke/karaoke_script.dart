@@ -294,6 +294,8 @@ List<int> wrapRows(
 
 /// The ASS script of a karaoke video of [lines] in [shape], [durationMs]
 /// long. [measure] gives text widths for breaking long lines into rows.
+/// With [wholeLine] each sung line lights all at once when it starts
+/// (the export dialog's Fill: Whole line) instead of word by word.
 String karaokeScript({
   required KaraokeLines lines,
   required KaraokeShape shape,
@@ -301,6 +303,7 @@ String karaokeScript({
   required String artist,
   required int durationMs,
   required TextWidth measure,
+  bool wholeLine = false,
 }) {
   final out = StringBuffer()
     ..writeln('[Script Info]')
@@ -430,7 +433,8 @@ String karaokeScript({
       from,
       to,
       'Sung',
-      '{\\an5\\pos($cx,$cy)}${_karaokeText(line, from, sungRows[i])}',
+      '{\\an5\\pos($cx,$cy)}'
+          '${_karaokeText(line, from, sungRows[i], wholeLine: wholeLine)}',
     );
     // The lines before, nearest first going up, as many as fit; each its
     // own event, a little apart, so a wrapped line reads as one.
@@ -478,17 +482,29 @@ String karaokeScript({
 /// before a word is an empty `\k` syllable, each word fills over its own
 /// time (`\kf`). All in centiseconds counted from the absolute times, so
 /// rounding never adds up along the line. A new row starts (`\N`) before
-/// each word index in [rowStarts] but the first.
-String _karaokeText(KaraokeLine line, int eventStartMs, List<int> rowStarts) {
+/// each word index in [rowStarts] but the first. With [wholeLine] every
+/// word lights at the line's start, all at once.
+String _karaokeText(
+  KaraokeLine line,
+  int eventStartMs,
+  List<int> rowStarts, {
+  bool wholeLine = false,
+}) {
   final out = StringBuffer();
   var cursor = _cs(eventStartMs);
   for (var i = 0; i < line.words.length; i++) {
     final word = line.words[i];
-    final from = math.max(_cs(word.startMs), cursor);
-    final to = math.max(_cs(word.endMs), from);
+    final startMs = wholeLine ? line.startMs : word.startMs;
+    final endMs = wholeLine ? line.startMs : word.endMs;
+    final from = math.max(_cs(startMs), cursor);
+    final to = math.max(_cs(endMs), from);
     if (i > 0) out.write(rowStarts.contains(i) ? '\\N' : ' ');
     if (from > cursor) out.write('{\\k${from - cursor}}');
-    out.write('{\\kf${to - from}}${escapeAss(word.text)}');
+    // A whole line switches with plain \k (lit from its start, no fill to
+    // divide by a zero duration).
+    out.write(
+      '{\\${wholeLine ? 'k' : 'kf'}${to - from}}${escapeAss(word.text)}',
+    );
     cursor = to;
   }
   return out.toString();
