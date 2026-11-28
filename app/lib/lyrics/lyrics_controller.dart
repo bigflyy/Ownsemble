@@ -1304,6 +1304,16 @@ class LyricsController extends ChangeNotifier {
         : loadOffset?.call(key, name) ?? 0;
   }
 
+  /// How far [source]'s own timing (not its fit's) is moved for the song
+  /// shown, milliseconds; 0 when not moved or no song is shown.
+  int ownOffsetOf(String source) {
+    final key = _shownKey;
+    if (key == null) return 0;
+    return saveOffset == null
+        ? _offsets['$key|$source'] ?? 0
+        : loadOffset?.call(key, source) ?? 0;
+  }
+
   void _keepOffset(String key, String name, int offsetMs) {
     if (saveOffset == null) {
       _offsets['$key|$name'] = offsetMs;

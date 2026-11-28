@@ -294,7 +294,7 @@ void main() {
 
   group('dialog', () {
     KaraokeSource readySource({int guessed = 0}) {
-      final lines = KaraokeLines.of([
+      final lyricLines = [
         for (var i = 0; i < 4; i++)
           LyricLine(
             'line $i',
@@ -307,10 +307,11 @@ void main() {
                     WordTime(i * 2000 + 800, i * 2000 + 1500),
                   ],
           ),
-      ]);
+      ];
+      final lines = KaraokeLines.of(lyricLines);
       return KaraokeSource(
         key: '1_2',
-        lyrics: const Lyrics(source: 'lrclib', lines: []),
+        lyrics: Lyrics(source: 'lrclib', lines: lyricLines),
         label: 'LRCLIB',
         timing: 'fitted to this recording',
         lines: lines,

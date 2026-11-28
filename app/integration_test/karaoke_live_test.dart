@@ -13,12 +13,15 @@
 // real addresses on the first export. Videos go to OWNSEMBLE_KARAOKE_OUT,
 // never the user's Videos folder.
 //
-// 1. The first song (heard words): Karaoke video in the Lyrics heading,
-//    Landscape, Both voices -> 2 videos, the voice taken out by
-//    ownsemble_hear.exe.
-// 2. The second song (LRCLIB): Vertical, with the voice, Whole line, then
-//    Stop while the video is made: nothing kept, the job folder gone.
-// 3. The second song again, Landscape, Whole line, to the end.
+// 1. The first song (LRCLIB with its own word times): Karaoke video in the
+//    Lyrics heading, Timing Automatic uses them, Landscape, Both voices ->
+//    2 videos, the voice taken out by ownsemble_hear.exe.
+// 2. The second song (LRCLIB lines without word times), its fit forgotten:
+//    Automatic fits the words first (plan 11 D1b; the fit model downloaded
+//    from its real address, the fit kept), Vertical, then Stop while the
+//    video is made: nothing kept, the job folder gone.
+// 3. The second song again, Landscape, Whole line, to the end, with the
+//    fit made in 2.
 // After: no helper process left, karaoke-tmp empty. Steps, times and memory
 // go to <copy>/karaoke-live.json; it prints counts and times only.
 
@@ -179,6 +182,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
+    String? lastTiming;
+
     /// Opens the dialog from the heading and picks [shape], [voice] and
     /// [fill] by their segment words.
     Future<void> ask({
@@ -222,7 +227,11 @@ void main() {
       final lyricsRow = tester
           .widget<Text>(find.byKey(const ValueKey('karaoke-lyrics')))
           .data!;
-      say('dialog: $lyricsRow');
+      final timing = find.byKey(const ValueKey('karaoke-timing-says'));
+      lastTiming = timing.evaluate().isEmpty
+          ? null
+          : tester.widget<Text>(timing).data;
+      say('dialog: $lyricsRow; timing: $lastTiming');
       await tester.tap(find.byKey(const ValueKey('karaoke-export')));
       await tester.pump(const Duration(milliseconds: 400));
     }
@@ -245,9 +254,9 @@ void main() {
         final stage = exports.job?.stage;
         if (stage == null) return;
         final name = switch (stage) {
-          KaraokeDownloading(:final separator) =>
-            separator ? 'download-separator' : 'download-tool',
+          KaraokeDownloading(:final part) => 'download-${part.name}',
           KaraokeSaving() => 'save',
+          KaraokeFitting() => 'fit',
           KaraokeDecoding() => 'decode',
           KaraokeSeparating() => 'separate',
           KaraokeRendering(:final index) => 'render-$index',
@@ -316,42 +325,70 @@ void main() {
     final heardSong = songOf(keys[0]);
     final lrclibSong = songOf(keys[1]);
 
-    // 1. Heard words, landscape, with and without the voice.
-    say('1: ${heardSong.durationSec} s song, heard words');
+    // 1. LRCLIB with word times of its own (enhanced LRC): used as they
+    // are; landscape, with and without the voice.
+    say('1: ${heardSong.durationSec} s song, LRCLIB with its own word times');
     await playAndShow(heardSong);
     if (player.playing.value) await playback.playOrPause();
     await ask(shape: 'Landscape', voice: 'Both', fill: 'Word by word');
+    expect(lastTiming, "Uses the lyrics' own word times.");
     final first = results['bothVoices'] = await follow();
     expect(first['outcome'], 'KaraokeDone', reason: '${first['message']}');
     expect((first['files'] as List).length, 2);
+    expect(first['steps'], isNot(contains('fit')));
     expect(first['steps'], containsAllInOrder(['separate', 'render-2']));
     expect(first['helpersPeak'], 1, reason: 'the voice taken out in it');
     expect(rowText(), contains('are ready'));
     expect(find.byKey(const ValueKey('karaoke-show')), findsOneWidget);
     expect(await helpers(), 0, reason: 'the helper ends after the export');
 
-    // 2. LRCLIB, vertical, whole line, stopped while the video is made.
-    say('2: ${lrclibSong.durationSec} s song, LRCLIB, stopped');
+    // 2. LRCLIB lines without word times, their fit forgotten (the app's
+    // "own timing" action): Automatic fits the words first (plan 11 D1b:
+    // the fit model downloaded from its real address, the fit kept for
+    // the Lyrics place); vertical, stopped while the video is made.
+    say('2: ${lrclibSong.durationSec} s song, LRCLIB fit forgotten, stopped');
     await playAndShow(lrclibSong);
     if (player.playing.value) await playback.playOrPause();
+    final shownSecond = (lyrics.state as LyricsShown).lyrics;
+    lyrics.forgetFit(shownSecond.source);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(lyrics.isFitted(shownSecond), isFalse, reason: 'fit forgotten');
     final before = videos.listSync().length;
-    await ask(shape: 'Vertical', voice: 'With voice', fill: 'Whole line');
-    final second = results['stopped'] = await follow(
+    await ask(shape: 'Vertical', voice: 'With voice', fill: 'Word by word');
+    expect(lastTiming, startsWith('Fits the words to this recording first'));
+    final second = results['fitThenStopped'] = await follow(
       stopWhen: (stage) => stage is KaraokeRendering && stage.share >= 0.2,
     );
     expect(second['outcome'], 'KaraokeStoppedOutcome');
+    expect(
+      second['steps'],
+      // The song is stored, so saving shows no step of its own.
+      containsAllInOrder(['fit', 'decode', 'render-1', 'stopping']),
+    );
     expect(second['files'], isEmpty);
     expect(videos.listSync().length, before, reason: 'no half video kept');
     expect(rowText(), contains('stopped'));
+    // The fit is kept: the Lyrics place shows it, with word times.
+    expect(lyrics.isFitted(shownSecond), isTrue);
+    expect(lyrics.fitFor(shownSecond)!.hasWords, isTrue);
+    final perf = File(p.join(copy.path, 'perf.log')).readAsStringSync();
+    final fitLine = RegExp(r'lyrics fit .* for karaoke').firstMatch(perf);
+    expect(fitLine, isNotNull, reason: 'the fit ran in the export');
+    results['fitLog'] = fitLine![0];
+    say('  ${fitLine[0]}');
     await tester.tap(find.byKey(const ValueKey('karaoke-close')));
     await tester.pump();
 
-    // 3. The same song to the end, landscape, whole line.
+    // 3. The same song to the end, landscape, whole line: the fit made in
+    // 2 is used, no fit again.
     say('3: the same song, landscape, whole line');
     await ask(shape: 'Landscape', voice: 'With voice', fill: 'Whole line');
+    expect(lastTiming, "Uses this recording's fit of the words.");
     final third = results['wholeLine'] = await follow();
     expect(third['outcome'], 'KaraokeDone', reason: '${third['message']}');
     expect((third['files'] as List).length, 1);
+    expect(third['steps'], isNot(contains('fit')));
+    expect(rowText(), isNot(contains('words not fitted')));
 
     final scratch = Directory(p.join(copy.path, 'karaoke-tmp'));
     final left = scratch.existsSync() ? scratch.listSync().length : 0;

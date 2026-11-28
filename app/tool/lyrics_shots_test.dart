@@ -618,9 +618,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 600));
         await settle();
       }
-      if (step == 'karaoke') {
+      if (step == 'karaoke' || step == 'karaokefit') {
         // The smallest window has no heading button (the song menu has
-        // it): the same dialog is opened directly.
+        // it): the same dialog is opened directly. karaokefit: lines
+        // without word times, so Automatic fits them first (D1b).
         if (find.byKey(const ValueKey('lyrics-karaoke')).evaluate().isEmpty) {
           unawaited(
             exportShownKaraoke(
@@ -628,6 +629,7 @@ void main() {
               lyrics: lyrics,
               exports: karaoke,
               hearer: hearer,
+              fitter: fitter,
             ),
           );
         } else {
@@ -637,7 +639,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 600));
         await settle();
       }
-      if (step == 'karaokerun' || step == 'karaokedone') {
+      if (step == 'karaokerun' ||
+          step == 'karaokedone' ||
+          step == 'karaokenote') {
         final track = library.all.first;
         final request = KaraokeRequest(
           track: track,
@@ -651,19 +655,24 @@ void main() {
           ..add(request)
           ..add(request);
         await settle();
-        if (step == 'karaokedone') {
+        if (step == 'karaokedone' || step == 'karaokenote') {
           karaoke.stop();
           exporter.ends.complete(
-            KaraokeDone([
-              File(
-                r'C:\Users\User\Videos\Ownsemble\Северные комнаты - '
-                'Огни пристани (karaoke).mp4',
-              ),
-              File(
-                r'C:\Users\User\Videos\Ownsemble\Северные комнаты - '
-                'Огни пристани (karaoke, vertical).mp4',
-              ),
-            ]),
+            KaraokeDone(
+              note: step == 'karaokenote'
+                  ? 'The words did not match this recording.'
+                  : null,
+              [
+                File(
+                  r'C:\Users\User\Videos\Ownsemble\Северные комнаты - '
+                  'Огни пристани (karaoke).mp4',
+                ),
+                File(
+                  r'C:\Users\User\Videos\Ownsemble\Северные комнаты - '
+                  'Огни пристани (karaoke, vertical).mp4',
+                ),
+              ],
+            ),
           );
           await settle();
         }
@@ -1000,6 +1009,12 @@ void main() {
     ('karaokerun', false, const Size(480, 800)),
     ('karaokedone', false, const Size(1440, 900)),
     ('karaokedone', true, const Size(760, 900)),
+    // D1b: Automatic fits the words first; a fit that did not match.
+    ('karaokefit', true, const Size(1440, 900)),
+    ('karaokefit', false, const Size(760, 900)),
+    ('karaokefit', true, const Size(480, 800)),
+    ('karaokenote', false, const Size(760, 900)),
+    ('karaokenote', true, const Size(480, 800)),
     ('words', true, const Size(1180, 900)),
     ('words', false, const Size(1140, 900)),
   ]) {

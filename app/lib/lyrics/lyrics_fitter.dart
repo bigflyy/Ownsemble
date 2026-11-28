@@ -104,6 +104,9 @@ class FitJob {
   final String key;
   final String source;
   FitStage stage;
+
+  /// Hears every step that shows (a karaoke export's status row).
+  void Function(FitStage stage)? onStage;
 }
 
 class LyricsFitter extends ChangeNotifier {
@@ -205,7 +208,19 @@ class LyricsFitter extends ChangeNotifier {
   void _move(FitJob job, FitStage stage) {
     final shows = fitStageText(job.stage) != fitStageText(stage);
     job.stage = stage;
-    if (shows) notifyListeners();
+    if (shows) _told(job);
+  }
+
+  /// Moves [job] to [stage] and tells the listeners, whether or not the
+  /// text changes (a new step).
+  void _set(FitJob job, FitStage stage) {
+    job.stage = stage;
+    _told(job);
+  }
+
+  void _told(FitJob job) {
+    job.onStage?.call(job.stage);
+    notifyListeners();
   }
 
   /// The source name a ranking job runs under.
@@ -334,43 +349,125 @@ class LyricsFitter extends ChangeNotifier {
       );
     }
     final job = _job = FitJob(key, shown.source, const FitSaving(0));
+    final result = await _run(
+      job,
+      track,
+      key,
+      shown,
+      // Read after the fit, as before the split: a fit made again keeps
+      // the hand offset of the fit it replaces.
+      replaced: () => lyrics.fitFor(shown)?.fits ?? false,
+    );
+    return result.outcome;
+  }
+
+  /// Fits [shown] to the upload [key]'s recording already saved at
+  /// [audioPath], for a karaoke export (plan 11 D1b), whether or not the
+  /// song is shown now. The model is downloaded first when missing
+  /// ([stop] stops that). The export that asks keeps every other heavy
+  /// job waiting, so this does not ask [busyElsewhere]; it refuses only
+  /// when a fit runs already. [replaced]: the fit replaces a kept fit of
+  /// these lyrics that placed them, whose hand offset stays; a new fit
+  /// that does not place them is then not kept over it (the export asked
+  /// for word times, not to lose the lines the Lyrics place shows: review
+  /// finding). [onStage]
+  /// hears every step that shows. Returns the outcome and, when the lines
+  /// fit, the fit kept.
+  Future<({FitOutcome outcome, StoredFit? fit})> fitForExport({
+    required Track track,
+    required String key,
+    required Lyrics shown,
+    required String audioPath,
+    required bool replaced,
+    void Function(FitStage stage)? onStage,
+    DownloadStop? stop,
+  }) async {
+    if (_job != null) {
+      return (
+        outcome: const FitFailed('Another fit is running; wait for it.'),
+        fit: null,
+      );
+    }
+    if (!canFitLines(shown.lines)) {
+      return (
+        outcome: const FitFailed(
+          'These lyrics cannot be fitted: too few lines in letters the fit '
+          'can read.',
+          retry: false,
+        ),
+        fit: null,
+      );
+    }
+    final job = _job = FitJob(key, shown.source, const FitRunning(0))
+      ..onStage = onStage;
+    return _run(
+      job,
+      track,
+      key,
+      shown,
+      replaced: () => replaced,
+      audioPath: audioPath,
+      stop: stop,
+      keepNoMatchOverFit: false,
+    );
+  }
+
+  /// One fit's steps for [job] (set as [_job] by the caller): the model's
+  /// download when missing, the song saved unless [audioPath] is given,
+  /// the fit, and the fit kept.
+  Future<({FitOutcome outcome, StoredFit? fit})> _run(
+    FitJob job,
+    Track track,
+    String key,
+    Lyrics shown, {
+    required bool Function() replaced,
+    String? audioPath,
+    DownloadStop? stop,
+    bool keepNoMatchOverFit = true,
+  }) async {
     final clock = Stopwatch()..start();
     var modelMs = 0;
     var audioMs = 0;
     try {
       if (!modelReady) {
-        job.stage = FitDownloading(0, _model.bytes);
-        notifyListeners();
-        final stop = _stop = DownloadStop();
+        _set(job, FitDownloading(0, _model.bytes));
+        final downloadStop = _stop = stop ?? DownloadStop();
         await downloadModelTo(
           (bytes, total) => _move(job, FitDownloading(bytes, total)),
-          stop,
+          downloadStop,
         );
         _stop = null;
         _modelKnown = false;
         if (!modelReady) {
-          return const FitFailed('The model did not download.');
+          return (
+            outcome: const FitFailed('The model did not download.'),
+            fit: null,
+          );
         }
         modelMs = clock.elapsedMilliseconds;
       }
-      job.stage = const FitSaving(0);
-      notifyListeners();
-      final path = await audioOf(
-        track,
-        (share) => _move(job, FitSaving(share)),
-      );
-      audioMs = clock.elapsedMilliseconds - modelMs;
-      // Another version chosen meanwhile: the saved file is that version's
-      // recording, not the one these lyrics were asked for (Codex review).
-      if (lyrics.routeKeyOf(track) != key) {
-        return const FitFailed(
-          "The song's version changed while it was saved; fit again.",
-        );
+      String path;
+      if (audioPath != null) {
+        path = audioPath;
+      } else {
+        _set(job, const FitSaving(0));
+        path = await audioOf(track, (share) => _move(job, FitSaving(share)));
+        audioMs = clock.elapsedMilliseconds - modelMs;
+        // Another version chosen meanwhile: the saved file is that
+        // version's recording, not the one these lyrics were asked for
+        // (Codex review).
+        if (lyrics.routeKeyOf(track) != key) {
+          return (
+            outcome: const FitFailed(
+              "The song's version changed while it was saved; fit again.",
+            ),
+            fit: null,
+          );
+        }
       }
       // Measured before the fit reads it: the size names the recording.
       final audioBytes = File(path).lengthSync();
-      job.stage = const FitRunning(0);
-      notifyListeners();
+      _set(job, const FitRunning(0));
       final result = await fit(
         key,
         path,
@@ -380,55 +477,57 @@ class LyricsFitter extends ChangeNotifier {
       final fits = result.fits;
       // A fit made again (to time the words) keeps the hand offset the
       // user gave the fit it replaces.
-      final replaced = lyrics.fitFor(shown)?.fits ?? false;
-      lyrics.keepFit(
-        key,
-        shown.source,
-        StoredFit(
-          lyricsHash: lyricsHashOf(shown),
-          audioBytes: audioBytes,
-          starts: !fits
-              ? null
-              : result.plain
-              ? plainLineStarts(
-                  shown.lines,
-                  result.lines,
-                  lengthMs: (result.audioSeconds * 1000).round(),
-                )
-              : fittedLineStarts(
-                  shown.lines,
-                  result.lines,
-                  lengthMs: (result.audioSeconds * 1000).round(),
-                ),
-          sureShare: result.sureShare,
-          fittedAtMs: _now(),
-          words: !fits
-              ? null
-              : [
-                  for (var i = 0; i < shown.lines.length; i++)
-                    result.lines[i]?.words,
-                ],
-        ),
-        keepOffset: replaced && fits,
+      final replacing = replaced();
+      final keepOffset = replacing && fits;
+      final stored = StoredFit(
+        lyricsHash: lyricsHashOf(shown),
+        audioBytes: audioBytes,
+        starts: !fits
+            ? null
+            : result.plain
+            ? plainLineStarts(
+                shown.lines,
+                result.lines,
+                lengthMs: (result.audioSeconds * 1000).round(),
+              )
+            : fittedLineStarts(
+                shown.lines,
+                result.lines,
+                lengthMs: (result.audioSeconds * 1000).round(),
+              ),
+        sureShare: result.sureShare,
+        fittedAtMs: _now(),
+        words: !fits
+            ? null
+            : [
+                for (var i = 0; i < shown.lines.length; i++)
+                  result.lines[i]?.words,
+              ],
       );
+      if (fits || keepNoMatchOverFit || !replacing) {
+        lyrics.keepFit(key, shown.source, stored, keepOffset: keepOffset);
+      }
       log?.call(
         'lyrics fit ${shown.source}${result.plain ? ' words' : ''} '
         '${fits ? 'fits' : 'no match'} sure '
         '${result.sureShare.toStringAsFixed(2)} '
         '${result.plain ? 'gain ${result.shuffleGain?.toStringAsFixed(3) ?? 'none'} ' : ''}'
         '${clock.elapsedMilliseconds} ms (model $modelMs, audio $audioMs, '
-        'fit ${result.elapsedMs})',
+        'fit ${result.elapsedMs})${job.onStage == null ? '' : ' for karaoke'}',
       );
-      return fits
-          ? FitDone(result.sureShare)
-          : FitNoMatch(
-              result.sureShare,
-              plain: result.plain,
-              undecided: result.undecided,
-            );
+      return (
+        outcome: fits
+            ? FitDone(result.sureShare)
+            : FitNoMatch(
+                result.sureShare,
+                plain: result.plain,
+                undecided: result.undecided,
+              ),
+        fit: fits ? stored : null,
+      );
     } on DownloadStopped {
       log?.call('lyrics fit model download stopped');
-      return const FitStopped();
+      return (outcome: const FitStopped(), fit: null);
     } on Object catch (error) {
       log?.call(
         'lyrics fit ${shown.source} failed ${error.runtimeType} '
@@ -445,12 +544,15 @@ class LyricsFitter extends ChangeNotifier {
           // Still open somewhere; the size check finds it next time.
         }
         log?.call('lyrics fit model damaged, deleted');
-        return const FitFailed(
-          'The fit model was damaged and was deleted; the next fit downloads '
-          'it again.',
+        return (
+          outcome: const FitFailed(
+            'The fit model was damaged and was deleted; the next fit '
+            'downloads it again.',
+          ),
+          fit: null,
         );
       }
-      return failureOf(error);
+      return (outcome: failureOf(error), fit: null);
     } finally {
       _stop = null;
       _job = null;

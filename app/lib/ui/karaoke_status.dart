@@ -14,6 +14,7 @@ double? karaokeStageShare(KaraokeStage stage) => switch (stage) {
   KaraokeDownloading(:final bytes, :final total) =>
     total == 0 ? null : bytes / total,
   KaraokeSaving(:final share) => share == 0 ? null : share,
+  KaraokeFitting(:final share) => share == 0 ? null : share,
   KaraokeDecoding() => null,
   KaraokeSeparating(:final share) => share,
   KaraokeRendering(:final share) => share,
@@ -89,10 +90,10 @@ class KaraokeStatusRow extends StatelessWidget {
         String made(int count) =>
             count == 1 ? '1 video made' : '$count videos made';
         switch (ended.outcome) {
-          case KaraokeDone():
-            text = files.length == 1
-                ? 'Karaoke video of $name is ready.'
-                : '${files.length} karaoke videos of $name are ready.';
+          case KaraokeDone(:final note):
+            text =
+                '${files.length == 1 ? 'Karaoke video of $name is ready' : '${files.length} karaoke videos of $name are ready'}'
+                '${note == null ? '.' : '; words not fitted. $note'}';
           case KaraokeStoppedOutcome():
             text = files.isEmpty
                 ? 'Karaoke of $name stopped.'

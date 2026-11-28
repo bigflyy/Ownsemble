@@ -794,5 +794,141 @@ void main() {
       ex.stop();
       expect(await running, isA<KaraokeStoppedOutcome>());
     });
+
+    // Plan 11 D1b: the words fitted to the recording first.
+    KaraokeRequest fitRequest(
+      KaraokeFitFirst fit, {
+      List<LyricLine> lines = _lines,
+    }) => KaraokeRequest(
+      track: _track,
+      key: '1_2',
+      lines: lines,
+      shiftMs: -120,
+      shapes: const [KaraokeShape.landscape],
+      voices: const [KaraokeVoice.withVoice],
+      fitFirst: fit,
+    );
+
+    test('the fit runs once on the saved song, before decoding, and its '
+        'lines are the ones drawn', () async {
+      final ex = exporter();
+      final stages = <String>[];
+      ex.addListener(() {
+        final job = ex.job;
+        if (job != null) stages.add(karaokeStageText(job.stage));
+      });
+      final paths = <String>[];
+      final outcome = await ex.export(
+        fitRequest((audioPath, onStage, stop) async {
+          calls.add('fit');
+          paths.add(audioPath);
+          onStage(const KaraokeDownloading(1, 4, part: KaraokePart.fitModel));
+          onStage(const KaraokeFitting(0.5));
+          return const KaraokeFitted(
+            lines: [
+              LyricLine(
+                'fitted words',
+                startMs: 700,
+                words: [WordTime(700, 900), WordTime(1000, 1400)],
+              ),
+            ],
+          );
+        }),
+      );
+      expect(outcome, isA<KaraokeDone>());
+      expect((outcome as KaraokeDone).note, isNull);
+      expect(calls, ['audio', 'fit', 'decode']);
+      expect(paths, [p.join(temp.path, 'song.mp3')]);
+      final script = starter.started.single.script;
+      expect(script, contains('fitted'));
+      expect(script, isNot(contains('first line here')));
+      expect(
+        stages,
+        containsAllInOrder([
+          'saving the song, 50%',
+          'fitting the words, 0%',
+          'downloading the fit model, 25% of 0.0 MB',
+          'fitting the words, 50%',
+          'reading the song',
+        ]),
+      );
+    });
+
+    test('a fit that does not place the words keeps the lines asked for '
+        'and says why', () async {
+      final ex = exporter();
+      final outcome = await ex.export(
+        fitRequest(
+          (audioPath, onStage, stop) async => const KaraokeFitted(
+            note: 'The words did not match this recording.',
+          ),
+        ),
+      );
+      expect(outcome, isA<KaraokeDone>());
+      expect(
+        (outcome as KaraokeDone).note,
+        'The words did not match this recording.',
+      );
+      expect(starter.started.single.script, contains('first line here'));
+    });
+
+    test(
+      'plain words the fit cannot place: no video, the reason given',
+      () async {
+        final ex = exporter();
+        final outcome = await ex.export(
+          fitRequest(
+            (audioPath, onStage, stop) async =>
+                const KaraokeFitted(note: 'The words did not match.'),
+            lines: const [LyricLine('no times'), LyricLine('at all')],
+          ),
+        );
+        expect(outcome, isA<KaraokeFailed>());
+        expect(
+          (outcome as KaraokeFailed).message,
+          'The words could not be timed, so no video was made: The words did '
+          'not match.',
+        );
+        expect(outcome.retry, isFalse);
+        expect(calls, ['audio']);
+        expect(starter.started, isEmpty);
+      },
+    );
+
+    test('plain words the fit places are drawn', () async {
+      final ex = exporter();
+      final outcome = await ex.export(
+        fitRequest(
+          (audioPath, onStage, stop) async => const KaraokeFitted(
+            lines: [LyricLine('now timed', startMs: 400, endMs: 1200)],
+          ),
+          lines: const [LyricLine('now timed')],
+        ),
+      );
+      expect(outcome, isA<KaraokeDone>());
+      expect(starter.started.single.script, contains('timed'));
+    });
+
+    test('stop while fitting drops the rest; the stop reaches the fit '
+        "model's download", () async {
+      final fitting = Completer<KaraokeFitted>();
+      DownloadStop? given;
+      final ex = exporter();
+      final running = ex.export(
+        fitRequest((audioPath, onStage, stop) {
+          given = stop;
+          onStage(const KaraokeFitting(0.2));
+          return fitting.future;
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(ex.job?.stage, isA<KaraokeFitting>());
+      ex.stop();
+      expect(given!.stopped, isTrue);
+      expect(await running, isA<KaraokeStoppedOutcome>());
+      fitting.complete(const KaraokeFitted());
+      expect(calls, ['audio']);
+      expect(starter.started, isEmpty);
+    });
   });
 }

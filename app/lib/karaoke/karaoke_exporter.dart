@@ -46,6 +46,7 @@ class KaraokeRequest {
     required this.voices,
     this.cover,
     this.wholeLine = false,
+    this.fitFirst,
   });
 
   final Track track;
@@ -69,26 +70,66 @@ class KaraokeRequest {
   /// The sung line lights all at once instead of word by word.
   final bool wholeLine;
 
+  /// Fits the words to the recording once it is saved (plan 11 D1b); null
+  /// makes the video of [lines] as they are.
+  final KaraokeFitFirst? fitFirst;
+
   int get videos => shapes.length * voices.length;
 }
+
+/// Fits the words to the song saved at the path given, before the video
+/// is made: [onStage] hears its steps (the fit model's download, the fit),
+/// the stop given stops the download.
+typedef KaraokeFitFirst = Future<KaraokeFitted> Function(
+  String audioPath,
+  void Function(KaraokeStage stage) onStage,
+  DownloadStop stop,
+);
+
+/// What fitting the words first came to.
+class KaraokeFitted {
+  const KaraokeFitted({this.lines, this.shiftMs = 0, this.note});
+
+  /// The fitted lines and their shift; null keeps the request's lines
+  /// (the fit failed or found the words do not match the recording).
+  final List<LyricLine>? lines;
+  final int shiftMs;
+
+  /// Why the words were not fitted, for the finished row; null when they
+  /// were.
+  final String? note;
+}
+
+/// What is being downloaded.
+enum KaraokePart { videoMaker, voiceRemover, fitModel }
 
 /// How far an export is.
 sealed class KaraokeStage {
   const KaraokeStage();
 }
 
-/// The video maker, or with [separator] the voice remover's model, is
-/// being downloaded: [bytes] of [total].
+/// The video maker, the voice remover's model or the fit model ([part])
+/// is being downloaded: [bytes] of [total].
 class KaraokeDownloading extends KaraokeStage {
-  const KaraokeDownloading(this.bytes, this.total, {this.separator = false});
+  const KaraokeDownloading(
+    this.bytes,
+    this.total, {
+    this.part = KaraokePart.videoMaker,
+  });
   final int bytes;
   final int total;
-  final bool separator;
+  final KaraokePart part;
 }
 
 /// The song is being saved, [share] of it.
 class KaraokeSaving extends KaraokeStage {
   const KaraokeSaving(this.share);
+  final double share;
+}
+
+/// The words are being fitted to the recording, [share] of it.
+class KaraokeFitting extends KaraokeStage {
+  const KaraokeFitting(this.share);
   final double share;
 }
 
@@ -129,10 +170,12 @@ sealed class KaraokeOutcome {
   const KaraokeOutcome();
 }
 
-/// Every video was made; [files] in the order made.
+/// Every video was made; [files] in the order made. [note]: why the words
+/// were not fitted first when that was asked (their own timing was used).
 class KaraokeDone extends KaraokeOutcome {
-  const KaraokeDone(this.files);
+  const KaraokeDone(this.files, {this.note});
   final List<File> files;
+  final String? note;
 }
 
 /// The user stopped; [files] were finished before the stop and stay.
@@ -330,8 +373,9 @@ class KaraokeExporter extends ChangeNotifier {
         retry: false,
       );
     }
-    final lines = KaraokeLines.of(request.lines, shiftMs: request.shiftMs);
-    if (lines.isEmpty) {
+    var lines = KaraokeLines.of(request.lines, shiftMs: request.shiftMs);
+    // Plain words get their times from the fit first.
+    if (lines.isEmpty && request.fitFirst == null) {
       return const KaraokeFailed(
         'These lyrics have no timed lines to show in a video.',
         retry: false,
@@ -351,6 +395,7 @@ class KaraokeExporter extends ChangeNotifier {
     final made = <File>[];
     Directory? folder;
     Future<void>? decoded;
+    String? fitNote;
     var phase = 'download';
     try {
       if (!toolReady()) {
@@ -370,12 +415,17 @@ class KaraokeExporter extends ChangeNotifier {
       }
       if (withoutVoice && !separatorReady!()) {
         if (stop.stopped) throw const KaraokeStopped();
-        _move(job, const KaraokeDownloading(0, 0, separator: true));
+        _move(
+          job,
+          const KaraokeDownloading(0, 0, part: KaraokePart.voiceRemover),
+        );
         final downloadStop = _downloadStop = DownloadStop();
         try {
           await downloadSeparator!(
-            (bytes, total) =>
-                _move(job, KaraokeDownloading(bytes, total, separator: true)),
+            (bytes, total) => _move(
+              job,
+              KaraokeDownloading(bytes, total, part: KaraokePart.voiceRemover),
+            ),
             downloadStop,
           );
         } finally {
@@ -410,6 +460,45 @@ class KaraokeExporter extends ChangeNotifier {
         );
       }
       if (stop.stopped) throw const KaraokeStopped();
+
+      final fitFirst = request.fitFirst;
+      if (fitFirst != null) {
+        phase = 'fit';
+        final fitClock = Stopwatch()..start();
+        _move(job, const KaraokeFitting(0));
+        final downloadStop = _downloadStop = DownloadStop();
+        KaraokeFitted fitted;
+        try {
+          // Cut short by a Stop: the fit runs on by itself in its isolate
+          // (up to about 40 s) and keeps its result for the Lyrics place;
+          // its steps no longer move this ended job (review finding).
+          fitted = await _untilStopped(
+            fitFirst(audioPath, (stage) {
+              if (identical(_job, job)) _move(job, stage);
+            }, downloadStop),
+          );
+        } finally {
+          _downloadStop = null;
+        }
+        if (stop.stopped) throw const KaraokeStopped();
+        fitNote = fitted.note;
+        if (fitted.lines != null) {
+          lines = KaraokeLines.of(fitted.lines!, shiftMs: fitted.shiftMs);
+        }
+        _log(
+          'karaoke words ${fitted.lines == null ? 'not fitted' : 'fitted'} '
+          '${fitClock.elapsedMilliseconds} ms',
+        );
+        if (lines.isEmpty) {
+          return KaraokeFailed(
+            fitNote == null
+                ? 'These lyrics have no timed lines to show in a video.'
+                : 'The words could not be timed, so no video was made: '
+                      '$fitNote',
+            retry: false,
+          );
+        }
+      }
 
       phase = 'decode';
       folder = Directory(
@@ -540,7 +629,7 @@ class KaraokeExporter extends ChangeNotifier {
       _log(
         'karaoke done ${made.length} videos ${clock.elapsedMilliseconds} ms',
       );
-      return KaraokeDone(List.unmodifiable(made));
+      return KaraokeDone(List.unmodifiable(made), note: fitNote);
     } on DownloadStopped {
       _log('karaoke download stopped');
       return KaraokeStoppedOutcome(List.unmodifiable(made));
@@ -635,11 +724,17 @@ KaraokeFailed karaokeFailureOf(Object error, List<File> files) =>
 
 /// What a stage shows, so listeners hear only changes that show.
 String karaokeStageText(KaraokeStage stage) => switch (stage) {
-  KaraokeDownloading(:final bytes, :final total, :final separator) =>
-    'downloading ${separator ? 'the voice remover' : 'the video maker'}, '
+  KaraokeDownloading(:final bytes, :final total, :final part) =>
+    'downloading ${switch (part) {
+          KaraokePart.videoMaker => 'the video maker',
+          KaraokePart.voiceRemover => 'the voice remover',
+          KaraokePart.fitModel => 'the fit model',
+        }}, '
         '${total == 0 ? 0 : bytes * 100 ~/ total}% of '
         '${(total / 1e6).toStringAsFixed(1)} MB',
   KaraokeSaving(:final share) => 'saving the song, ${(share * 100).floor()}%',
+  KaraokeFitting(:final share) =>
+    'fitting the words, ${(share * 100).floor()}%',
   KaraokeDecoding() => 'reading the song',
   KaraokeSeparating(:final share) =>
     'taking the voice out${share == null ? '' : ', ${(share * 100).floor()}%'}',

@@ -1,7 +1,9 @@
-/// "Karaoke video" on the Lyrics place (plan 11 D2, D2a): which lines of
-/// the song shown go into the video, the dialog that asks for the shapes,
-/// the voice and the fill, and the click's whole flow (hearing the words
-/// first when the song has no timed lyrics).
+/// "Karaoke video" on the Lyrics place (plan 11 D2, D2a): the dialog that
+/// asks for the shapes, the voice, the timing and the fill, and the
+/// click's whole flow (hearing the words first when the song has no timed
+/// lyrics; the words fitted to the recording first, in the export, when
+/// the timing asks for it). Which lines go into the video:
+/// karaoke_source.dart.
 library;
 
 import 'dart:async';
@@ -14,133 +16,14 @@ import '../karaoke/karaoke_exporter.dart';
 import '../karaoke/karaoke_exports.dart';
 import '../karaoke/karaoke_script.dart';
 import '../library/track.dart';
-import '../lyrics/heard_lyrics.dart';
-import '../lyrics/lyrics.dart';
 import '../lyrics/lyrics_controller.dart';
+import '../lyrics/lyrics_fitter.dart';
 import '../lyrics/lyrics_hearer.dart';
-import '../lyrics/lyrics_sources.dart' show lyricsSourceLabel;
 import 'hear_words_ui.dart';
-import 'lyrics_page.dart' show lyricsLeadMs;
+import 'karaoke_source.dart';
 import 'theme.dart';
 
-/// The lines of the song shown that a karaoke video would show.
-class KaraokeSource {
-  const KaraokeSource({
-    required this.key,
-    this.lyrics,
-    this.shiftMs = 0,
-    this.label = '',
-    this.timing = '',
-    this.lines,
-    this.reason,
-    this.hearable = false,
-  });
-
-  /// The upload the lines are for.
-  final String key;
-
-  /// The lyrics as they show (fitted when a fit is kept); null when the
-  /// song has no timed lines to show.
-  final Lyrics? lyrics;
-
-  /// The user's offset for these lyrics minus the page's lead.
-  final int shiftMs;
-
-  /// Where the lyrics come from ("LRCLIB") and how they are timed
-  /// ("fitted to this recording").
-  final String label;
-  final String timing;
-
-  final KaraokeLines? lines;
-
-  /// Why there are no lines, for the dialog.
-  final String? reason;
-
-  /// Whether hearing the words first would give lines (no lines yet, and
-  /// the song was not heard as having no singing).
-  final bool hearable;
-
-  bool get ready => lines != null && !lines!.isEmpty;
-}
-
-/// What the video of the song [lyrics] shows would be made of: the lyrics
-/// on show when they are timed; else the words the app heard, when they
-/// are; else none, with the reason. Null when no song is shown.
-KaraokeSource? karaokeSourceOf(LyricsController lyrics) {
-  final key = lyrics.shownKey;
-  if (key == null || lyrics.track == null) return null;
-  final state = lyrics.state;
-  final heard = lyrics.heard;
-  KaraokeSource? from(Lyrics shown, {String? note}) {
-    final timed = lyrics.timedOf(shown);
-    if (!timed.timed) return null;
-    final shiftMs = lyrics.offsetOf(shown.source) - lyricsLeadMs;
-    final lines = KaraokeLines.of(timed.lines, shiftMs: shiftMs);
-    if (lines.isEmpty) return null;
-    final timing = shown.source == heardSource
-        ? 'times heard by the app'
-        : lyrics.isFitted(shown)
-        ? 'fitted to this recording'
-        : 'their own timing';
-    return KaraokeSource(
-      key: key,
-      lyrics: timed,
-      shiftMs: shiftMs,
-      label: lyricsSourceLabel(shown.source),
-      timing: note == null ? timing : '$timing ($note)',
-      lines: lines,
-    );
-  }
-
-  if (state is LyricsShown) {
-    final made = from(state.lyrics);
-    if (made != null) return made;
-    // Words without times on show: the heard words, when the app heard
-    // the song, have times of their own.
-    final heardWords = heard?.lyrics;
-    if (heardWords != null && state.lyrics.source != heardSource) {
-      final usingHeard = from(
-        heardWords,
-        note: 'the lyrics shown have no timing',
-      );
-      if (usingHeard != null) return usingHeard;
-    }
-    final noSinging = heard?.outcome == HeardOutcome.noSinging;
-    return KaraokeSource(
-      key: key,
-      label: lyricsSourceLabel(state.lyrics.source),
-      timing: 'words only, no timing',
-      reason: noSinging
-          ? 'These lyrics have no timing, and the app found no singing to '
-                'time them by.'
-          : 'These lyrics have no timing.',
-      hearable: !noSinging,
-    );
-  }
-  if (heard?.outcome == HeardOutcome.noSinging) {
-    return KaraokeSource(
-      key: key,
-      reason: 'No singing was found in this song, so there are no lines.',
-    );
-  }
-  return switch (state) {
-    // Still asked: timed lyrics may come in a moment (review finding).
-    LyricsLoading() => KaraokeSource(
-      key: key,
-      reason: 'The lyrics are still being looked for. Try again in a moment.',
-    ),
-    LyricsFailed(:final reason) => KaraokeSource(
-      key: key,
-      reason: 'The lyrics could not be fetched: $reason',
-      hearable: true,
-    ),
-    _ => KaraokeSource(
-      key: key,
-      reason: 'No timed lyrics were found for this song.',
-      hearable: true,
-    ),
-  };
-}
+export 'karaoke_source.dart';
 
 /// What the user chose in the dialog.
 class KaraokeChoice {
@@ -149,11 +32,17 @@ class KaraokeChoice {
     required this.voices,
     required this.wholeLine,
     this.hearFirst = false,
+    this.timing = KaraokeTiming.automatic,
   });
 
   final List<KaraokeShape> shapes;
   final List<KaraokeVoice> voices;
   final bool wholeLine;
+
+  /// How the lines are timed (D2a); not kept for the next dialog, which
+  /// starts at Automatic: a choice made for one song says nothing about
+  /// the next.
+  final KaraokeTiming timing;
 
   /// Hear the words of the song first, then export with them.
   final bool hearFirst;
@@ -237,6 +126,7 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
   late _Both _shape;
   late _Both _voice;
   late bool _wholeLine;
+  var _timing = KaraokeTiming.automatic;
 
   @override
   void initState() {
@@ -306,6 +196,7 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
       voices: _voices,
       wholeLine: _wholeLine,
       hearFirst: hearFirst,
+      timing: _timing,
     );
     _lastChoice = choice;
     Navigator.of(context).pop(choice);
@@ -323,34 +214,47 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
     final exports = widget.exports;
     final source = widget.source;
     final track = widget.track;
-    final ready = source.ready;
+    final seconds = track.durationSec.round();
+    // The Timing row shows when the song has lines or can get them by a
+    // fit; otherwise the words can only be heard first.
+    final offerTiming = source.ready || source.fitLyrics != null;
+    final plan = planKaraoke(source, _timing, seconds: seconds);
+    final ready = offerTiming && plan.possible;
     final blocked = ready || !widget.canHear
         ? null
         : widget.hearBlocked?.call();
+    // Also when the Timing row shows but nothing can be made from it (plain
+    // words an earlier fit found not to match).
     final hearFirst = !ready && widget.canHear && blocked == null;
     final withoutVoice = _voices.contains(KaraokeVoice.withoutVoice);
     final videos = _shapes.length * _voices.length;
-    final seconds = track.durationSec.round();
-    final estimate = exports.estimateSeconds(
-      seconds: seconds,
-      videos: videos,
-      withoutVoice: withoutVoice,
-    );
+    final estimate =
+        exports.estimateSeconds(
+          seconds: seconds,
+          videos: videos,
+          withoutVoice: withoutVoice,
+        ) +
+        (ready && plan.fitFirst
+            ? karaokeFitSeconds(seconds, quick: source.quickFit)
+            : 0);
     final downloads = [
       if (!exports.toolReady) ('the video maker', exports.toolMegabytes),
       if (withoutVoice && !exports.separatorReady)
         ('the voice remover', exports.separatorMegabytes),
+      if (ready && plan.fitFirst && source.fitModelMegabytes > 0)
+        ('the fit model', source.fitModelMegabytes),
     ];
     final downloadMb = downloads.fold(0, (sum, item) => sum + item.$2);
-    final lines = source.lines;
+    final lines = ready && !plan.fitFirst
+        ? KaraokeLines.of(plan.lines!, shiftMs: plan.shiftMs)
+        : null;
     final guessed = lines?.guessedLines ?? 0;
     final total = lines?.lines.length ?? 0;
     final notes = <String>[
-      if (ready && !_wholeLine && guessed > 0)
+      if (lines != null && !_wholeLine && guessed > 0)
         guessed == total
             ? 'These lyrics time lines, not words: each line fills evenly '
-                  'over its time. Fit to recording on the Lyrics place '
-                  'gives word times.'
+                  'over its time.'
             : '$guessed of $total lines have no word times: their words '
                   'fill evenly over the line.',
       if (blocked != null) 'The words cannot be heard right now: $blocked',
@@ -376,6 +280,9 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
       if (downloads.any((item) => item.$1 == 'the voice remover'))
         'The voice remover is the Inst HQ 4 model from Ultimate Vocal '
             "Remover, downloaded from UVR's own repository.",
+      if (downloads.any((item) => item.$1 == 'the fit model'))
+        'The fit model is MMS_FA (Pratap et al., Meta AI, 2023), for '
+            'non-commercial use (CC BY-NC 4.0).',
       'Saved in ${exports.outputFolder().path}.',
     ];
     final queued = exports.job != null || exports.waiting.isNotEmpty;
@@ -423,7 +330,9 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
                     ),
                 ],
               ),
-              if (!ready && source.label.isNotEmpty && source.reason != null)
+              if (!offerTiming &&
+                  source.label.isNotEmpty &&
+                  source.reason != null)
                 Text(
                   source.reason!,
                   key: const ValueKey('karaoke-reason'),
@@ -456,6 +365,43 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
                   'karaoke-voice',
                 ),
               ),
+              if (offerTiming) ...[
+                _row(
+                  'Timing',
+                  _timing,
+                  [
+                    (KaraokeTiming.automatic, 'Automatic', true),
+                    (
+                      KaraokeTiming.fitAgain,
+                      'Fit again',
+                      planKaraoke(
+                        source,
+                        KaraokeTiming.fitAgain,
+                        seconds: seconds,
+                      ).possible,
+                    ),
+                    (
+                      KaraokeTiming.ownTimes,
+                      'Own times',
+                      planKaraoke(
+                        source,
+                        KaraokeTiming.ownTimes,
+                        seconds: seconds,
+                      ).possible,
+                    ),
+                  ],
+                  (pick) => _timing = pick,
+                  'karaoke-timing',
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    plan.explain,
+                    key: const ValueKey('karaoke-timing-says'),
+                    style: TextStyle(color: colors.dim2, fontSize: 13),
+                  ),
+                ),
+              ],
               _row(
                 'Fill',
                 _wholeLine,
@@ -520,10 +466,11 @@ Future<void> exportShownKaraoke(
   required LyricsController lyrics,
   required KaraokeExports exports,
   LyricsHearer? hearer,
+  LyricsFitter? fitter,
   VoidCallback? onChangeLyrics,
 }) async {
   final track = lyrics.track;
-  final source = karaokeSourceOf(lyrics);
+  final source = karaokeSourceOf(lyrics, fitter: fitter);
   if (track == null || source == null) return;
   final messenger = ScaffoldMessenger.of(context);
   final canHear = hearer != null && track.inLibrary && source.hearable;
@@ -545,6 +492,7 @@ Future<void> exportShownKaraoke(
   );
   if (choice == null || !context.mounted) return;
   var lines = source;
+  var timing = choice.timing;
   if (choice.hearFirst) {
     void say(String text) => messenger
       ..hideCurrentSnackBar()
@@ -562,18 +510,26 @@ Future<void> exportShownKaraoke(
       return say('No timed words were heard, so no video was made.');
     }
     lines = after;
+    timing = KaraokeTiming.automatic;
   }
+  final plan = planKaraoke(lines, timing, seconds: track.durationSec.round());
+  if (!plan.possible) return;
   final cover = await exports.coverOf?.call(track);
   exports.add(
     KaraokeRequest(
       track: track,
       key: lines.key,
-      lines: lines.lyrics!.lines,
-      shiftMs: lines.shiftMs,
+      lines: plan.lines!,
+      shiftMs: plan.shiftMs,
       shapes: choice.shapes,
       voices: choice.voices,
       cover: cover,
       wholeLine: choice.wholeLine,
+      // The fit runs in the export, after the song is saved: it waits in
+      // the queue like the rest and shows in the karaoke row.
+      fitFirst: plan.fitFirst && fitter != null
+          ? karaokeFitFirst(fitter, track, lines)
+          : null,
     ),
   );
 }
@@ -606,6 +562,7 @@ class KaraokeHeadingButton extends StatelessWidget {
     required this.exports,
     required this.compact,
     this.hearer,
+    this.fitter,
     this.onChangeLyrics,
   });
 
@@ -613,6 +570,7 @@ class KaraokeHeadingButton extends StatelessWidget {
   final KaraokeExports exports;
   final bool compact;
   final LyricsHearer? hearer;
+  final LyricsFitter? fitter;
   final VoidCallback? onChangeLyrics;
 
   @override
@@ -633,6 +591,7 @@ class KaraokeHeadingButton extends StatelessWidget {
                 lyrics: lyrics,
                 exports: exports,
                 hearer: hearer,
+                fitter: fitter,
                 onChangeLyrics: onChangeLyrics,
               ),
             )

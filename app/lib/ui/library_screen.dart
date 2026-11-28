@@ -948,6 +948,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           lyrics: widget.lyrics!,
           exports: widget.karaoke!,
           hearer: widget.lyricsHearer,
+          fitter: widget.lyricsFitter,
           onChangeLyrics: library.openLyricsChoices,
         );
       case 'favorite':
@@ -1364,6 +1365,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             lyrics: widget.lyrics!,
                             exports: widget.karaoke!,
                             hearer: widget.lyricsHearer,
+                            fitter: widget.lyricsFitter,
                             compact: listWidth < lyricsHeadingWordsWidth,
                             onChangeLyrics: library.openLyricsChoices,
                           ),
