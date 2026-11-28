@@ -29,6 +29,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/karaoke/karaoke_exporter.dart';
+import 'package:ownsemble/karaoke/karaoke_exports.dart';
+import 'package:ownsemble/karaoke/karaoke_script.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/lyrics/fit_model.dart';
@@ -47,6 +50,7 @@ import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/library_controller.dart';
+import 'package:ownsemble/ui/karaoke_dialog.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/sources_scope.dart';
@@ -96,6 +100,51 @@ class _ShownPlayer extends PlayerService {
     _track = track;
     _tracks.add(track);
     return const PlayTiming(ok: true, cached: true, resolveMs: 0, toSoundMs: 1);
+  }
+}
+
+/// Plan 11: an exporter whose exports stay where a shot shows them.
+class _ShownExporter extends KaraokeExporter {
+  _ShownExporter()
+    : super(
+        toolReady: () => false,
+        downloadTool: (onProgress, stop) async {},
+        ffmpegPath: () => '',
+        audioOf: (track, onProgress) async => '',
+        routeKeyOf: (track) => track.sourceKey,
+        decode: (audioPath, outPath) async {},
+        background: (cover, shape) async => Uint8List(0),
+        measure: (text, size) => 0,
+        scratchRoot: () => Directory.systemTemp,
+        outputFolder: () => Directory(r'C:\Users\User\Videos\Ownsemble'),
+        separatorReady: () => false,
+        downloadSeparator: (onProgress, stop) async {},
+        separate: (audio, out, onProgress, stop) async {},
+      );
+
+  KaraokeJob? shown;
+  final ends = Completer<KaraokeOutcome>();
+
+  @override
+  KaraokeJob? get job => shown;
+
+  @override
+  Future<KaraokeOutcome> export(KaraokeRequest request) async {
+    shown = KaraokeJob(
+      request,
+      const KaraokeRendering(
+        1,
+        2,
+        0.42,
+        shape: KaraokeShape.landscape,
+        voice: KaraokeVoice.withVoice,
+      ),
+    );
+    notifyListeners();
+    final outcome = await ends.future;
+    shown = null;
+    notifyListeners();
+    return outcome;
   }
 }
 
@@ -334,7 +383,14 @@ void main() {
       'heardrowlang',
     ].contains(step);
     if (asked) store.saveHearLanguage('1_1', 'en');
-    const wordSteps = {'words', 'wordslines', 'wordslong'};
+    const wordSteps = {
+      'words',
+      'wordslines',
+      'wordslong',
+      'karaoke',
+      'karaokerun',
+      'karaokedone',
+    };
     if (step == 'heard' ||
         step == 'heardrow' ||
         asked ||
@@ -480,6 +536,15 @@ void main() {
       languageOf: store.hearLanguageOf,
       saveLanguage: store.saveHearLanguage,
     );
+    // Plan 11: karaoke video exports.
+    final exporter = _ShownExporter();
+    final karaoke = KaraokeExports(
+      exporter: exporter,
+      outputFolder: exporter.outputFolder,
+      toolMegabytes: 10,
+      separatorMegabytes: 59,
+      openFolder: (_) {},
+    );
     final settings = ShellSettings.inMemory();
     if (!dark) settings.toggleTheme();
     if (step == 'wordslines') settings.setLyricsByWord(false);
@@ -505,6 +570,7 @@ void main() {
               lyrics: lyrics,
               lyricsFitter: fitter,
               lyricsHearer: hearer,
+              karaoke: karaoke,
             ),
           ),
         ),
@@ -551,6 +617,56 @@ void main() {
         }
         await tester.pump(const Duration(milliseconds: 600));
         await settle();
+      }
+      if (step == 'karaoke') {
+        // The smallest window has no heading button (the song menu has
+        // it): the same dialog is opened directly.
+        if (find.byKey(const ValueKey('lyrics-karaoke')).evaluate().isEmpty) {
+          unawaited(
+            exportShownKaraoke(
+              tester.element(find.byType(LibraryScreen)),
+              lyrics: lyrics,
+              exports: karaoke,
+              hearer: hearer,
+            ),
+          );
+        } else {
+          await tester.tap(find.byKey(const ValueKey('lyrics-karaoke')));
+        }
+        await settle();
+        await tester.pump(const Duration(milliseconds: 600));
+        await settle();
+      }
+      if (step == 'karaokerun' || step == 'karaokedone') {
+        final track = library.all.first;
+        final request = KaraokeRequest(
+          track: track,
+          key: track.sourceKey!,
+          lines: const [],
+          shiftMs: 0,
+          shapes: KaraokeShape.values,
+          voices: const [KaraokeVoice.withVoice],
+        );
+        karaoke
+          ..add(request)
+          ..add(request);
+        await settle();
+        if (step == 'karaokedone') {
+          karaoke.stop();
+          exporter.ends.complete(
+            KaraokeDone([
+              File(
+                r'C:\Users\User\Videos\Ownsemble\Северные комнаты - '
+                'Огни пристани (karaoke).mp4',
+              ),
+              File(
+                r'C:\Users\User\Videos\Ownsemble\Северные комнаты - '
+                'Огни пристани (karaoke, vertical).mp4',
+              ),
+            ]),
+          );
+          await settle();
+        }
       }
       if (step == 'fitwords') {
         // J4: a fit kept before word times; its menu offers to fit again.
@@ -875,6 +991,17 @@ void main() {
     ('wordslong', false, const Size(760, 900)),
     ('fitwords', true, const Size(1440, 900)),
     ('fitwords', false, const Size(480, 800)),
+    // Plan 11 D2/D3: the karaoke dialog, the status bar row, and the
+    // heading with Karaoke video around the words-or-icons width.
+    ('karaoke', true, const Size(1440, 900)),
+    ('karaoke', false, const Size(760, 900)),
+    ('karaoke', true, const Size(480, 800)),
+    ('karaokerun', true, const Size(1440, 900)),
+    ('karaokerun', false, const Size(480, 800)),
+    ('karaokedone', false, const Size(1440, 900)),
+    ('karaokedone', true, const Size(760, 900)),
+    ('words', true, const Size(1180, 900)),
+    ('words', false, const Size(1140, 900)),
   ]) {
     final width = size.width < 600
         ? 'smallest'
