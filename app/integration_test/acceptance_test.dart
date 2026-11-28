@@ -770,6 +770,13 @@ void main() {
           // VK's own server failed; the app must say so quickly.
           serverErrors++;
           notPlayed.add('VK server error: ${songName(track)}');
+        } else if (timing.error!.contains('refuses connections') &&
+            timing.toSoundMs < 9000) {
+          // VK's audio server for this one file refused the connection
+          // (session 69: one song on every run, others played; Windows
+          // takes 3 s to report a refusal, the app tries twice).
+          serverErrors++;
+          notPlayed.add('VK audio server refused: ${songName(track)}');
         } else {
           problems.add('${songName(track)}: ${timing.error}');
         }

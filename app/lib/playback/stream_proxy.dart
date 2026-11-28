@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../storage/audio_storage.dart'
+    show audioServerRefused, isConnectionRefused;
 import 'mp3_length.dart';
 
 /// One upstream stream made reachable for mpv through [StreamProxy].
@@ -281,6 +283,7 @@ class StreamProxy {
     List<String> tries,
   ) async {
     final clock = Stopwatch()..start();
+    var refused = 0;
     for (var attempt = 1; attempt <= 4; attempt++) {
       final left = _upstreamBudget - clock.elapsed;
       if (left <= Duration.zero) break;
@@ -303,9 +306,15 @@ class StreamProxy {
         // The error's type only: messages may carry the server's address.
         final kind = error is TimeoutException
             ? 'timeout'
+            : isConnectionRefused(error)
+            ? 'refused'
             : error.runtimeType.toString();
         tries.add('${clock.elapsedMilliseconds - tryStartedMs} ms $kind');
         outgoing?.abort();
+        // A refused connection is the server's answer (Windows already
+        // tries 3 s before it reports one): a second refusal ends it.
+        refused = kind == 'refused' ? refused + 1 : 0;
+        if (refused >= 2) break;
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
     }
@@ -504,7 +513,13 @@ class StreamProxy {
       }
     }
     if (upstream == null) {
-      stream._fail(0);
+      // Refused only when the tries ended on two refusals in a row, not
+      // on one after timeouts (review finding).
+      final tries = trace.tries;
+      final refused =
+          tries.length >= 2 &&
+          tries.reversed.take(2).every((t) => t.endsWith(' refused'));
+      stream._fail(refused ? audioServerRefused : 0);
       response.statusCode = HttpStatus.badGateway;
       await response.close();
       _report(trace, 'no answer');

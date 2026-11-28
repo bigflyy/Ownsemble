@@ -272,8 +272,21 @@ class AudioStorage extends ChangeNotifier {
   }
 }
 
+/// [AudioServerException.status] when the audio server refused the
+/// connection on every try (no HTTP status): VK's server for that file is
+/// down for this network, while the line and other songs work (session 69:
+/// one song failed so on every acceptance run).
+const audioServerRefused = -1;
+
+/// Whether [error] is a connection the other side refused (Windows
+/// ERROR_CONNECTION_REFUSED and WSAECONNREFUSED, Linux and Android
+/// ECONNREFUSED, macOS ECONNREFUSED).
+bool isConnectionRefused(Object error) =>
+    error is SocketException &&
+    const {1225, 10061, 111, 61}.contains(error.osError?.errorCode);
+
 /// The audio server answered with an error instead of audio, or not at all
-/// ([status] 0).
+/// ([status] 0), or refused the connection ([audioServerRefused]).
 class AudioServerException extends HttpException {
   AudioServerException(this.status) : super('audio server answered $status');
 

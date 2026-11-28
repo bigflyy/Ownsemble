@@ -85,6 +85,9 @@ class PlayTiming {
 String describePlayError(Object error) => switch (error) {
   AudioServerException(status: 0) =>
     "VK's audio server did not answer. Check your connection",
+  AudioServerException(status: audioServerRefused) =>
+    "VK's audio server for this song refuses connections right now. Try "
+        'again later',
   AudioServerException() =>
     "VK's server is not delivering this song right now. Try again later",
   TimeoutException() => "VK's audio server did not answer in time",

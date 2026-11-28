@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/playback/mp3_length.dart' show FileFacts;
 import 'package:ownsemble/playback/stream_proxy.dart';
+import 'package:ownsemble/storage/audio_storage.dart' show audioServerRefused;
 
 import 'mp3_samples.dart';
 
@@ -290,6 +291,17 @@ void main() {
     expect(response.statusCode, HttpStatus.badGateway);
   });
 
+  test('a server that refuses the connection fails as refused after two '
+      'tries', () async {
+    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = closed.port;
+    await closed.close();
+    final stream = proxy.add(Uri.parse('http://127.0.0.1:$port/a'));
+    final (response, _) = await get(stream.localUri);
+    expect(response.statusCode, HttpStatus.badGateway);
+    expect(await stream.upstreamFailure, audioServerRefused);
+  });
+
   test('each request is logged with its range, tries and timing', () async {
     flakyDrops = 1;
     final logs = <ProxyRequestLog>[];
@@ -336,7 +348,9 @@ void main() {
     expect(log.end, 'no answer');
     expect(log.status, 0);
     expect(log.headersMs, isNull);
-    expect(log.tries, hasLength(4));
+    // A closed port refuses: tried twice, not four times (session 69).
+    expect(log.tries, hasLength(2));
+    expect(log.tries, everyElement(endsWith('ms refused')));
     expect(log.toString(), isNot(contains('127.0.0.1')));
   });
 

@@ -23,6 +23,15 @@ void main() {
       );
     });
 
+    test('an audio server that refuses the connection blames VK, not the '
+        'line (session 69: one song failed so on every run while the rest '
+        'played)', () {
+      final text = describePlayError(AudioServerException(audioServerRefused));
+      expect(text, contains("VK's audio server for this song"));
+      expect(text, contains('Try again later'));
+      expect(text, isNot(contains('Check your connection')));
+    });
+
     test('a stalled VK request says VK is not answering', () {
       final text = describePlayError(
         VkException('VK server error 504', transient: true),
