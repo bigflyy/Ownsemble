@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/karaoke/karaoke_exports.dart';
 import 'package:ownsemble/library/file_print.dart';
 import 'package:ownsemble/library/day_range.dart';
 import 'package:ownsemble/library/library_store.dart';
@@ -49,6 +50,8 @@ import 'package:ownsemble/vk/vk_client.dart';
 import 'package:ownsemble/vk/vk_login_window.dart';
 import 'package:ownsemble/vk/vk_session.dart';
 import 'package:path/path.dart' as p;
+
+import '../test/karaoke_ui_test.dart' show FakeExporter;
 
 const shotsDir = String.fromEnvironment(
   'OWNSEMBLE_SHOTS',
@@ -239,6 +242,11 @@ void main() {
     // in the playlist with the long title: 'heading' (its menu), 'name'
     // (Rename's dialog).
     String? playlistsStep,
+    // Picking songs (plan 11 F3), the first song playing, songs 2, 3 and 5
+    // picked: 'bar' (the bar in the column titles' place), 'menu' (a picked
+    // row's right-click menu), 'search' (a search shows one picked song).
+    String? picksStep,
+    bool thumbnails = true,
   }) async {
     final store = LibraryStore.open(':memory:');
     addTearDown(store.close);
@@ -485,6 +493,7 @@ void main() {
     settings.setCalendarListening(calendar);
     if (!dark) settings.toggleTheme();
     if (rail) settings.toggleRail();
+    if (!thumbnails) settings.toggleThumbnails();
     settings.dockTo(dock);
 
     // A song playing while it is saved, and another one downloading.
@@ -818,6 +827,12 @@ void main() {
                 save: (source, ref, lyrics, {md5, meta}) {},
                 routeOf: lyricsRouteBySource((sourceId) => null),
               ),
+              karaoke: picksStep == null
+                  ? null
+                  : KaraokeExports(
+                      exporter: FakeExporter(),
+                      outputFolder: FakeExporter().outputFolder,
+                    ),
             ),
           ),
         ),
@@ -831,6 +846,23 @@ void main() {
     }
     jump.split('').forEach(library.jump.type);
     await tester.pump();
+    if (picksStep != null) {
+      for (final row in [1, 2, 4]) {
+        library.picks.toggle(library.visible[row]);
+      }
+      await tester.pump();
+      if (picksStep == 'search') {
+        await tester.enterText(find.byType(TextField).first, 'Сплин');
+        await tester.pumpAndSettle();
+      }
+      if (picksStep == 'menu') {
+        await tester.tap(
+          find.text(library.visible[2].title).first,
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pumpAndSettle();
+      }
+    }
     if (accountsDialog) {
       await tester.tap(find.byKey(const ValueKey('vk-accounts')));
       await tester.pumpAndSettle();
@@ -1143,6 +1175,7 @@ void main() {
     // Lets the note at the bottom time out, so no timer is left.
     final menuOpen =
         removeStep == 'menu' ||
+        picksStep == 'menu' ||
         const {'rowMenu', 'addMenu', 'heading', 'name'}.contains(playlistsStep);
     if (catalogAdd ||
         albumAddAll ||
@@ -1163,6 +1196,36 @@ void main() {
     remover?.dispose();
     forYou?.dispose();
     playlists?.dispose();
+  }
+
+  for (final (step, dark, size, thumbnails) in [
+    ('bar', true, const Size(1440, 900), true),
+    ('bar', false, const Size(1440, 900), false),
+    ('bar', false, const Size(760, 900), true),
+    ('bar', true, const Size(480, 800), true),
+    ('menu', true, const Size(1440, 900), true),
+    ('search', false, const Size(1440, 900), true),
+    ('search', true, const Size(480, 800), true),
+  ]) {
+    final width = size.width < 600
+        ? 'smallest'
+        : size.width < 1000
+        ? 'narrow'
+        : 'wide';
+    testWidgets(
+      'Picking songs: $step, ${dark ? 'dark' : 'light'}, $width',
+      (t) => shoot(
+        t,
+        '${dark ? 'dark' : 'light'}-picks-$step-$width'
+        '${thumbnails ? '' : '-numbers'}',
+        dark: dark,
+        size: size,
+        dock: size.width < 1000 ? PlayerDock.bottom : PlayerDock.side,
+        playingFirst: true,
+        thumbnails: thumbnails,
+        picksStep: step,
+      ),
+    );
   }
 
   for (final (step, dark, size) in [

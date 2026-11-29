@@ -21,7 +21,13 @@ const shortcuts = <(String keys, String action)>[
   ('Up, Down after letters', 'Next or previous match'),
   ('Enter after letters', 'Play the song jumped to'),
   ('Ctrl + Backspace after letters', 'Delete the last word typed'),
-  ('Esc', 'End the jump, clear the search, leave the search box'),
+  ('Ctrl + click a song', 'Pick it or unpick it; then a click picks too'),
+  ('Shift + click a song', 'Pick the songs from the last clicked one'),
+  ('Ctrl + A', 'Pick every song shown'),
+  (
+    'Esc',
+    'End the jump, stop picking, clear the search, leave the search box',
+  ),
   ('F1 or Ctrl + /', 'This list'),
 ];
 

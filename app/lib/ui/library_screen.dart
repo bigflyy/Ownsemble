@@ -58,6 +58,7 @@ import 'shell_settings.dart';
 import 'shortcuts_help.dart';
 import 'sidebar.dart';
 import 'song_filters.dart';
+import 'song_picks.dart';
 import 'song_remover.dart';
 import 'source_editor.dart';
 import 'sources_scope.dart';
@@ -249,6 +250,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }),
     );
     FocusManager.instance.addEarlyKeyEventHandler(_onEarlyKey);
+    HardwareKeyboard.instance.addHandler(_onPickModifiers);
     _searchFocus.addListener(_endJumpInSearch);
   }
 
@@ -299,6 +301,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return true;
     }
     if (_onPlaceKey(event)) return true;
+    if (_onPickKey(event)) return true;
     if (key == LogicalKeyboardKey.escape &&
         library.searchText.text.isNotEmpty &&
         !_covered) {
@@ -367,6 +370,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
       library.goForward();
       return true;
     }
+    return false;
+  }
+
+  /// Keys of picking songs (plan 11 F3), outside a text field: Esc ends
+  /// picking, Ctrl+A picks every song shown. Physical A, so the Russian
+  /// layout works too.
+  bool _onPickKey(KeyEvent event) {
+    if (_typing || _covered || !_canPick) return false;
+    final keyboard = HardwareKeyboard.instance;
+    if (event.logicalKey == LogicalKeyboardKey.escape && library.picks.active) {
+      library.picks.clear();
+      return true;
+    }
+    if (keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isShiftPressed &&
+        event.physicalKey == PhysicalKeyboardKey.keyA &&
+        library.visible.isNotEmpty) {
+      library.jump.clear();
+      library.picks.pickAll(library.visible);
+      return true;
+    }
+    return false;
+  }
+
+  /// Whether Ctrl or Shift is held where songs can be picked: a click
+  /// then picks wherever it lands on a row, so the row's artist, album and
+  /// version links are off (live check 75d: a Ctrl-click on the album name
+  /// opened the album instead of picking).
+  final _pickKeysHeld = ValueNotifier(false);
+
+  /// Follows Ctrl and Shift for [_pickKeysHeld]; never handles the key.
+  bool _onPickModifiers(KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    _pickKeysHeld.value =
+        _canPick && (keyboard.isControlPressed || keyboard.isShiftPressed);
     return false;
   }
 
@@ -551,6 +590,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     library.removeListener(_editorViewChanged);
     _edit?.dispose();
     FocusManager.instance.removeEarlyKeyEventHandler(_onEarlyKey);
+    HardwareKeyboard.instance.removeHandler(_onPickModifiers);
+    _pickKeysHeld.dispose();
     _searchFocus.removeListener(_endJumpInSearch);
     for (final subscription in _subscriptions) {
       subscription.cancel();
@@ -560,6 +601,91 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   void _playlistsChanged() => library.listsChanged(isPlaylistRef);
+
+  /// Whether songs of this list can be picked (plan 11 F3): any list of
+  /// songs, not a page and not a song's versions (VK uploads, not songs).
+  bool get _canPick =>
+      !library.view.isPage &&
+      library.view.kind != ViewKind.versions &&
+      widget.lyrics != null &&
+      widget.karaoke != null;
+
+  /// A click on row [index]: Shift adds the range from the last clicked
+  /// row, Ctrl picks or unpicks it, and so does a plain click while songs
+  /// are picked (user, 2026-11-29); otherwise it plays.
+  void _clickRow(int index) {
+    final keyboard = HardwareKeyboard.instance;
+    final picks = library.picks;
+    if (_canPick && keyboard.isShiftPressed) {
+      picks.pickRange(library.visible, index);
+      return;
+    }
+    if (_canPick && (keyboard.isControlPressed || picks.active)) {
+      _pickRow(index);
+      return;
+    }
+    _play(index);
+  }
+
+  /// [child], or while [covered] the picks bar over it at its height
+  /// (child kept laid out, unseen), so nothing below moves.
+  Widget _underPicksBar(
+    bool covered, {
+    required double listWidth,
+    required Widget child,
+  }) => !covered
+      ? child
+      : Stack(
+          children: [
+            Visibility.maintain(visible: false, child: child),
+            Positioned.fill(
+              child: _PicksBar(
+                picks: library.picks,
+                shown: library.visible,
+                onKaraoke: _karaokeOfPicks(),
+                width: listWidth,
+              ),
+            ),
+          ],
+        );
+
+  /// Picks or unpicks row [index] (Ctrl-click, a long press).
+  void _pickRow(int index) {
+    library.jump.clear();
+    library.picks.toggle(library.visible[index], row: index);
+  }
+
+  /// "Karaoke videos..." of the picked songs. Picked in a playlist or an
+  /// album, they go into that list's folder, as the whole list's would;
+  /// picked anywhere else, straight into the videos folder.
+  VoidCallback? _karaokeOfPicks() {
+    if (widget.lyrics == null || widget.karaoke == null) return null;
+    // Read on the click, not on every frame of the list (review finding).
+    return () {
+      final songs = [
+        for (final track in library.picks.tracks)
+          library.byId(track.id) ?? track,
+      ];
+      final view = library.view;
+      final ref = view.album;
+      final list =
+          ref != null &&
+          (view.kind == ViewKind.album ||
+              view.kind == ViewKind.vkList && isPlaylistRef(ref));
+      final name = list
+          ? ref.title
+          : songs.length == 1
+          ? '1 picked song'
+          : '${songs.length} picked songs';
+      // Cancel keeps the picks; making the videos ends picking.
+      _karaokeOf(
+        name,
+        songs,
+        folder: list ? null : '',
+        onStarted: library.picks.clear,
+      )?.call();
+    };
+  }
 
   /// Plays the visible song at [index], with the visible list as the list
   /// next and previous move in; clicking the song that is already loaded
@@ -745,11 +871,52 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// A song's right-click menu: Play next and Add to queue, View cover,
   /// Download or Remove download, put on top of a Stack, and in a Stack,
   /// remove this entry.
-  Future<void> _showSongMenu(int index, Offset position) => _showTrackMenu(
-    library.visible[index],
-    position,
-    entryId: library.entryIdAt(index),
-  );
+  Future<void> _showSongMenu(int index, Offset position) {
+    final track = library.visible[index];
+    if (library.picks.isPicked(track)) return _showPicksMenu(position);
+    return _showTrackMenu(track, position, entryId: library.entryIdAt(index));
+  }
+
+  /// The right-click menu of a picked song: what can be done with all the
+  /// picked songs (plan 11 F3).
+  Future<void> _showPicksMenu(Offset position) async {
+    final count = library.picks.count;
+    final karaoke = _karaokeOfPicks();
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        position.dx,
+        position.dy,
+      ),
+      items: [
+        PopupMenuItem(
+          key: const ValueKey('menu-picks-karaoke'),
+          value: 'karaoke',
+          enabled: karaoke != null,
+          child: Text(
+            count == 1
+                ? 'Karaoke video of the picked song...'
+                : 'Karaoke videos of the $count picked songs...',
+          ),
+        ),
+        const PopupMenuDivider(),
+        const PopupMenuItem(
+          key: ValueKey('menu-picks-clear'),
+          value: 'clear',
+          child: Text('Stop picking'),
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'karaoke':
+        karaoke?.call();
+      case 'clear':
+        library.picks.clear();
+    }
+  }
 
   /// The right-click menu of [track], a row of the list or of a page (an
   /// artist's page, plan 09), with [entryId] for a row of History, a Stack
@@ -1221,6 +1388,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             listenable: Listenable.merge([
               library,
               library.jump,
+              library.picks,
+              _pickKeysHeld,
               ?widget.lyrics,
               // Its stage shows in the Lyrics heading's line; it tells only
               // when that text changes (at most once per percent).
@@ -1282,175 +1451,193 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   // An artist's page draws its own heading: photo, name,
                   // Play (plan 09, D2).
                   if (view.kind != ViewKind.artist || artists == null)
-                    _ViewHeading(
-                      title: filters?.view?.name ?? _viewTitle(view),
-                      count: view.kind == ViewKind.artists && artists != null
-                          ? artistCountText(
-                              artists.shown(library.searchText.text).length,
-                              artists.index.length,
-                            )
-                          : view.kind == ViewKind.lyricsChoices
-                          ? _lyricsFoundText()
-                          : view.isPage
-                          ? null
-                          : _countLabel(),
-                      jump: library.jump,
-                      tight: tight,
-                      onBack: view.hasBack ? library.goBack : null,
-                      detail: view.kind == ViewKind.lyricsEdit && _edit != null
-                          ? lyricsEditDetail(_edit!)
-                          : view.kind == ViewKind.versions
-                          ? _versionsDetail()
-                          : view.kind == ViewKind.lyrics
-                          ? _lyricsDetail()
-                          : view.kind == ViewKind.lyricsChoices
-                          ? _lyricsChoicesDetail()
-                          : _albumDetail(view),
-                      actions: [
-                        if (view.kind == ViewKind.artists && artists != null)
-                          ArtistSortButtons(
-                            artists: artists,
-                            compact: listWidth < filterChipsMinWidth,
+                    _underPicksBar(
+                      tight && library.picks.active && _canPick,
+                      listWidth: listWidth,
+                      child: _ViewHeading(
+                        title: filters?.view?.name ?? _viewTitle(view),
+                        count: view.kind == ViewKind.artists && artists != null
+                            ? artistCountText(
+                                artists.shown(library.searchText.text).length,
+                                artists.index.length,
+                              )
+                            : view.kind == ViewKind.lyricsChoices
+                            ? _lyricsFoundText()
+                            : view.isPage
+                            ? null
+                            : _countLabel(),
+                        jump: library.jump,
+                        tight: tight,
+                        onBack: view.hasBack ? library.goBack : null,
+                        detail:
+                            view.kind == ViewKind.lyricsEdit && _edit != null
+                            ? lyricsEditDetail(_edit!)
+                            : view.kind == ViewKind.versions
+                            ? _versionsDetail()
+                            : view.kind == ViewKind.lyrics
+                            ? _lyricsDetail()
+                            : view.kind == ViewKind.lyricsChoices
+                            ? _lyricsChoicesDetail()
+                            : _albumDetail(view),
+                        actions: [
+                          if (view.kind == ViewKind.artists && artists != null)
+                            ArtistSortButtons(
+                              artists: artists,
+                              compact: listWidth < filterChipsMinWidth,
+                            ),
+                          if (view.kind == ViewKind.versions) _versionsSearch(),
+                          if (view.kind == ViewKind.lyricsChoices &&
+                              widget.lyrics != null)
+                            _lyricsAskAgain(widget.lyrics!),
+                          if (view.kind == ViewKind.lyrics &&
+                              switch (widget.lyrics?.state) {
+                                // Another version's words have no timing to
+                                // move until fitted (G4c).
+                                LyricsShown(:final lyrics) =>
+                                  widget.lyrics!.timedOf(lyrics).timed,
+                                _ => false,
+                              })
+                            LyricsTimingControl(
+                              lyrics: widget.lyrics!,
+                              compact: listWidth < lyricsHeadingWordsWidth,
+                            ),
+                          // Lines / Words, for lyrics with word times (J6).
+                          if (view.kind == ViewKind.lyrics &&
+                              switch (widget.lyrics?.state) {
+                                LyricsShown(:final lyrics) =>
+                                  widget.lyrics!.timedOf(lyrics).hasWordTimes,
+                                _ => false,
+                              })
+                            LyricsFollowButton(
+                              byWord: _settings.lyricsByWord,
+                              onChanged: _settings.setLyricsByWord,
+                              compact: listWidth < lyricsHeadingWordsWidth,
+                            ),
+                          // The heading's rule (user, 2026-11-25): every
+                          // button has its words while all of them fit, else
+                          // all are icons with their words in the tooltip.
+                          if (view.kind == ViewKind.lyrics &&
+                              widget.lyricsFitter != null)
+                            LyricsFitButton(
+                              fitter: widget.lyricsFitter!,
+                              compact: listWidth < lyricsHeadingWordsWidth,
+                              onChoose: library.openLyricsChoices,
+                            ),
+                          if (view.kind == ViewKind.lyrics &&
+                              widget.lyricsHearer != null)
+                            HearHeadingButton(
+                              hearer: widget.lyricsHearer!,
+                              compact: listWidth < lyricsHeadingWordsWidth,
+                            ),
+                          // Not in the smallest window, where the heading
+                          // has no room left: the playing song's menu has it.
+                          if (view.kind == ViewKind.lyrics &&
+                              widget.lyrics != null &&
+                              widget.karaoke != null &&
+                              listWidth >= karaokeHeadingMinWidth)
+                            KaraokeHeadingButton(
+                              lyrics: widget.lyrics!,
+                              exports: widget.karaoke!,
+                              hearer: widget.lyricsHearer,
+                              fitter: widget.lyricsFitter,
+                              compact: listWidth < lyricsHeadingWordsWidth,
+                              onChangeLyrics: library.openLyricsChoices,
+                            ),
+                          if (view.kind == ViewKind.lyricsEdit && _edit != null)
+                            LyricsEditActions(
+                              session: _edit!,
+                              compact: listWidth < lyricsEditLabelWidth,
+                              onTapping: _setTapping,
+                              onCancel: () => unawaited(_cancelEditor()),
+                              onSave: _saveEditor,
+                            ),
+                          if (view.kind == ViewKind.lyrics &&
+                              widget.lyrics?.track != null)
+                            _lyricsEditButton(
+                              compact: listWidth < lyricsHeadingWordsWidth,
+                            ),
+                          if (view.kind == ViewKind.lyrics &&
+                              widget.lyrics?.track != null)
+                            _lyricsChooseButton(
+                              compact: listWidth < lyricsHeadingWordsWidth,
+                            ),
+                          ?_albumAddAll(view, tight: tight),
+                          ?_albumMenu(view),
+                          ?_listActions(
+                            view,
+                            compact: listWidth < listActionsCompactWidth,
                           ),
-                        if (view.kind == ViewKind.versions) _versionsSearch(),
-                        if (view.kind == ViewKind.lyricsChoices &&
-                            widget.lyrics != null)
-                          _lyricsAskAgain(widget.lyrics!),
-                        if (view.kind == ViewKind.lyrics &&
-                            switch (widget.lyrics?.state) {
-                              // Another version's words have no timing to
-                              // move until fitted (G4c).
-                              LyricsShown(:final lyrics) =>
-                                widget.lyrics!.timedOf(lyrics).timed,
-                              _ => false,
-                            })
-                          LyricsTimingControl(
-                            lyrics: widget.lyrics!,
-                            compact: listWidth < lyricsHeadingWordsWidth,
-                          ),
-                        // Lines / Words, for lyrics with word times (J6).
-                        if (view.kind == ViewKind.lyrics &&
-                            switch (widget.lyrics?.state) {
-                              LyricsShown(:final lyrics) =>
-                                widget.lyrics!.timedOf(lyrics).hasWordTimes,
-                              _ => false,
-                            })
-                          LyricsFollowButton(
-                            byWord: _settings.lyricsByWord,
-                            onChanged: _settings.setLyricsByWord,
-                            compact: listWidth < lyricsHeadingWordsWidth,
-                          ),
-                        // The heading's rule (user, 2026-11-25): every
-                        // button has its words while all of them fit, else
-                        // all are icons with their words in the tooltip.
-                        if (view.kind == ViewKind.lyrics &&
-                            widget.lyricsFitter != null)
-                          LyricsFitButton(
-                            fitter: widget.lyricsFitter!,
-                            compact: listWidth < lyricsHeadingWordsWidth,
-                            onChoose: library.openLyricsChoices,
-                          ),
-                        if (view.kind == ViewKind.lyrics &&
-                            widget.lyricsHearer != null)
-                          HearHeadingButton(
-                            hearer: widget.lyricsHearer!,
-                            compact: listWidth < lyricsHeadingWordsWidth,
-                          ),
-                        // Not in the smallest window, where the heading
-                        // has no room left: the playing song's menu has it.
-                        if (view.kind == ViewKind.lyrics &&
-                            widget.lyrics != null &&
-                            widget.karaoke != null &&
-                            listWidth >= karaokeHeadingMinWidth)
-                          KaraokeHeadingButton(
-                            lyrics: widget.lyrics!,
-                            exports: widget.karaoke!,
-                            hearer: widget.lyricsHearer,
-                            fitter: widget.lyricsFitter,
-                            compact: listWidth < lyricsHeadingWordsWidth,
-                            onChangeLyrics: library.openLyricsChoices,
-                          ),
-                        if (view.kind == ViewKind.lyricsEdit && _edit != null)
-                          LyricsEditActions(
-                            session: _edit!,
-                            compact: listWidth < lyricsEditLabelWidth,
-                            onTapping: _setTapping,
-                            onCancel: () => unawaited(_cancelEditor()),
-                            onSave: _saveEditor,
-                          ),
-                        if (view.kind == ViewKind.lyrics &&
-                            widget.lyrics?.track != null)
-                          _lyricsEditButton(
-                            compact: listWidth < lyricsHeadingWordsWidth,
-                          ),
-                        if (view.kind == ViewKind.lyrics &&
-                            widget.lyrics?.track != null)
-                          _lyricsChooseButton(
-                            compact: listWidth < lyricsHeadingWordsWidth,
-                          ),
-                        ?_albumAddAll(view, tight: tight),
-                        ?_albumMenu(view),
-                        ?_listActions(
-                          view,
-                          compact: listWidth < listActionsCompactWidth,
-                        ),
-                        if (view.kind == ViewKind.playlists &&
-                            widget.playlists != null)
-                          NewPlaylistButton(
-                            playlists: widget.playlists!,
-                            onMade: library.openList,
-                          ),
-                        if (view.kind == ViewKind.yearReport &&
-                            library.filters != null)
-                          YearArrows(
-                            year: view.year!,
-                            firstYear: switch (library.filters!.firstPlayMs) {
-                              final ms? => DateTime.fromMillisecondsSinceEpoch(
-                                ms,
-                              ).year,
-                              null => null,
-                            },
-                            thisYear: library.filters!.now.year,
-                            onYear: library.showYearReport,
-                          ),
-                        if (statsFilters != null)
-                          PeriodControls(
-                            filters: statsFilters,
-                            settings: _settings,
-                            narrow: listWidth < statsPeriodButtonsMinWidth,
-                            compact: tight,
-                          ),
-                        if (filters != null && periodBesideTitle && !tight)
-                          PeriodControls(
-                            filters: filters,
-                            settings: _settings,
-                            narrow: false,
-                          ),
-                        if (tight && filterBar != null)
-                          // One line that scrolls sideways, like the source
-                          // chips: the list keeps its rows.
-                          Flexible(
-                            flex: 3,
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: SingleChildScrollView(
-                                key: const ValueKey('filter-bar-scroll'),
-                                scrollDirection: Axis.horizontal,
-                                child: filterBar,
+                          if (view.kind == ViewKind.playlists &&
+                              widget.playlists != null)
+                            NewPlaylistButton(
+                              playlists: widget.playlists!,
+                              onMade: library.openList,
+                            ),
+                          if (view.kind == ViewKind.yearReport &&
+                              library.filters != null)
+                            YearArrows(
+                              year: view.year!,
+                              firstYear: switch (library.filters!.firstPlayMs) {
+                                final ms? =>
+                                  DateTime.fromMillisecondsSinceEpoch(ms).year,
+                                null => null,
+                              },
+                              thisYear: library.filters!.now.year,
+                              onYear: library.showYearReport,
+                            ),
+                          if (statsFilters != null)
+                            PeriodControls(
+                              filters: statsFilters,
+                              settings: _settings,
+                              narrow: listWidth < statsPeriodButtonsMinWidth,
+                              compact: tight,
+                            ),
+                          if (filters != null && periodBesideTitle && !tight)
+                            PeriodControls(
+                              filters: filters,
+                              settings: _settings,
+                              narrow: false,
+                            ),
+                          if (tight && filterBar != null)
+                            // One line that scrolls sideways, like the source
+                            // chips: the list keeps its rows.
+                            Flexible(
+                              flex: 3,
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: SingleChildScrollView(
+                                  key: const ValueKey('filter-bar-scroll'),
+                                  scrollDirection: Axis.horizontal,
+                                  child: filterBar,
+                                ),
                               ),
                             ),
-                          ),
-                      ],
-                      // A song's versions are one song: nothing to filter.
-                      // On Songs the source chips join the filter chips.
-                      filter: filters == null ? sourceChips : null,
+                        ],
+                        // A song's versions are one song: nothing to filter.
+                        // On Songs the source chips join the filter chips.
+                        filter: filters == null ? sourceChips : null,
+                      ),
                     ),
                   if (filterBar != null && !tight)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
                       child: filterBar,
                     ),
-                  if (!tight &&
+                  // In the column titles' place, at their height, so the
+                  // rows stay under the mouse when picking starts; a short
+                  // window has no titles: the bar covers the heading there.
+                  if (!tight && library.picks.active && _canPick)
+                    _underPicksBar(
+                      true,
+                      listWidth: listWidth,
+                      child: _ListHeader(
+                        numbered: !_settings.thumbnails,
+                        showAlbum: showAlbum,
+                        playColumns: playColumns,
+                        filters: filters,
+                      ),
+                    )
+                  else if (!tight &&
                       !view.isPage &&
                       (library.visible.isNotEmpty ||
                           (widget.catalog?.active ?? false)))
@@ -2347,10 +2534,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 isCurrent: _isPlaying(track, current.data),
                 isJump: index == library.jump.row,
                 playing: playing,
+                picked: library.picks.isPicked(track),
+                picking: library.picks.active,
+                linksOff: library.picks.active || _pickKeysHeld.value,
                 onTap: () {
                   library.jump.clear();
-                  _play(index);
+                  _clickRow(index);
                 },
+                onLongPress: _canPick && handle == null
+                    ? () => _pickRow(index)
+                    : null,
                 onMenu: (position) => _showSongMenu(index, position),
                 favorite: widget.collections?.isFavorite(track.id) ?? false,
                 onFavorite:
@@ -2825,7 +3018,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// "Karaoke videos..." of [songs], the songs of the list [name] (plan 11
   /// F2); null when the app makes no karaoke videos.
-  VoidCallback? _karaokeOf(String name, List<Track> songs) {
+  VoidCallback? _karaokeOf(
+    String name,
+    List<Track> songs, {
+    String? folder,
+    VoidCallback? onStarted,
+  }) {
     final lyrics = widget.lyrics;
     final exports = widget.karaoke;
     if (lyrics == null || exports == null || songs.isEmpty) return null;
@@ -2833,6 +3031,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       exportKaraokeBatch(
         context,
         name: name,
+        folder: folder,
+        onStarted: onStarted,
         tracks: songs,
         lyrics: lyrics,
         exports: exports,
@@ -4005,7 +4205,11 @@ class _SongRow extends StatelessWidget {
     required this.isCurrent,
     required this.isJump,
     required this.playing,
+    this.picked = false,
+    this.picking = false,
+    this.linksOff = false,
     required this.onTap,
+    this.onLongPress,
     required this.onMenu,
     required this.versionTag,
     this.favorite = false,
@@ -4091,7 +4295,22 @@ class _SongRow extends StatelessWidget {
 
   /// Whether the player is playing (not paused), for the current row.
   final bool playing;
+
+  /// Whether the song is picked (plan 11 F3): a check on its cover.
+  final bool picked;
+
+  /// Whether the list is picking songs: a row's fill then means picked, so
+  /// the playing song keeps only its mark.
+  final bool picking;
+
+  /// A click anywhere on the row is the row's: while picking, or while
+  /// Ctrl or Shift is held, its links would open another list.
+  final bool linksOff;
   final VoidCallback onTap;
+
+  /// Starts picking with this song (a long press, for touch); null where
+  /// songs cannot be picked.
+  final VoidCallback? onLongPress;
 
   /// Opens the song's menu at a position on screen (right click).
   final void Function(Offset position) onMenu;
@@ -4178,216 +4397,416 @@ class _SongRow extends StatelessWidget {
     ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
-      child: Material(
-        color: isCurrent ? colors.accentBg : Colors.transparent,
-        // Material fades a new shape in over 200 ms: too slow for an outline
-        // that moves with every key.
-        animationDuration: Duration.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: isJump
-              ? BorderSide(color: colors.accent, width: 1.5)
-              : BorderSide.none,
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          hoverColor: colors.hover,
-          onTap: onTap,
-          onSecondaryTapUp: (details) => onMenu(details.globalPosition),
-          child: RowHoverScope(
-            child: Opacity(
-              opacity: unplayable ? 0.5 : 1,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: dragHandle == null ? 14 : 0,
-                  right: 14,
-                ),
-                child: Row(
-                  children: [
-                    ?dragHandle,
-                    SizedBox(
-                      width: 44,
-                      child: thumbnails
-                          ? Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                TrackTile(track: cover, size: 44, radius: 8),
-                                if (isCurrent)
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xB30A0C10),
-                                      borderRadius: BorderRadius.circular(8),
+      // A long press picks with touch only: with the mouse, a held click
+      // stays a click, and it never takes a playlist's drag handle (review
+      // finding).
+      child: GestureDetector(
+        supportedDevices: const {
+          PointerDeviceKind.touch,
+          PointerDeviceKind.stylus,
+        },
+        onLongPress: onLongPress,
+        child: Material(
+          color: (picking ? picked : isCurrent)
+              ? colors.accentBg
+              : Colors.transparent,
+          // Material fades a new shape in over 200 ms: too slow for an outline
+          // that moves with every key.
+          animationDuration: Duration.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: isJump
+                ? BorderSide(color: colors.accent, width: 1.5)
+                : BorderSide.none,
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            hoverColor: colors.hover,
+            onTap: onTap,
+            onSecondaryTapUp: (details) => onMenu(details.globalPosition),
+            child: RowHoverScope(
+              // While picking (or about to, Ctrl or Shift held), a click
+              // anywhere on the row picks it: its artist, album and version
+              // links would open another list and drop the picks (review
+              // finding, live check 75d).
+              child: AbsorbPointer(
+                absorbing: linksOff,
+                child: Opacity(
+                  opacity: unplayable ? 0.5 : 1,
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left: dragHandle == null ? 14 : 0,
+                      right: 14,
+                    ),
+                    child: Row(
+                      children: [
+                        ?dragHandle,
+                        SizedBox(
+                          width: 44,
+                          child: picked
+                              ? _PickedMark(
+                                  key: ValueKey('picked-${track.id}'),
+                                  cover: thumbnails ? cover : null,
+                                )
+                              : thumbnails
+                              ? Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    TrackTile(
+                                      track: cover,
+                                      size: 44,
+                                      radius: 8,
                                     ),
-                                    alignment: Alignment.center,
-                                    child: PlayingMark(
-                                      playing: playing,
-                                      size: 18,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                              ],
-                            )
-                          : Align(
-                              alignment: Alignment.centerRight,
-                              child: isCurrent
-                                  ? PlayingMark(
-                                      playing: playing,
-                                      size: 16,
-                                      color: colors.accent,
-                                    )
-                                  : Text(
-                                      '$number',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: colors.dim2,
+                                    if (isCurrent)
+                                      Container(
+                                        width: 44,
+                                        height: 44,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xB30A0C10),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: PlayingMark(
+                                          playing: playing,
+                                          size: 18,
+                                          color: Colors.white,
+                                        ),
                                       ),
-                                    ),
-                            ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      flex: 16,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                              color: isCurrent ? colors.currentText : null,
-                            ),
-                          ),
-                          if (tagsUnderTitle)
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: ArtistAlbumLine(
-                                    key: ValueKey('artist-line-${track.id}'),
-                                    artist: track.artist,
-                                    album: '',
-                                    style: dimStyle,
-                                    albumStyle: dimStyle,
-                                    track: track,
-                                  ),
+                                  ],
+                                )
+                              : Align(
+                                  alignment: Alignment.centerRight,
+                                  child: isCurrent
+                                      ? PlayingMark(
+                                          playing: playing,
+                                          size: 16,
+                                          color: colors.accent,
+                                        )
+                                      : Text(
+                                          '$number',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: colors.dim2,
+                                          ),
+                                        ),
                                 ),
-                                ...tags(compact: false),
-                              ],
-                            )
-                          else
-                            ArtistAlbumLine(
-                              key: ValueKey('artist-line-${track.id}'),
-                              artist: track.artist,
-                              album: '',
-                              style: dimStyle,
-                              albumStyle: dimStyle,
-                              track: track,
-                            ),
-                        ],
-                      ),
-                    ),
-                    // Album, with the gone and filler tags at its end, so
-                    // a tag never shifts the columns. In a narrow column the
-                    // tags shrink to an icon with the same explanation.
-                    if (showAlbum) ...[
-                      const SizedBox(width: 14),
-                      Expanded(
-                        flex: 10,
-                        child: LayoutBuilder(
-                          builder: (context, box) => Row(
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          flex: 16,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                child: AlbumLink(
-                                  key: ValueKey('album-${track.id}'),
-                                  album: cover.album ?? '',
-                                  style: dimStyle,
-                                  onOpen: (cover.album ?? '').isEmpty
-                                      ? null
-                                      : onOpenAlbum,
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                  color: isCurrent ? colors.currentText : null,
                                 ),
                               ),
-                              if (!tagsUnderTitle)
-                                ...tags(compact: box.maxWidth < 150),
+                              if (tagsUnderTitle)
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: ArtistAlbumLine(
+                                        key: ValueKey(
+                                          'artist-line-${track.id}',
+                                        ),
+                                        artist: track.artist,
+                                        album: '',
+                                        style: dimStyle,
+                                        albumStyle: dimStyle,
+                                        track: track,
+                                      ),
+                                    ),
+                                    ...tags(compact: false),
+                                  ],
+                                )
+                              else
+                                ArtistAlbumLine(
+                                  key: ValueKey('artist-line-${track.id}'),
+                                  artist: track.artist,
+                                  album: '',
+                                  style: dimStyle,
+                                  albumStyle: dimStyle,
+                                  track: track,
+                                ),
                             ],
                           ),
                         ),
-                      ),
-                    ] else if (!tagsUnderTitle)
-                      ...tags(compact: true),
-                    const SizedBox(width: _heartGap),
-                    SizedBox(
-                      width: _heartWidth,
-                      child: action != null
-                          ? OverflowBox(
-                              maxWidth: 34,
-                              maxHeight: 34,
-                              child: action,
-                            )
-                          : onFavorite == null
-                          ? null
-                          : RowHeart(
-                              key: ValueKey('heart-${track.id}'),
-                              favorite: favorite,
-                              onPressed: onFavorite!,
-                            ),
-                    ),
-                    const SizedBox(width: 14),
-                    if (mark != null)
-                      SizedBox(width: 18, child: mark)
-                    else
-                      _SourceMark(
-                        track: track,
-                        meaning: meaning,
-                        child: storage != null && (downloading || saving)
-                            ? FillingIcon(
-                                key: ValueKey('filling-${track.id}'),
-                                storage: storage!,
-                                track: track,
-                                icon: icon,
-                                filled: downloading
-                                    ? Icons.download
-                                    : Icons.cloud,
-                                size: 18,
-                                color: sourceColor(context, track),
-                              )
-                            : Icon(
-                                icon,
-                                key: ValueKey(
-                                  'mark-${track.id}-${icon.codePoint}',
-                                ),
-                                size: 18,
-                                color: sourceColor(context, track),
+                        // Album, with the gone and filler tags at its end, so
+                        // a tag never shifts the columns. In a narrow column the
+                        // tags shrink to an icon with the same explanation.
+                        if (showAlbum) ...[
+                          const SizedBox(width: 14),
+                          Expanded(
+                            flex: 10,
+                            child: LayoutBuilder(
+                              builder: (context, box) => Row(
+                                children: [
+                                  Expanded(
+                                    child: AlbumLink(
+                                      key: ValueKey('album-${track.id}'),
+                                      album: cover.album ?? '',
+                                      style: dimStyle,
+                                      onOpen: (cover.album ?? '').isEmpty
+                                          ? null
+                                          : onOpenAlbum,
+                                    ),
+                                  ),
+                                  if (!tagsUnderTitle)
+                                    ...tags(compact: box.maxWidth < 150),
+                                ],
                               ),
-                      ),
-                    ..._playCells(
-                      playColumns,
-                      periodPlays: periodPlays,
-                      allTimePlays: allTimePlays,
-                      addedAt: (statsOf ?? track).addedAt,
-                      now: now ?? DateTime.now(),
-                      colors: colors,
-                      blank: !(statsOf ?? track).inLibrary,
+                            ),
+                          ),
+                        ] else if (!tagsUnderTitle)
+                          ...tags(compact: true),
+                        const SizedBox(width: _heartGap),
+                        SizedBox(
+                          width: _heartWidth,
+                          child: action != null
+                              ? OverflowBox(
+                                  maxWidth: 34,
+                                  maxHeight: 34,
+                                  child: action,
+                                )
+                              : onFavorite == null
+                              ? null
+                              : RowHeart(
+                                  key: ValueKey('heart-${track.id}'),
+                                  favorite: favorite,
+                                  onPressed: onFavorite!,
+                                ),
+                        ),
+                        const SizedBox(width: 14),
+                        if (mark != null)
+                          SizedBox(width: 18, child: mark)
+                        else
+                          _SourceMark(
+                            track: track,
+                            meaning: meaning,
+                            child: storage != null && (downloading || saving)
+                                ? FillingIcon(
+                                    key: ValueKey('filling-${track.id}'),
+                                    storage: storage!,
+                                    track: track,
+                                    icon: icon,
+                                    filled: downloading
+                                        ? Icons.download
+                                        : Icons.cloud,
+                                    size: 18,
+                                    color: sourceColor(context, track),
+                                  )
+                                : Icon(
+                                    icon,
+                                    key: ValueKey(
+                                      'mark-${track.id}-${icon.codePoint}',
+                                    ),
+                                    size: 18,
+                                    color: sourceColor(context, track),
+                                  ),
+                          ),
+                        ..._playCells(
+                          playColumns,
+                          periodPlays: periodPlays,
+                          allTimePlays: allTimePlays,
+                          addedAt: (statsOf ?? track).addedAt,
+                          now: now ?? DateTime.now(),
+                          colors: colors,
+                          blank: !(statsOf ?? track).inLibrary,
+                        ),
+                        const SizedBox(width: 14),
+                        SizedBox(
+                          width: 44,
+                          child: Text(
+                            formatDuration(
+                              Duration(seconds: track.durationSec),
+                            ),
+                            textAlign: TextAlign.right,
+                            style: TextStyle(fontSize: 13, color: colors.dim2),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 14),
-                    SizedBox(
-                      width: 44,
-                      child: Text(
-                        formatDuration(Duration(seconds: track.durationSec)),
-                        textAlign: TextAlign.right,
-                        style: TextStyle(fontSize: 13, color: colors.dim2),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The list width below which the picks bar's buttons are icons.
+const picksBarWordsWidth = 560.0;
+
+/// The bar that takes the column titles' place while songs are picked
+/// (plan 11 F3): X ends picking, the count (with how many a search hides),
+/// Pick all for the songs shown, and Karaoke videos of the picked songs.
+class _PicksBar extends StatelessWidget {
+  const _PicksBar({
+    required this.picks,
+    required this.shown,
+    required this.onKaraoke,
+    required this.width,
+  });
+
+  final SongPicks picks;
+
+  /// The list's width: below [picksBarWordsWidth] the buttons are icons.
+  final double width;
+
+  /// The songs the list shows now.
+  final List<Track> shown;
+
+  /// Null: the app makes no karaoke videos.
+  final VoidCallback? onKaraoke;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    final count = picks.count;
+    final shownIds = {for (final track in shown) track.id};
+    final hidden = picks.tracks
+        .where((track) => !shownIds.contains(track.id))
+        .length;
+    final compact = ButtonStyle(
+      visualDensity: VisualDensity.compact,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 10),
+      ),
+      minimumSize: const WidgetStatePropertyAll(Size(0, 26)),
+    );
+    // The size only: a button's own text style would drop the app's font.
+    const small = TextStyle(fontSize: 13);
+    // Short of room, the buttons are icons with their words in the
+    // tooltip, as in the heading.
+    final narrow = width < picksBarWordsWidth;
+    const iconBox = BoxConstraints.tightFor(width: 34, height: 26);
+    return Container(
+      key: const ValueKey('picks-bar'),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
+      margin: const EdgeInsets.only(bottom: 2),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: colors.line)),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            key: const ValueKey('picks-clear'),
+            tooltip: 'Stop picking (Esc)',
+            onPressed: picks.clear,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 30, height: 26),
+            padding: EdgeInsets.zero,
+            iconSize: 18,
+            icon: const Icon(Icons.close),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              [
+                count == 1 ? '1 song picked' : '$count songs picked',
+                if (hidden > 0) '$hidden not shown by the search',
+              ].join(', '),
+              key: const ValueKey('picks-count'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: colors.accent,
+              ),
+            ),
+          ),
+          if (!picks.allPicked(shown))
+            narrow
+                ? IconButton(
+                    key: const ValueKey('picks-all'),
+                    tooltip: 'Pick all: every song shown (Ctrl+A)',
+                    onPressed: () => picks.pickAll(shown),
+                    constraints: iconBox,
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    icon: const Icon(Icons.select_all),
+                  )
+                : Tooltip(
+                    message: 'Pick every song shown (Ctrl+A)',
+                    child: TextButton(
+                      key: const ValueKey('picks-all'),
+                      style: compact,
+                      onPressed: () => picks.pickAll(shown),
+                      child: const Text('Pick all', style: small),
+                    ),
+                  ),
+          if (onKaraoke != null)
+            narrow
+                ? IconButton(
+                    key: const ValueKey('picks-karaoke'),
+                    tooltip: 'Karaoke videos of the picked songs...',
+                    onPressed: onKaraoke,
+                    constraints: iconBox,
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    color: Theme.of(context).colorScheme.primary,
+                    icon: const Icon(Icons.movie_outlined),
+                  )
+                : TextButton.icon(
+                    key: const ValueKey('picks-karaoke'),
+                    style: compact,
+                    onPressed: onKaraoke,
+                    icon: const Icon(Icons.movie_outlined, size: 16),
+                    label: const Text('Karaoke videos...', style: small),
+                  ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A picked row's leading mark: a check on the dimmed cover, or alone
+/// where the list shows numbers.
+class _PickedMark extends StatelessWidget {
+  const _PickedMark({super.key, required this.cover});
+
+  /// The song for the cover tile; null: numbers instead of covers.
+  final Track? cover;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    final check = Container(
+      width: 24,
+      height: 24,
+      decoration: BoxDecoration(color: colors.accent, shape: BoxShape.circle),
+      alignment: Alignment.center,
+      child: Icon(Icons.check, size: 16, color: colors.onAccent),
+    );
+    final cover = this.cover;
+    if (cover == null) {
+      return Align(alignment: Alignment.centerRight, child: check);
+    }
+    return Semantics(
+      label: 'Picked',
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Opacity(
+            opacity: 0.45,
+            child: TrackTile(track: cover, size: 44, radius: 8),
+          ),
+          check,
+        ],
       ),
     );
   }

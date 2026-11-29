@@ -18,6 +18,7 @@ import 'albums.dart';
 import 'collections_controller.dart';
 import 'place_history.dart';
 import 'song_filters.dart';
+import 'song_picks.dart';
 import 'type_jump.dart';
 
 /// Height of one song row; fixed so the list can skip layout of hidden rows.
@@ -596,6 +597,10 @@ class LibraryController extends ChangeNotifier {
   /// Typing on the list jumps to a song. Any change of the rows ends a jump,
   /// since it holds a row number.
   late final jump = TypeJump(rows: () => _visible, reveal: _revealRow);
+
+  /// The songs picked in this list (plan 11 F3). Going to another list
+  /// clears them; a new search keeps them.
+  final picks = SongPicks();
 
   /// Called after [replaceTracks] with the new version's lookup, so lists
   /// kept elsewhere (the play list) can take over its songs and the old
@@ -1189,7 +1194,10 @@ class LibraryController extends ChangeNotifier {
 
   /// Switches the list to [view] and scrolls to its top.
   void showView(LibraryView view) {
-    if (view != _view) _places.leave(_here);
+    if (view != _view) {
+      _places.leave(_here);
+      picks.clear();
+    }
     _view = view;
     _writeSetting?.call(viewSetting, _encodeView(view));
     _rebuildBase();
@@ -1309,6 +1317,7 @@ class LibraryController extends ChangeNotifier {
   /// is on screen. The search box follows, without counting as a new search.
   void _showList(LibraryView view, String search, int? source) {
     if (view == _view && search == _appliedQuery && source == _source) return;
+    if (view != _view) picks.clear();
     _view = view;
     _writeSetting?.call(viewSetting, _encodeView(view));
     if (source != _source) {
@@ -1383,6 +1392,7 @@ class LibraryController extends ChangeNotifier {
       // (Back returns to Lyrics), as in Spotify.
       _places.leave(_here);
       _view = LibraryView.songs;
+      picks.clear();
       _writeSetting?.call(viewSetting, _encodeView(_view));
       _rebuildBase();
     } else if (_isNewSearch(_appliedQuery, query)) {
@@ -1617,6 +1627,7 @@ class LibraryController extends ChangeNotifier {
     _rebuildBase();
     _applySearch();
     jump.clear();
+    picks.refresh(byId);
     notifyListeners();
     onTracksReplaced?.call(byId);
   }
@@ -1634,6 +1645,7 @@ class LibraryController extends ChangeNotifier {
     filters?.removeListener(_onFiltersChanged);
     _versionList?.removeListener(_onVersionListChanged);
     jump.dispose();
+    picks.dispose();
     searchText.dispose();
     scroll.dispose();
     super.dispose();
