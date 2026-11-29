@@ -17,6 +17,7 @@ import '../karaoke/karaoke_script.dart' show KaraokeShape;
 import '../library/track.dart';
 import '../lyrics/lyrics_controller.dart';
 import '../lyrics/lyrics_fitter.dart';
+import '../lyrics/lyrics_hearer.dart';
 import 'karaoke_dialog.dart';
 import 'theme.dart';
 
@@ -41,10 +42,21 @@ class KaraokeBatchSong {
 }
 
 /// What [timing] gives for every song: the plan of each song that can be
-/// made, and the songs skipped with the reason.
-({List<(KaraokeBatchSong, KaraokePlan)> ready, List<KaraokeSkip> skipped})
-planKaraokeBatch(List<KaraokeBatchSong> songs, KaraokeTiming timing) {
+/// made, the songs whose words are heard first ([hear], plan 11 F2b: the
+/// songs [timing] cannot make that hearing would give lines), and the
+/// songs skipped with the reason.
+({
+  List<(KaraokeBatchSong, KaraokePlan)> ready,
+  List<KaraokeBatchSong> heard,
+  List<KaraokeSkip> skipped,
+})
+planKaraokeBatch(
+  List<KaraokeBatchSong> songs,
+  KaraokeTiming timing, {
+  bool hear = false,
+}) {
   final ready = <(KaraokeBatchSong, KaraokePlan)>[];
+  final heard = <KaraokeBatchSong>[];
   final skipped = <KaraokeSkip>[];
   for (final song in songs) {
     final title = song.track.title;
@@ -64,6 +76,10 @@ planKaraokeBatch(List<KaraokeBatchSong> songs, KaraokeTiming timing) {
       ready.add((song, plan));
       continue;
     }
+    if (hear && source.hearable) {
+      heard.add(song);
+      continue;
+    }
     final why = !offerTiming
         ? (source.reason ?? 'it has no timed lyrics')
         : plan.explain;
@@ -74,8 +90,96 @@ planKaraokeBatch(List<KaraokeBatchSong> songs, KaraokeTiming timing) {
           : why,
     ));
   }
-  return (ready: ready, skipped: skipped);
+  return (ready: ready, heard: heard, skipped: skipped);
 }
+
+/// About how many seconds hearing the words of a song of [seconds] takes
+/// ([gpu]: on the GPU). Measured (plan 10 I2i): 13-31 s a song on the GPU,
+/// 75-347 s on the CPU.
+int karaokeHearSeconds(int seconds, {required bool gpu}) =>
+    (seconds * (gpu ? 0.15 : 1.2)).round() + 10;
+
+/// [hearStageText] for the karaoke row: "hearing its words, 40%",
+/// "hearing its words: separating the voice from the music, 40%".
+String karaokeHearingText(HearStage stage) {
+  final text = hearStageText(stage);
+  const same = 'hearing the words';
+  return text.startsWith(same)
+      ? 'hearing its words${text.substring(same.length)}'
+      : 'hearing its words: $text';
+}
+
+/// The export's first step for a song without timed lyrics (plan 11 F2b):
+/// [hearer] hears the upload [key] of [track], the karaoke row shows how
+/// far, and the video is made of the words heard ([lyrics] as they are
+/// then, timed Automatic). A Stop of the export stops the hearing; a Stop
+/// of the hearing alone (on the song's Lyrics place) drops this song only.
+KaraokeHearFirst karaokeHearFirst({
+  required LyricsHearer hearer,
+  required LyricsController lyrics,
+  required Track track,
+  required String key,
+}) => (onStage, stop) async {
+  void follow() {
+    final stage = hearer.stageOf(key);
+    if (stage != null) {
+      onStage(KaraokeHearing(karaokeHearingText(stage), hearStageShare(stage)));
+    }
+  }
+
+  var hearing = true;
+  hearer.addListener(follow);
+  // Only this song's run: the stop is dropped when this step ends.
+  unawaited(
+    stop.future.then((_) {
+      if (hearing && hearer.job?.key == key) hearer.stop();
+    }),
+  );
+  try {
+    final outcome = await hearer.hearForExport(track, key: key);
+    switch (outcome) {
+      case HearStopped():
+        return const KaraokeFitted(
+          note: 'Hearing its words was stopped, so no video was made.',
+        );
+      // The hearer's own words ask to hear it again; here the video is
+      // what is made again (review finding).
+      case HearFailed() when lyrics.routeKeyOf(track) != key:
+        return const KaraokeFitted(
+          note: "The song's version changed; make its video again.",
+        );
+      case HearFailed(:final message):
+        return KaraokeFitted(
+          note: 'Its words could not be heard, so no video was made: $message',
+        );
+      case HearDone():
+        final now = lyrics.songLyricsOf(track);
+        if (now == null || now.key != key) {
+          return const KaraokeFitted(
+            note: "The song's version changed; make its video again.",
+          );
+        }
+        final source = karaokeSourceFor(now);
+        final plan = planKaraoke(
+          source,
+          KaraokeTiming.automatic,
+          seconds: track.durationSec.round(),
+        );
+        if (!plan.possible || plan.fitFirst || plan.lines!.isEmpty) {
+          return KaraokeFitted(
+            note: source.reason != null && !source.hearable
+                ? source.reason
+                : 'No timed words were heard, so no video was made.',
+            noWords: true,
+          );
+        }
+        return KaraokeFitted(lines: plan.lines, shiftMs: plan.shiftMs);
+    }
+  } finally {
+    hearing = false;
+    hearer.removeListener(follow);
+  }
+};
 
 String _withoutStop(String text) =>
     text.endsWith('.') ? text.substring(0, text.length - 1) : text;
@@ -132,6 +236,7 @@ Future<KaraokeChoice?> showKaraokeBatchDialog(
     void Function(bool waiting) onSlowDown,
   )
   lookUp,
+  LyricsHearer? hearer,
 }) => showDialog<KaraokeChoice>(
   context: context,
   builder: (context) => KaraokeBatchDialog(
@@ -139,6 +244,7 @@ Future<KaraokeChoice?> showKaraokeBatchDialog(
     songs: songs,
     exports: exports,
     lookUp: lookUp,
+    hearer: hearer,
   ),
 );
 
@@ -149,6 +255,7 @@ class KaraokeBatchDialog extends StatefulWidget {
     required this.songs,
     required this.exports,
     required this.lookUp,
+    this.hearer,
   });
 
   final String name;
@@ -161,6 +268,10 @@ class KaraokeBatchDialog extends StatefulWidget {
     void Function(bool waiting) onSlowDown,
   )
   lookUp;
+
+  /// Hears the words of songs without timed lyrics first when the user
+  /// asks (plan 11 F2b); null: not offered.
+  final LyricsHearer? hearer;
 
   @override
   State<KaraokeBatchDialog> createState() => _KaraokeBatchDialogState();
@@ -183,6 +294,7 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
   var _lookingUp = true;
   var _waitingForVk = false;
   var _showSkipped = false;
+  var _hear = false;
 
   @override
   void initState() {
@@ -265,10 +377,18 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
     final exports = widget.exports;
     final songs = widget.songs;
     final done = songs.where((song) => song.lookedUp).length;
-    final batch = planKaraokeBatch(songs, _timing);
+    final hearer = widget.hearer;
+    // Songs whose words could be heard first (the box is offered for them).
+    final hearable = hearer == null
+        ? 0
+        : planKaraokeBatch(songs, _timing, hear: true).heard.length;
+    final hear = hearer != null && _hear && hearable > 0;
+    final batch = planKaraokeBatch(songs, _timing, hear: hear);
     final ready = batch.ready;
+    final heard = batch.heard;
+    final makeable = ready.length + heard.length;
     final videosEach = _shapes.length * _voices.length;
-    final videos = ready.length * videosEach;
+    final videos = makeable * videosEach;
     final withoutVoice = _voices.contains(KaraokeVoice.withoutVoice);
     var estimate = 0;
     var separating = 0;
@@ -288,6 +408,19 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
         fitMb = song.source!.fitModelMegabytes;
       }
     }
+    final hearOnGpu = hearer?.onGpu ?? false;
+    for (final song in heard) {
+      final seconds = song.track.durationSec.round();
+      estimate +=
+          karaokeHearSeconds(seconds, gpu: hearOnGpu) +
+          exports.estimateSeconds(
+            seconds: seconds,
+            videos: videosEach,
+            withoutVoice: withoutVoice,
+          );
+      if (withoutVoice) separating += exports.separateSeconds(seconds);
+    }
+    final gpuAddOn = withoutVoice && exports.gpuAddOnMissing;
     bool possible(KaraokeTiming timing) => songs.any((song) {
       final source = song.source;
       return source != null &&
@@ -301,28 +434,47 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
       if (!exports.toolReady) ('the video maker', exports.toolMegabytes),
       if (withoutVoice && !exports.separatorReady)
         ('the voice remover', exports.separatorMegabytes),
-      if (withoutVoice && exports.gpuAddOnMissing)
-        ('the GPU add-on', exports.gpuAddOnMegabytes),
+      if (gpuAddOn) ('the GPU add-on', exports.gpuAddOnMegabytes),
       if (fitFirst > 0 && fitMb > 0) ('the fit model', fitMb),
+      if (hear && !hearer.bundleReady(HearBundle.hearWords))
+        (
+          'the models that hear the words',
+          hearer.bundleMegabytes(HearBundle.hearWords),
+        ),
+      // The same add-on hears on the GPU; named once.
+      if (hear && hearOnGpu && !gpuAddOn && !hearer.bundleReady(HearBundle.gpu))
+        ('the GPU add-on', hearer.bundleMegabytes(HearBundle.gpu)),
     ];
     final downloadMb = downloads.fold(0, (sum, item) => sum + item.$2);
     final folder = KaraokeBatch(name: widget.name)
         .folderIn(exports.outputFolder());
     final skipped = batch.skipped;
+    final afterHearing = heard.isEmpty
+        ? ''
+        : ' (${heard.length} after hearing '
+              "${heard.length == 1 ? 'its' : 'their'} words)";
     final summary = _lookingUp
         ? (_waitingForVk
               ? 'VK asks to wait a minute before more lyrics; looking up '
                     'again in a minute ($done of ${songs.length}).'
               : 'Looking up lyrics: $done of ${songs.length} songs.')
-        : ready.length == songs.length
-        ? 'All ${songs.length} songs can be made.'
-        : '${ready.length} of ${songs.length} songs can be made; '
+        : makeable == songs.length
+        ? 'All ${songs.length} songs can be made$afterHearing.'
+        : '$makeable of ${songs.length} songs can be made$afterHearing; '
               '${skipped.length} skipped.';
     final notes = <String>[
       if (fitFirst > 0)
         '$fitFirst ${fitFirst == 1 ? 'song gets its' : 'songs get their'} '
             'words fitted to the recording first.',
-      if (ready.isNotEmpty)
+      if (heard.isNotEmpty)
+        "${heard.length == 1 ? 'One song gets its' : '${heard.length} songs get their'} "
+            'words heard first, about '
+            "${hearOnGpu ? '15 to 40 seconds' : '1 to 6 minutes'} a song; a "
+            'song with no words heard is skipped then.',
+      if (hear && hearer.laterMegabytes > 0)
+        'A song not in Russian also downloads Whisper once '
+            '(${hearer.laterMegabytes} MB).',
+      if (makeable > 0)
         '${videos == 1 ? 'One video' : '$videos videos'}: '
             '${karaokeTimeText(estimate)}'
             '${separating * 2 > estimate ? ', most of it taking the voice out' : ''}. '
@@ -336,7 +488,7 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
       'Saved in ${folder.path}.',
     ];
     final queued = exports.job != null || exports.waiting.isNotEmpty;
-    final canExport = !_lookingUp && ready.isNotEmpty;
+    final canExport = !_lookingUp && makeable > 0;
     return AlertDialog(
       key: const ValueKey('karaoke-batch-dialog'),
       title: const Text('Make karaoke videos'),
@@ -367,6 +519,22 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
                     key: const ValueKey('karaoke-batch-progress'),
                     value: songs.isEmpty ? null : done / songs.length,
                     minHeight: 2,
+                  ),
+                ),
+              if (!_lookingUp && hearable > 0)
+                CheckboxListTile(
+                  key: const ValueKey('karaoke-batch-hear'),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  dense: true,
+                  value: _hear,
+                  onChanged: (on) => setState(() => _hear = on ?? false),
+                  title: Text(
+                    hearable == 1
+                        ? 'Hear the words of the song without timed lyrics '
+                              'first'
+                        : 'Hear the words of the $hearable songs without '
+                              'timed lyrics first',
                   ),
                 ),
               if (!_lookingUp && skipped.isNotEmpty) ...[
@@ -503,6 +671,7 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
                     voices: _voices,
                     wholeLine: _wholeLine,
                     timing: _timing,
+                    hearFirst: hear,
                   ),
                 )
               : null,
@@ -529,6 +698,7 @@ Future<void> exportKaraokeBatch(
   required LyricsController lyrics,
   required KaraokeExports exports,
   LyricsFitter? fitter,
+  LyricsHearer? hearer,
   Future<Uint8List?> Function(Track track)? coverOf,
 }) async {
   final songs = [
@@ -547,6 +717,7 @@ Future<void> exportKaraokeBatch(
     name: name,
     songs: songs,
     exports: exports,
+    hearer: hearer,
     lookUp: (songs, onEach, cancelled, onSlowDown) => lookUpKaraokeSongs(
       lyrics,
       songs,
@@ -557,45 +728,87 @@ Future<void> exportKaraokeBatch(
     ),
   );
   if (choice == null) return;
-  final planned = planKaraokeBatch(songs, choice.timing);
-  if (planned.ready.isEmpty) return;
+  final hear = choice.hearFirst && hearer != null;
+  final planned = planKaraokeBatch(songs, choice.timing, hear: hear);
+  // In the list's order, songs heard first among the others.
+  final making = {
+    for (final (song, _) in planned.ready) song,
+    ...planned.heard,
+  };
+  final queued = [
+    for (final song in songs)
+      if (making.contains(song)) song,
+  ];
+  if (queued.isEmpty) return;
   final batch = KaraokeBatch(name: name, skipped: planned.skipped);
   // The covers are read first and the songs then queued at once, so Stop
   // cannot come between them and the count is whole before any song ends
   // (review finding).
   final covers = [
-    for (final (song, _) in planned.ready)
+    for (final song in queued)
       await (coverOf ?? exports.coverOf)?.call(song.track),
   ];
+  // The song's words heard first, then its video made of them.
+  KaraokeRequest hearRequest(
+    Track track,
+    String key,
+    Uint8List? cover, {
+    KaraokeRequest? Function()? reread,
+  }) => KaraokeRequest(
+    track: track,
+    key: key,
+    lines: const [],
+    shiftMs: 0,
+    shapes: choice.shapes,
+    voices: choice.voices,
+    cover: cover,
+    wholeLine: choice.wholeLine,
+    hearFirst: karaokeHearFirst(
+      hearer: hearer!,
+      lyrics: lyrics,
+      track: track,
+      key: key,
+    ),
+    reread: reread,
+    batch: batch,
+  );
   final requests = <KaraokeRequest>[];
-  for (final (index, (song, _)) in planned.ready.indexed) {
+  for (final (index, song) in queued.indexed) {
     final track = song.track;
     final source = song.source!;
     final cover = covers[index];
+    // Made again when the export starts: lyrics found or heard while it
+    // waited count, so a song heard meanwhile is not heard again.
     KaraokeRequest? reread() {
       final now = lyrics.songLyricsOf(track);
       if (now == null || now.key != source.key) return null;
+      final again = karaokeSourceFor(now, fitter: fitter);
       return karaokeRequestFor(
-        track: track,
-        source: karaokeSourceFor(now, fitter: fitter),
-        timing: choice.timing,
-        choice: choice,
-        cover: cover,
-        fitter: fitter,
-        batch: batch,
-      );
+            track: track,
+            source: again,
+            timing: choice.timing,
+            choice: choice,
+            cover: cover,
+            fitter: fitter,
+            batch: batch,
+          ) ??
+          (hear && again.hearable
+              ? hearRequest(track, again.key, cover)
+              : null);
     }
 
-    final request = karaokeRequestFor(
-      track: track,
-      source: source,
-      timing: choice.timing,
-      choice: choice,
-      cover: cover,
-      fitter: fitter,
-      reread: reread,
-      batch: batch,
-    );
+    final request = planned.heard.contains(song)
+        ? hearRequest(track, source.key, cover, reread: reread)
+        : karaokeRequestFor(
+            track: track,
+            source: source,
+            timing: choice.timing,
+            choice: choice,
+            cover: cover,
+            fitter: fitter,
+            reread: reread,
+            batch: batch,
+          );
     if (request != null) requests.add(request);
   }
   batch.songs = requests.length;

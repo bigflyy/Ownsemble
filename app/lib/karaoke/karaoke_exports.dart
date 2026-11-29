@@ -162,9 +162,12 @@ class KaraokeExports extends ChangeNotifier {
         case KaraokeStoppedOutcome(:final files):
           batch.made.addAll(files);
           batch.stopped = true;
-        case KaraokeFailed(:final message, :final files):
+        case KaraokeFailed(:final message, :final files, :final skipped):
           batch.made.addAll(files);
-          batch.failed.add((title: asked.track.title, why: message));
+          (skipped ? batch.skipped : batch.failed).add((
+            title: asked.track.title,
+            why: message,
+          ));
       }
     }
     _last = (request: request, outcome: outcome);

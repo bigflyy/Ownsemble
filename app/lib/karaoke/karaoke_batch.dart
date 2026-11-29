@@ -14,7 +14,8 @@ typedef KaraokeSkip = ({String title, String why});
 
 /// The videos of one playlist or album, exported together.
 class KaraokeBatch {
-  KaraokeBatch({required this.name, this.skipped = const []});
+  KaraokeBatch({required this.name, Iterable<KaraokeSkip> skipped = const []})
+    : skipped = [...skipped];
 
   /// The playlist's or album's name, as shown.
   final String name;
@@ -22,7 +23,8 @@ class KaraokeBatch {
   /// How many songs were put into the queue.
   var songs = 0;
 
-  /// The songs left out before the queue (no lyrics, not in the library).
+  /// The songs left out before the queue (no lyrics, not in the library),
+  /// and songs whose words were heard first with none found (plan 11 F2b).
   final List<KaraokeSkip> skipped;
 
   /// The videos made so far.

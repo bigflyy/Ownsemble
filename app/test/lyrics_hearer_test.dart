@@ -635,6 +635,52 @@ void main() {
     expect(lyrics.state, isA<LyricsMissing>());
   });
 
+  group('a song not shown, for a karaoke export (plan 11 F2b)', () {
+    test('is heard and kept for its own upload while another song is '
+        'shown; the job held by the export does not hold it', () async {
+      lyrics.show(tracks[0]);
+      busy = 'A karaoke video is being made; hear the words after it.';
+      final hear = hearer();
+      expect(await hear.hearShown(), isA<HearFailed>());
+      final seen = <String>[];
+      hear.addListener(() {
+        final stage = hear.stageOf('1_1');
+        if (stage != null) seen.add(hearStageText(stage));
+      });
+      final outcome = await hear.hearForExport(tracks[1], key: '1_1');
+      expect(outcome, isA<HearDone>());
+      expect(audioAsked, ['1_1']);
+      expect(store.heardLyricsOf('1_1'), isNotNull);
+      expect(store.heardLyricsOf('1_0'), isNull);
+      expect(seen, contains('separating the voice from the music'));
+      // The shown song's place is unchanged; the other song's lyrics now
+      // read as heard.
+      expect(lyrics.shownKey, '1_0');
+      expect(lyrics.state, isA<LyricsMissing>());
+      final other = lyrics.songLyricsOf(tracks[1])!;
+      expect(other.heard, isNotNull);
+    });
+
+    test('refused while another run goes on, or when the song plays '
+        'another version now', () async {
+      saveGate = Completer<String>();
+      lyrics.show(tracks[0]);
+      final hear = hearer();
+      final running = hear.hearShown();
+      await until(() => audioAsked.isNotEmpty);
+      final second = await hear.hearForExport(tracks[1], key: '1_1');
+      expect(second, isA<HearFailed>());
+      expect((second as HearFailed).message, contains('Another song'));
+      saveGate!.complete('${temp.path}/1_0.mp3');
+      await running;
+      routeKeys[tracks[1].id] = '2_1';
+      final moved = await hear.hearForExport(tracks[1], key: '1_1');
+      expect(moved, isA<HearFailed>());
+      expect((moved as HearFailed).message, contains('version changed'));
+      expect(audioAsked, ['1_0']);
+    });
+  });
+
   test('a version chosen while the song was saved: not heard', () async {
     saveGate = Completer<String>();
     lyrics.show(tracks[0]);

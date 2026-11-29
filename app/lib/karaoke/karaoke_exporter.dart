@@ -48,6 +48,7 @@ class KaraokeRequest {
     this.cover,
     this.wholeLine = false,
     this.fitFirst,
+    this.hearFirst,
     this.reread,
     this.batch,
   });
@@ -77,6 +78,11 @@ class KaraokeRequest {
   /// makes the video of [lines] as they are.
   final KaraokeFitFirst? fitFirst;
 
+  /// Hears the words of the song once it is saved (plan 11 F2b: a
+  /// playlist's or an album's song without timed lyrics); the video is
+  /// made of the words heard, [lines] are empty. Null: none.
+  final KaraokeHearFirst? hearFirst;
+
   /// The request made again from the song's lyrics as they are when the
   /// export starts (a fit or a lyrics choice made while it waited in the
   /// queue counts); null keeps this one (plan 11 F1).
@@ -98,9 +104,23 @@ typedef KaraokeFitFirst = Future<KaraokeFitted> Function(
   DownloadStop stop,
 );
 
-/// What fitting the words first came to.
+/// Hears the words of the saved song before the video is made: [onStage]
+/// hears its steps ([KaraokeHearing]), the stop given stops the hearing (a
+/// run at its next check, up to about 15 s). Gives the lines heard, or a
+/// note why there are none.
+typedef KaraokeHearFirst = Future<KaraokeFitted> Function(
+  void Function(KaraokeStage stage) onStage,
+  DownloadStop stop,
+);
+
+/// What fitting (or hearing) the words first came to.
 class KaraokeFitted {
-  const KaraokeFitted({this.lines, this.shiftMs = 0, this.note});
+  const KaraokeFitted({
+    this.lines,
+    this.shiftMs = 0,
+    this.note,
+    this.noWords = false,
+  });
 
   /// The fitted lines and their shift; null keeps the request's lines
   /// (the fit failed or found the words do not match the recording).
@@ -110,6 +130,10 @@ class KaraokeFitted {
   /// Why the words were not fitted, for the finished row; null when they
   /// were.
   final String? note;
+
+  /// Hearing found no words to show (no singing, none made out): the song
+  /// has nothing to make, so a batch counts it skipped, not failed.
+  final bool noWords;
 }
 
 /// What is being downloaded.
@@ -143,6 +167,15 @@ class KaraokeSaving extends KaraokeStage {
 class KaraokeFitting extends KaraokeStage {
   const KaraokeFitting(this.share);
   final double share;
+}
+
+/// The words of the song are being heard first: [text] says the step
+/// ("hearing its words: separating the voice from the music, 40%"),
+/// [share] of it is done (null when not known).
+class KaraokeHearing extends KaraokeStage {
+  const KaraokeHearing(this.text, this.share);
+  final String text;
+  final double? share;
 }
 
 /// The song is being decoded.
@@ -199,10 +232,19 @@ class KaraokeStoppedOutcome extends KaraokeOutcome {
 /// The export did not finish; [message] says why, [files] were finished
 /// before it failed and stay.
 class KaraokeFailed extends KaraokeOutcome {
-  const KaraokeFailed(this.message, {this.files = const [], this.retry = true});
+  const KaraokeFailed(
+    this.message, {
+    this.files = const [],
+    this.retry = true,
+    this.skipped = false,
+  });
   final String message;
   final List<File> files;
   final bool retry;
+
+  /// Nothing went wrong: the song has nothing to show (hearing found no
+  /// words). A batch counts it skipped.
+  final bool skipped;
 }
 
 /// The export going on: which song, and how far.
@@ -401,8 +443,11 @@ class KaraokeExporter extends ChangeNotifier {
       );
     }
     var lines = KaraokeLines.of(request.lines, shiftMs: request.shiftMs);
-    // Plain words get their times from the fit first.
-    if (lines.isEmpty && request.fitFirst == null) {
+    // Plain words get their times from the fit first, a song without
+    // lyrics its words from hearing it first.
+    if (lines.isEmpty &&
+        request.fitFirst == null &&
+        request.hearFirst == null) {
       return const KaraokeFailed(
         'These lyrics have no timed lines to show in a video.',
         retry: false,
@@ -512,6 +557,39 @@ class KaraokeExporter extends ChangeNotifier {
         );
       }
       if (stop.stopped) throw const KaraokeStopped();
+
+      final hearFirst = request.hearFirst;
+      if (hearFirst != null) {
+        phase = 'hear';
+        final hearClock = Stopwatch()..start();
+        _move(job, const KaraokeHearing('hearing its words', null));
+        final downloadStop = _downloadStop = DownloadStop();
+        KaraokeFitted heard;
+        try {
+          // Not cut short by a Stop: the run stops at its next check, and
+          // the next export must not start beside it (one heavy job).
+          heard = await hearFirst((stage) {
+            if (identical(_job, job)) _move(job, stage);
+          }, downloadStop);
+        } finally {
+          _downloadStop = null;
+        }
+        if (stop.stopped) throw const KaraokeStopped();
+        if (heard.lines != null) {
+          lines = KaraokeLines.of(heard.lines!, shiftMs: heard.shiftMs);
+        }
+        _log(
+          'karaoke words ${lines.isEmpty ? 'not heard' : 'heard'} '
+          '${hearClock.elapsedMilliseconds} ms',
+        );
+        if (lines.isEmpty) {
+          return KaraokeFailed(
+            heard.note ?? 'No timed words were heard, so no video was made.',
+            retry: false,
+            skipped: heard.noWords,
+          );
+        }
+      }
 
       final fitFirst = request.fitFirst;
       if (fitFirst != null) {
@@ -788,6 +866,7 @@ String karaokeStageText(KaraokeStage stage) => switch (stage) {
   KaraokeSaving(:final share) => 'saving the song, ${(share * 100).floor()}%',
   KaraokeFitting(:final share) =>
     'fitting the words, ${(share * 100).floor()}%',
+  KaraokeHearing(:final text) => text,
   KaraokeDecoding() => 'reading the song',
   KaraokeSeparating(:final share) =>
     'taking the voice out${share == null ? '' : ', ${(share * 100).floor()}%'}',

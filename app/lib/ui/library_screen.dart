@@ -2837,6 +2837,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         lyrics: lyrics,
         exports: exports,
         fitter: widget.lyricsFitter,
+        hearer: widget.lyricsHearer,
       ),
     );
   }

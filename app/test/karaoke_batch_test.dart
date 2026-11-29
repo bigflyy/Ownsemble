@@ -289,6 +289,40 @@ void main() {
       );
     });
 
+    test('a song whose words were heard with none found is counted as '
+        'skipped, not failed (plan 11 F2b, review finding)', () async {
+      final fake = FakeExporter();
+      final exports = KaraokeExports(
+        exporter: fake,
+        outputFolder: fake.outputFolder,
+      );
+      final batch = KaraokeBatch(
+        name: 'L',
+        skipped: const [(title: 'x', why: 'it is not in your library')],
+      )..songs = 2;
+      exports
+        ..add(_batchRequest('a', batch))
+        ..add(_batchRequest('b', batch));
+      await _flush();
+      fake.end(
+        const KaraokeFailed(
+          'No singing was found in this song, so there are no lines.',
+          retry: false,
+          skipped: true,
+        ),
+      );
+      await _flush();
+      fake.end(KaraokeDone([File(r'C:\v\b.mp4')]));
+      await _flush();
+      expect(batch.failed, isEmpty);
+      expect(batch.skipped.map((song) => song.title), ['x', 'a']);
+      expect(
+        batch.summary(),
+        'Karaoke videos of L: 1 video made, 2 songs skipped.',
+      );
+      expect(batch.details(), contains('a: No singing was found'));
+    });
+
     test('Stop marks the batch stopped and drops the rest', () async {
       final fake = FakeExporter();
       final exports = KaraokeExports(

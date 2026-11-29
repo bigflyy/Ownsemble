@@ -17,6 +17,7 @@ double? karaokeStageShare(KaraokeStage stage) => switch (stage) {
     total == 0 ? null : bytes / total,
   KaraokeSaving(:final share) => share == 0 ? null : share,
   KaraokeFitting(:final share) => share == 0 ? null : share,
+  KaraokeHearing(:final share) => share,
   KaraokeDecoding() => null,
   KaraokeSeparating(:final share) => share,
   KaraokeRendering(:final share) => share,

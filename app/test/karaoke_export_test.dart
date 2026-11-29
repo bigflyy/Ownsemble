@@ -1036,5 +1036,94 @@ void main() {
       expect(calls, ['audio']);
       expect(starter.started, isEmpty);
     });
+
+    // Plan 11 F2b: a song without lyrics gets its words heard first.
+    KaraokeRequest hearRequest(KaraokeHearFirst hear) => KaraokeRequest(
+      track: _track,
+      key: '1_2',
+      lines: const [],
+      shiftMs: 0,
+      shapes: const [KaraokeShape.landscape],
+      voices: const [KaraokeVoice.withVoice],
+      hearFirst: hear,
+    );
+
+    test('the words are heard after the song is saved, the row shows the '
+        'steps, and the video is made of the words heard', () async {
+      final ex = exporter();
+      final stages = <String>[];
+      ex.addListener(() {
+        final job = ex.job;
+        if (job != null) stages.add(karaokeStageText(job.stage));
+      });
+      final outcome = await ex.export(
+        hearRequest((onStage, stop) async {
+          calls.add('hear');
+          onStage(const KaraokeHearing('hearing its words, 40%', 0.4));
+          return const KaraokeFitted(
+            lines: [LyricLine('heard words', startMs: 500, endMs: 1500)],
+          );
+        }),
+      );
+      expect(outcome, isA<KaraokeDone>());
+      expect(calls, ['audio', 'hear', 'decode']);
+      expect(starter.started.single.script, contains('heard'));
+      expect(
+        stages,
+        containsAllInOrder([
+          'saving the song, 50%',
+          'hearing its words',
+          'hearing its words, 40%',
+          'reading the song',
+        ]),
+      );
+    });
+
+    test('no words heard: no video, the note given, nothing decoded', () async {
+      final ex = exporter();
+      final outcome = await ex.export(
+        hearRequest(
+          (onStage, stop) async => const KaraokeFitted(
+            note: 'No singing was found in this song, so there are no lines.',
+          ),
+        ),
+      );
+      expect(outcome, isA<KaraokeFailed>());
+      expect(
+        (outcome as KaraokeFailed).message,
+        'No singing was found in this song, so there are no lines.',
+      );
+      expect(outcome.retry, isFalse);
+      expect(calls, ['audio']);
+      expect(starter.started, isEmpty);
+    });
+
+    test('stop while hearing reaches the hearing and waits for it to let '
+        'go before the export ends', () async {
+      final hearing = Completer<KaraokeFitted>();
+      DownloadStop? given;
+      final ex = exporter();
+      final running = ex.export(
+        hearRequest((onStage, stop) {
+          given = stop;
+          return hearing.future;
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(ex.job?.stage, isA<KaraokeHearing>());
+      ex.stop();
+      expect(given!.stopped, isTrue);
+      var ended = false;
+      unawaited(running.then((_) => ended = true));
+      await Future<void>.delayed(Duration.zero);
+      // The run stops at its next check; the export waits for it.
+      expect(ended, isFalse);
+      expect(ex.job, isNotNull);
+      hearing.complete(const KaraokeFitted(note: 'stopped'));
+      expect(await running, isA<KaraokeStoppedOutcome>());
+      expect(calls, ['audio']);
+      expect(starter.started, isEmpty);
+    });
   });
 }

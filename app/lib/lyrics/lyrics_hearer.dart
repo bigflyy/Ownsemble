@@ -358,6 +358,35 @@ class LyricsHearer extends ChangeNotifier {
         retry: false,
       );
     }
+    return _hear(track, key);
+  }
+
+  /// Hears the recording [key] of [track], any song (plan 11 F2b): the
+  /// karaoke export of a playlist's or an album's song without timed
+  /// lyrics, as its first step. Not held back by [busyElsewhere]: that
+  /// export is the heavy job it names, and it keeps a fit and every other
+  /// hearing from starting; only a run already going on refuses it.
+  Future<HearOutcome> hearForExport(Track track, {required String key}) {
+    if (_job != null) {
+      return Future.value(
+        const HearFailed(
+          'Another song is being heard; wait for it or stop it.',
+          retry: false,
+        ),
+      );
+    }
+    if (lyrics.routeKeyOf(track) != key) {
+      return Future.value(
+        const HearFailed(
+          "The song's version changed; make its video again.",
+          retry: false,
+        ),
+      );
+    }
+    return _hear(track, key);
+  }
+
+  Future<HearOutcome> _hear(Track track, String key) async {
     if (!track.inLibrary) {
       return const HearFailed(
         'Add the song to your library to hear its words: hearing needs the '
@@ -558,6 +587,15 @@ String hearStageText(HearStage stage) => switch (stage) {
     '${hearStepText(step)}${gpu ? ' on the GPU' : ''}'
         '${share == null ? '' : ', ${(share * 100).floor()}%'}',
   HearStopping() => 'stopping after the part being heard (up to about 15 s)',
+};
+
+/// The share done of [stage], null when it is not known (a bar that runs).
+double? hearStageShare(HearStage stage) => switch (stage) {
+  HearDownloading(:final bytes, :final total) =>
+    total == 0 ? null : bytes / total,
+  HearSaving(:final share) => share == 0 ? null : share,
+  HearRunning(:final share) => share,
+  HearStopping() => null,
 };
 
 /// A stage of the run in words.

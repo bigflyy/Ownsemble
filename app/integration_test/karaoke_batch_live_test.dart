@@ -274,6 +274,7 @@ void main() {
         KaraokeDownloading(:final part) => 'download-${part.name}',
         KaraokeSaving() => 'save',
         KaraokeFitting() => 'fit',
+        KaraokeHearing() => 'hear',
         KaraokeDecoding() => 'decode',
         KaraokeSeparating() => 'separate',
         KaraokeRendering(:final index) => 'render-$index',
