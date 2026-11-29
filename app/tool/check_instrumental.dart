@@ -6,6 +6,7 @@
 // Run from app/ (a model run: through agg-queue):
 //   dart run tool/check_instrumental.dart --audio DIR --songs 13,57
 //       --model FILE --out DIR [--threads 8] [--gpu-onnx DLL --dml N]
+//       [--remover best]   (plan 11 D1e: the MelBand graph as --model)
 //
 // For each song DIR/<n>.mp3: OUT/<n>.inst.f32 (44.1 kHz stereo floats at
 // the song's level) and one JSON line of times, chunks and memory.
@@ -37,6 +38,7 @@ Future<void> main(List<String> args) async {
   final release = p.join('build', 'windows', 'x64', 'runner', 'Release');
   final gpuOnnx = valueOf('--gpu-onnx');
   final directMl = int.tryParse(valueOf('--dml') ?? '');
+  final remover = VoiceRemover.values.byName(valueOf('--remover') ?? 'fast');
   final out = Directory(outDir)..createSync(recursive: true);
   final temp = Directory(p.join(outDir, 'tmp'))..createSync();
   final worker = SttWorker(
@@ -55,6 +57,7 @@ Future<void> main(List<String> args) async {
           tempDir: temp.path,
           threads: threads,
           directMlDevice: directMl,
+          remover: remover,
         ),
       );
       final result = await task.result;
@@ -70,6 +73,7 @@ Future<void> main(List<String> args) async {
         'input_scale': result.inputScale,
         'threads': threads,
         'dml': directMl,
+        'remover': remover.name,
         'peak_ws_mb': memory.peakWorkingSet ~/ (1 << 20),
         'peak_private_mb': memory.peakPrivate ~/ (1 << 20),
       };

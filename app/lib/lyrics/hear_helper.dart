@@ -30,8 +30,9 @@ import 'stt_worker.dart';
 
 /// The version of the conversation; the app refuses a helper that says
 /// another one (a helper left from an older build). 2: the karaoke
-/// instrumental job (plan 11 D1d).
-const hearHelperVersion = 2;
+/// instrumental job (plan 11 D1d). 3: its voice remover (Fast or Best,
+/// plan 11 D1e).
+const hearHelperVersion = 3;
 
 /// The helper's file name beside ownsemble.exe.
 const hearHelperName = 'ownsemble_hear.exe';

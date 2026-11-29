@@ -108,8 +108,14 @@ def run_model(args):
     with tempfile.TemporaryDirectory() as scratch:
         # Every stem is written; the kept one is the stem that is not the
         # vocals (named Instrumental, or Other / Karaoke in some models).
+        # --segment N: RoFormer chunks of N frames (plan 11 D1e: the app's
+        # MelBand uses 401 frames = 4 s; the model's own is 1101 = 11 s).
+        mdxc = {"segment_size": args.segment or 256,
+                "override_model_segment_size": bool(args.segment),
+                "batch_size": None, "overlap": None, "pitch_shift": 0}
         separator = Separator(model_file_dir=args.models, output_dir=scratch,
-                              output_format="FLAC", log_level=40)
+                              output_format="FLAC", log_level=40,
+                              mdxc_params=mdxc)
         clock = time.time()
         separator.load_model(model_filename=args.model)
         print(f"model {args.model}: loaded in {time.time() - clock:.1f}s, "
@@ -242,6 +248,7 @@ def main():
     parser.add_argument("--model", default="UVR-MDX-NET-Inst_HQ_5.onnx")
     # model: the output folder name; page: tag=Label pairs of the versions.
     parser.add_argument("--tag", default="model")
+    parser.add_argument("--segment", type=int)
     parser.add_argument("--versions", nargs="*", default=[])
     args = parser.parse_args()
     if args.way == "minus":

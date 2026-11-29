@@ -69,6 +69,7 @@ void main() {
       threads: 6,
       memoryArena: true,
       directMlDevice: 0,
+      remover: VoiceRemover.best,
     );
     final back = _jobTrip(job) as InstrumentalJob;
     expect(back.audioPath, job.audioPath);
@@ -79,6 +80,7 @@ void main() {
     expect(back.threads, 6);
     expect(back.memoryArena, isTrue);
     expect(back.directMlDevice, 0);
+    expect(back.remover, VoiceRemover.best);
     expect(back.name, 'instrumental');
     const cpu = InstrumentalJob(
       audioPath: 'a',
@@ -89,6 +91,7 @@ void main() {
       threads: 1,
     );
     expect((_jobTrip(cpu) as InstrumentalJob).directMlDevice, isNull);
+    expect((_jobTrip(cpu) as InstrumentalJob).remover, VoiceRemover.fast);
   });
 
   test('a karaoke instrumental result comes back exactly', () {

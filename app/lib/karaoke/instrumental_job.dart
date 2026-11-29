@@ -1,10 +1,12 @@
-/// The song without its voice for the karaoke export (plan 11 D1d), by
-/// UVR-MDX-NET Inst HQ 4 on the hear helper's worker: the CPU way (user
-/// 2026-11-28: "for cpu we can use small models").
+/// The song without its voice for the karaoke export (plan 11 D1d), on the
+/// hear helper's worker, by one of two voice removers ([VoiceRemover]):
+/// Fast, UVR-MDX-NET Inst HQ 4 (the CPU way, user 2026-11-28: "for cpu we
+/// can use small models"; also on the GPU), or Best, Unwa's MelBand
+/// RoFormer (plan 11 D1e, GPU only: melband_separator.dart).
 ///
 /// Units: decode the song at 44.1 kHz stereo (mpv); the separator chunk by
-/// chunk (about 6 s of song each), the same steps as Kim Vocal 2's with Inst
-/// HQ 4's sizes; the model closed. The model's output is the instrumental
+/// chunk (Fast: about 6 s of song each, the same steps as Kim Vocal 2's
+/// with Inst HQ 4's sizes; Best: 4 s chunks every 2 s); the model closed. The model's output is the instrumental
 /// itself (its primary stem). The written samples are divided by the factor
 /// the mix got before the model (0.9 / peak for a loud song), so the
 /// instrumental keeps the song's own level; the export then brings the
@@ -19,6 +21,19 @@ import '../lyrics/audio_decode.dart';
 import '../lyrics/mdx_separator.dart';
 import '../lyrics/stt_worker.dart';
 import 'karaoke_audio.dart';
+import 'melband_separator.dart';
+
+/// Which model takes the voice out (plan 11 D1e, user 2026-11-29: "a
+/// choice in the export dialog").
+enum VoiceRemover {
+  /// UVR-MDX-NET Inst HQ 4: about 0.1 s a second of song on the GPU, about
+  /// real time on the CPU.
+  fast,
+
+  /// Unwa's Mel-Band RoFormer InstVoc Duality V2: cleaner, about 0.4 s a
+  /// second of song, on the GPU only.
+  best,
+}
 
 /// What [InstrumentalJob] gives back.
 class InstrumentalResult {
@@ -58,12 +73,13 @@ class InstrumentalJob extends WorkerJob<InstrumentalResult> {
     required this.threads,
     this.memoryArena = false,
     this.directMlDevice,
+    this.remover = VoiceRemover.fast,
   });
 
   final String audioPath;
   final String outPath;
 
-  /// UVR-MDX-NET-Inst_HQ_4.onnx.
+  /// UVR-MDX-NET-Inst_HQ_4.onnx, or the MelBand graph for [remover] best.
   final String modelPath;
 
   /// libmpv-2.dll beside the app.
@@ -79,6 +95,9 @@ class InstrumentalJob extends WorkerJob<InstrumentalResult> {
 
   /// The DirectML adapter to separate on, or null for the CPU.
   final int? directMlDevice;
+
+  /// The model at [modelPath]: Inst HQ 4 or MelBand.
+  final VoiceRemover remover;
 
   @override
   String get name => 'instrumental';
@@ -100,23 +119,41 @@ class InstrumentalJob extends WorkerJob<InstrumentalResult> {
       final decodeMs = clock.elapsedMilliseconds;
       context.unitDone('decode', 1, 1);
 
+      final best = remover == VoiceRemover.best;
       final session = context.model(
         modelPath,
         threads: threads,
         memoryArena: memoryArena,
         directMlDevice: directMlDevice,
+        config: best ? melBandSessionConfig : const {},
       );
       partial.parent.createSync(recursive: true);
       if (partial.existsSync()) partial.deleteSync();
-      const spec = instHq4Spec;
-      final separated = separateVocals(
-        mix.path,
-        partial.path,
-        (spectrum) =>
-            session.run('input', spectrum, spec.inputShape, 'output').values,
-        onChunk: (done, total) => context.unitDone('separate', done, total),
-        spec: spec,
-      );
+      void onChunk(int done, int total) =>
+          context.unitDone('separate', done, total);
+      final MdxResult separated;
+      if (best) {
+        final spectrum = MelBandSpectrum();
+        separated = separateMelBand(
+          mix.path,
+          partial.path,
+          (input) => session
+              .run(melBandInputName, input, spectrum.shape, melBandOutputName)
+              .values,
+          onChunk: onChunk,
+          spectrum: spectrum,
+        );
+      } else {
+        const spec = instHq4Spec;
+        separated = separateVocals(
+          mix.path,
+          partial.path,
+          (input) =>
+              session.run('input', input, spec.inputShape, 'output').values,
+          onChunk: onChunk,
+          spec: spec,
+        );
+      }
       context.freeModel();
       final separateMs = clock.elapsedMilliseconds - decodeMs;
       if (separated.frames == 0) {

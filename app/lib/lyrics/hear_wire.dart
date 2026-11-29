@@ -123,6 +123,7 @@ Map<String, Object?> jobToJson(WorkerJob<Object?> job) => switch (job) {
     'threads': job.threads,
     'memoryArena': job.memoryArena,
     'directMlDevice': job.directMlDevice,
+    'remover': job.remover.name,
   },
   GigaamJob() => {
     'job': 'gigaam',
@@ -178,6 +179,7 @@ WorkerJob<Object?> jobFromJson(Map<String, Object?> json) =>
         threads: json['threads'] as int,
         memoryArena: json['memoryArena'] as bool,
         directMlDevice: json['directMlDevice'] as int?,
+        remover: VoiceRemover.values.byName(json['remover'] as String),
       ),
       'gigaam' => GigaamJob(
         vocalsPath: json['vocalsPath'] as String,
