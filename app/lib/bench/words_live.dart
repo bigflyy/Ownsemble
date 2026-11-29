@@ -21,8 +21,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../lyrics/line_fit.dart' show isUnsungLine, romanize;
 import '../lyrics/lyrics.dart';
 import '../lyrics/lyrics_controller.dart';
+import '../lyrics/lyrics_edit.dart' show editedSource;
 import '../lyrics/lyrics_fitter.dart';
 import '../playback/playback_controller.dart';
 import '../playback/player_service.dart';
@@ -65,6 +67,13 @@ class WordsLiveBench {
         row['error'] = '${error.runtimeType}: ${_short('$error')}';
       } finally {
         await player.stop();
+        // Only the check's own save goes: the data folder stays as it was.
+        final saved = _savedEditOf;
+        if (saved != null) {
+          lyrics.undoLastSave(key: saved);
+          _savedEditOf = null;
+          row['editUndone'] = lyrics.edit == null;
+        }
       }
     }
     return {'songs': songs, 'memoryMB': ProcessInfo.currentRss ~/ (1 << 20)};
@@ -100,14 +109,23 @@ class WordsLiveBench {
     if (kind == 'fit') {
       row['fit'] = await _fit(state.lyrics);
     }
+    int? litLine;
+    if (kind == 'mixed') {
+      final facts = await _mixed(state.lyrics);
+      row['mixed'] = facts;
+      litLine = facts['litLine'] as int?;
+      if (facts.containsKey('error')) return;
+    }
     final shown = lyrics.timedOf((lyrics.state as LyricsShown).lyrics);
     row['lyrics'] = _wordFacts(shown, (lyrics.state as LyricsShown).lyrics);
     row['fitted'] = lyrics.isFitted((lyrics.state as LyricsShown).lyrics);
 
     // Into a word-timed line: the middle of its second timed word.
-    final index = shown.lines.indexWhere(
-      (line) => (line.words?.whereType<WordTime>().length ?? 0) >= 3,
-    );
+    final index =
+        litLine ??
+        shown.lines.indexWhere(
+          (line) => (line.words?.whereType<WordTime>().length ?? 0) >= 3,
+        );
     if (index < 0) {
       row['lit'] = 'no line with 3 timed words';
       return;
@@ -191,6 +209,115 @@ class WordsLiveBench {
               'median': firstWordMs[firstWordMs.length ~/ 2],
               'max': firstWordMs.last,
             },
+    };
+  }
+
+  /// The upload whose edit [_mixed] saved, until the check undoes it.
+  String? _savedEditOf;
+
+  /// Plan 10 K4: an edit whose lines are partly without times, fitted. The
+  /// source's timed lyrics are fitted first as they are (the reference);
+  /// then an edit of them is saved with three sung lines' times removed
+  /// (at 30, 50 and 70% of the song's sung lines), as typed lines have
+  /// none, and fitted. Each such line must be lit at its own place (not
+  /// passed over), near where the reference fit put it; the other lines
+  /// must stay where the reference put them. Gives the line to seek into
+  /// ('litLine': the first such line with 2 or more timed words).
+  Future<Map<String, Object?>> _mixed(Lyrics source) async {
+    final fitter = this.fitter;
+    if (fitter == null) return {'error': 'no fitter'};
+    if (!fitter.modelReady) return {'error': 'no fit model in the data folder'};
+    if (!source.timed) return {'error': 'the lyrics shown are not timed'};
+    if (lyrics.edit != null) return {'error': 'the song has an edit already'};
+    final referenceOutcome = await fitter.fitShown();
+    final reference = lyrics.fitFor(source)?.starts;
+    if (reference == null) {
+      return {
+        'error': 'the source lyrics did not fit',
+        'referenceOutcome': referenceOutcome.runtimeType.toString(),
+      };
+    }
+    final sung = [
+      for (var i = 0; i < source.lines.length; i++)
+        if (!source.lines[i].isGap &&
+            !isUnsungLine(source.lines[i].text) &&
+            romanize(source.lines[i].text).words.isNotEmpty)
+          i,
+    ];
+    if (sung.length < 12) return {'error': 'fewer than 12 sung lines'};
+    final cleared = [
+      for (final share in const [0.3, 0.5, 0.7])
+        sung[(sung.length * share).floor()],
+    ];
+    _savedEditOf = lyrics.shownKey;
+    lyrics.saveEdit([
+      for (var i = 0; i < source.lines.length; i++)
+        LyricLine(
+          source.lines[i].text,
+          startMs: cleared.contains(i) ? null : source.lines[i].startMs,
+        ),
+    ]);
+    bool editShown() => switch (lyrics.state) {
+      LyricsShown(:final lyrics) => lyrics.source == editedSource,
+      _ => false,
+    };
+    final asked = Stopwatch()..start();
+    while (!editShown() && asked.elapsed < const Duration(seconds: 10)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    final state = lyrics.state;
+    if (state is! LyricsShown || state.lyrics.source != editedSource) {
+      return {'error': 'the edit did not show'};
+    }
+    final edit = state.lyrics;
+    final passedBefore = [for (final i in cleared) edit.lines[i].passed];
+    final clock = Stopwatch()..start();
+    final outcome = await fitter.fitShown();
+    final ms = clock.elapsedMilliseconds;
+    final fit = lyrics.fitFor(edit);
+    final starts = fit?.starts;
+    if (starts == null || starts.length != reference.length) {
+      return {
+        'error': 'the edit did not fit',
+        'outcome': outcome.runtimeType.toString(),
+        'sure': fit?.sureShare,
+      };
+    }
+    final shown = lyrics.timedOf(edit);
+    int? litLine;
+    final lines = <Map<String, Object?>>[];
+    for (final i in cleared) {
+      final line = shown.lines[i];
+      final timedWords = line.words?.whereType<WordTime>().length ?? 0;
+      if (litLine == null && timedWords >= 2) litLine = i;
+      lines.add({
+        'line': i,
+        'passedOver': line.passed,
+        'litAtItsStart': shown.lineAt(starts[i] + 150) == i,
+        'fromReferenceMs': (starts[i] - reference[i]).abs(),
+        'timedWords': timedWords,
+        'words': lineWords(line.text).length,
+      });
+    }
+    final others = [
+      for (final i in sung)
+        if (!cleared.contains(i)) (starts[i] - reference[i]).abs(),
+    ]..sort();
+    return {
+      'referenceOutcome': referenceOutcome.runtimeType.toString(),
+      'outcome': outcome.runtimeType.toString(),
+      'ms': ms,
+      'sure': fit!.sureShare,
+      'passedBeforeFit': passedBefore,
+      'newLines': lines,
+      'otherLinesFromReferenceMs': {
+        'median': others[others.length ~/ 2],
+        'p90': others[(others.length * 0.9).floor()],
+        'max': others.last,
+        'over1s': others.where((d) => d > 1000).length,
+        'of': others.length,
+      },
+      'litLine': litLine,
     };
   }
 
