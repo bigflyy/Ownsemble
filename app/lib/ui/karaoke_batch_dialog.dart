@@ -229,6 +229,7 @@ Future<void> lookUpKaraokeSongs(
 Future<KaraokeChoice?> showKaraokeBatchDialog(
   BuildContext context, {
   required String name,
+  String? folder,
   required List<KaraokeBatchSong> songs,
   required KaraokeExports exports,
   required Future<void> Function(
@@ -243,6 +244,7 @@ Future<KaraokeChoice?> showKaraokeBatchDialog(
   context: context,
   builder: (context) => KaraokeBatchDialog(
     name: name,
+    folder: folder,
     songs: songs,
     exports: exports,
     lookUp: lookUp,
@@ -254,6 +256,7 @@ class KaraokeBatchDialog extends StatefulWidget {
   const KaraokeBatchDialog({
     super.key,
     required this.name,
+    this.folder,
     required this.songs,
     required this.exports,
     required this.lookUp,
@@ -261,6 +264,9 @@ class KaraokeBatchDialog extends StatefulWidget {
   });
 
   final String name;
+
+  /// The videos' subfolder, as [KaraokeBatch.folder]; null: named [name].
+  final String? folder;
   final List<KaraokeBatchSong> songs;
   final KaraokeExports exports;
   final Future<void> Function(
@@ -470,8 +476,10 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
         ('the GPU add-on', hearer.bundleMegabytes(HearBundle.gpu)),
     ];
     final downloadMb = downloads.fold(0, (sum, item) => sum + item.$2);
-    final folder = KaraokeBatch(name: widget.name)
-        .folderIn(exports.outputFolder());
+    final folder = KaraokeBatch(
+      name: widget.name,
+      folder: widget.folder,
+    ).folderIn(exports.outputFolder());
     final skipped = batch.skipped;
     final afterHearing = heard.isEmpty
         ? ''
@@ -743,10 +751,13 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
 
 /// "Karaoke videos..." for the songs [tracks] of the list [name]: the
 /// dialog, then every song that can be made into [exports]' queue as one
-/// batch, its videos in a subfolder named after the list.
+/// batch, its videos in a subfolder named after the list ([folder] when
+/// given; empty: none). [onStarted] runs once the user chose to make them.
 Future<void> exportKaraokeBatch(
   BuildContext context, {
   required String name,
+  String? folder,
+  VoidCallback? onStarted,
   required List<Track> tracks,
   required LyricsController lyrics,
   required KaraokeExports exports,
@@ -768,6 +779,7 @@ Future<void> exportKaraokeBatch(
   final choice = await showKaraokeBatchDialog(
     context,
     name: name,
+    folder: folder,
     songs: songs,
     exports: exports,
     hearer: hearer,
@@ -781,6 +793,7 @@ Future<void> exportKaraokeBatch(
     ),
   );
   if (choice == null) return;
+  onStarted?.call();
   final hear = choice.hearFirst && hearer != null;
   final planned = planKaraokeBatch(songs, choice.timing, hear: hear);
   // In the list's order, songs heard first among the others.
@@ -793,7 +806,11 @@ Future<void> exportKaraokeBatch(
       if (making.contains(song)) song,
   ];
   if (queued.isEmpty) return;
-  final batch = KaraokeBatch(name: name, skipped: planned.skipped);
+  final batch = KaraokeBatch(
+    name: name,
+    folder: folder,
+    skipped: planned.skipped,
+  );
   // The covers are read first and the songs then queued at once, so Stop
   // cannot come between them and the count is whole before any song ends
   // (review finding).

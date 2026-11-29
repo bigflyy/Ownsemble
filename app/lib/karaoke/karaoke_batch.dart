@@ -14,11 +14,20 @@ typedef KaraokeSkip = ({String title, String why});
 
 /// The videos of one playlist or album, exported together.
 class KaraokeBatch {
-  KaraokeBatch({required this.name, Iterable<KaraokeSkip> skipped = const []})
-    : skipped = [...skipped];
+  KaraokeBatch({
+    required this.name,
+    String? folder,
+    Iterable<KaraokeSkip> skipped = const [],
+  }) : folder = folder ?? name,
+       skipped = [...skipped];
 
-  /// The playlist's or album's name, as shown.
+  /// The playlist's or album's name, as shown; for songs picked elsewhere,
+  /// "5 picked songs" (plan 11 F3).
   final String name;
+
+  /// The subfolder's name, by default [name]; empty: no subfolder (songs
+  /// picked outside a playlist or album).
+  final String folder;
 
   /// How many songs were put into the queue.
   var songs = 0;
@@ -43,11 +52,12 @@ class KaraokeBatch {
   bool get finished => stopped || ended >= songs;
 
   /// The folder for the batch's videos inside [root]: a subfolder named
-  /// after the playlist or album, so many videos do not mix with others.
+  /// after the playlist or album ([folder]), so many videos do not mix
+  /// with others.
   /// At most 60 characters, so the folder and a long video name stay
   /// under Windows' old 260-character path limit (review finding).
   Directory folderIn(Directory root) {
-    final part = safeFileNamePart(name, max: 60);
+    final part = safeFileNamePart(folder, max: 60);
     return part.isEmpty ? root : Directory(p.join(root.path, part));
   }
 

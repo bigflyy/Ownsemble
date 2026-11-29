@@ -290,6 +290,19 @@ void main() {
       );
     });
 
+    test('songs picked outside a list go into no subfolder; picked in a '
+        'playlist, into its folder (plan 11 F3)', () {
+      final root = Directory(r'C:\Videos\Ownsemble');
+      expect(
+        KaraokeBatch(name: '3 picked songs', folder: '').folderIn(root).path,
+        root.path,
+      );
+      expect(
+        KaraokeBatch(name: 'Лето').folderIn(root).path,
+        endsWith(r'Ownsemble\Лето'),
+      );
+    });
+
     test('a song whose words were heard with none found is counted as '
         'skipped, not failed (plan 11 F2b, review finding)', () async {
       final fake = FakeExporter();
