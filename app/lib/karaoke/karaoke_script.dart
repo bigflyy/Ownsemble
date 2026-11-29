@@ -14,8 +14,10 @@
 ///
 /// A line starts being shown up to [leadMs] before it is sung (never before
 /// the line above has ended), so the singer can read ahead. A line without
-/// word times gets its words spread over its time by their length (the
-/// export dialog says so: [KaraokeLines.guessedLines]).
+/// word times lights all at once when it starts, as the Lyrics page lights
+/// it (USER 2026-11-29: "Whole line in both"; the export dialog says how
+/// many: [KaraokeLines.guessedLines]); its words still get times spread
+/// by length, which only place the line's end.
 ///
 /// Long lines are broken into rows here, by a [TextWidth] function that
 /// measures the text as libass will draw it, and the script turns libass's
@@ -109,7 +111,8 @@ class KaraokeLine {
 
   final List<KaraokeWord> words;
 
-  /// Whether the word times were spread by length (the lyrics had none).
+  /// Whether the word times were spread by length (the lyrics had none):
+  /// the line then lights whole in the video, never by these guesses.
   final bool guessed;
 
   int get startMs => words.first.startMs;
@@ -156,7 +159,7 @@ class KaraokeLines {
 
   bool get isEmpty => lines.isEmpty;
 
-  /// How many lines got guessed word times.
+  /// How many lines have no word times of their own (they light whole).
   int get guessedLines => lines.where((line) => line.guessed).length;
 }
 
@@ -482,8 +485,9 @@ String karaokeScript({
 /// before a word is an empty `\k` syllable, each word fills over its own
 /// time (`\kf`). All in centiseconds counted from the absolute times, so
 /// rounding never adds up along the line. A new row starts (`\N`) before
-/// each word index in [rowStarts] but the first. With [wholeLine] every
-/// word lights at the line's start, all at once.
+/// each word index in [rowStarts] but the first. With [wholeLine], and
+/// for a line without word times of its own ([KaraokeLine.guessed]),
+/// every word lights at the line's start, all at once.
 String _karaokeText(
   KaraokeLine line,
   int eventStartMs,
@@ -491,20 +495,19 @@ String _karaokeText(
   bool wholeLine = false,
 }) {
   final out = StringBuffer();
+  final whole = wholeLine || line.guessed;
   var cursor = _cs(eventStartMs);
   for (var i = 0; i < line.words.length; i++) {
     final word = line.words[i];
-    final startMs = wholeLine ? line.startMs : word.startMs;
-    final endMs = wholeLine ? line.startMs : word.endMs;
+    final startMs = whole ? line.startMs : word.startMs;
+    final endMs = whole ? line.startMs : word.endMs;
     final from = math.max(_cs(startMs), cursor);
     final to = math.max(_cs(endMs), from);
     if (i > 0) out.write(rowStarts.contains(i) ? '\\N' : ' ');
     if (from > cursor) out.write('{\\k${from - cursor}}');
     // A whole line switches with plain \k (lit from its start, no fill to
     // divide by a zero duration).
-    out.write(
-      '{\\${wholeLine ? 'k' : 'kf'}${to - from}}${escapeAss(word.text)}',
-    );
+    out.write('{\\${whole ? 'k' : 'kf'}${to - from}}${escapeAss(word.text)}');
     cursor = to;
   }
   return out.toString();

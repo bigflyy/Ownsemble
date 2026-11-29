@@ -584,7 +584,7 @@ void main() {
       expect(find.textContaining('(355 MB)'), findsOne);
       expect(find.textContaining('MMS_FA'), findsOne);
       // The guessed-lines note is left out: the fit times the words.
-      expect(find.textContaining('fills evenly'), findsNothing);
+      expect(find.textContaining('each line lights whole'), findsNothing);
       await tester.tap(find.text('Own times'));
       await tester.pumpAndSettle();
       expect(
@@ -592,7 +592,7 @@ void main() {
         "Uses the lyrics' own timing, never a fit.",
       );
       expect(find.textContaining('MMS_FA'), findsNothing);
-      expect(find.textContaining('fills evenly'), findsOne);
+      expect(find.textContaining('each line lights whole'), findsOne);
       await tester.tap(find.text('Fit again'));
       await tester.pumpAndSettle();
       expect(textOf(tester, 'karaoke-timing-says'), contains('again'));

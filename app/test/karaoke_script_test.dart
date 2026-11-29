@@ -82,6 +82,25 @@ void main() {
     );
   });
 
+  test(
+    'a line without word times lights whole in the video, beside a '
+    'line that fills word by word (USER 2026-11-29: "Whole line in both")',
+    () {
+      final script = scriptOf([
+        const LyricLine('aa b', startMs: 10000, endMs: 11000),
+        LyricLine(
+          'one two',
+          startMs: 20000,
+          endMs: 22000,
+          words: const [WordTime(20000, 20500), WordTime(21000, 22000)],
+        ),
+      ]);
+      final sung = eventsOf(script, 'Sung');
+      expect(textOf(sung[0]), endsWith('{\\k300}{\\k0}aa {\\k0}b'));
+      expect(textOf(sung[1]), endsWith('{\\kf50}one {\\k50}{\\kf100}two'));
+    },
+  );
+
   test('a guessed line without an end stops at the next line', () {
     final lines = KaraokeLines.of([
       const LyricLine('a b', startMs: 0),
@@ -263,7 +282,8 @@ void main() {
     final sung = textOf(eventsOf(script, 'Sung')[1]);
     expect(r'\N'.allMatches(sung), hasLength(1));
     // Six words a row, and the break replaces the space.
-    expect(sung, contains(r'word05\N{\kf'));
+    // (No word times of its own: it lights whole, plain \k.)
+    expect(sung, contains(r'word05\N{\k0}'));
     expect(sung, isNot(contains(r' \N')));
     // Two rows of 76 px around the middle (540), 28 px gap.
     final dims = [for (final e in eventsOf(script, 'Dim')) textOf(e)];

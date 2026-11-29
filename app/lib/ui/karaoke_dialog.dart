@@ -253,10 +253,10 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
     final notes = <String>[
       if (lines != null && !_wholeLine && guessed > 0)
         guessed == total
-            ? 'These lyrics time lines, not words: each line fills evenly '
-                  'over its time.'
-            : '$guessed of $total lines have no word times: their words '
-                  'fill evenly over the line.',
+            ? 'These lyrics time lines, not words: each line lights whole '
+                  'when it is sung, as on the Lyrics place.'
+            : '$guessed of $total lines have no word times: they light '
+                  'whole, as on the Lyrics place.',
       if (blocked != null) 'The words cannot be heard right now: $blocked',
       if (hearFirst)
         'The words are heard first (2 to 5 minutes), then the video is '
