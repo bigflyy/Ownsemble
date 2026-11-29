@@ -271,6 +271,7 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
     final videos = ready.length * videosEach;
     final withoutVoice = _voices.contains(KaraokeVoice.withoutVoice);
     var estimate = 0;
+    var separating = 0;
     var fitFirst = 0;
     var fitMb = 0;
     for (final (song, plan) in ready) {
@@ -280,6 +281,7 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
         videos: videosEach,
         withoutVoice: withoutVoice,
       );
+      if (withoutVoice) separating += exports.separateSeconds(seconds);
       if (plan.fitFirst) {
         fitFirst++;
         estimate += karaokeFitSeconds(seconds, quick: song.source!.quickFit);
@@ -299,6 +301,8 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
       if (!exports.toolReady) ('the video maker', exports.toolMegabytes),
       if (withoutVoice && !exports.separatorReady)
         ('the voice remover', exports.separatorMegabytes),
+      if (withoutVoice && exports.gpuAddOnMissing)
+        ('the GPU add-on', exports.gpuAddOnMegabytes),
       if (fitFirst > 0 && fitMb > 0) ('the fit model', fitMb),
     ];
     final downloadMb = downloads.fold(0, (sum, item) => sum + item.$2);
@@ -321,14 +325,14 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
       if (ready.isNotEmpty)
         '${videos == 1 ? 'One video' : '$videos videos'}: '
             '${karaokeTimeText(estimate)}'
-            '${withoutVoice ? ', most of it taking the voice out' : ''}. '
+            '${separating * 2 > estimate ? ', most of it taking the voice out' : ''}. '
             'Songs not saved yet are saved first.',
       if (downloads.isNotEmpty)
         downloads.length == 1
             ? 'The first time, it downloads ${downloads.single.$1} once '
                   '(${downloads.single.$2} MB).'
             : 'The first time, it downloads $downloadMb MB once: '
-                  '${downloads.map((item) => '${item.$1} (${item.$2} MB)').join(' and ')}.',
+                  '${karaokeDownloadList(downloads)}.',
       'Saved in ${folder.path}.',
     ];
     final queued = exports.job != null || exports.waiting.isNotEmpty;

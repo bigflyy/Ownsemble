@@ -61,6 +61,14 @@ List<T> _picked<T>(_Both pick, T first, T second) => switch (pick) {
 };
 
 /// "about 4 min", "under a minute".
+/// "a (1 MB), b (2 MB) and c (3 MB)".
+String karaokeDownloadList(List<(String, int)> downloads) {
+  final named = [for (final (name, mb) in downloads) '$name ($mb MB)'];
+  return named.length < 2
+      ? named.join()
+      : '${named.sublist(0, named.length - 1).join(', ')} and ${named.last}';
+}
+
 String karaokeTimeText(int seconds) =>
     seconds < 60 ? 'under a minute' : 'about ${(seconds / 60).round()} min';
 
@@ -242,6 +250,8 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
       if (!exports.toolReady) ('the video maker', exports.toolMegabytes),
       if (withoutVoice && !exports.separatorReady)
         ('the voice remover', exports.separatorMegabytes),
+      if (withoutVoice && exports.gpuAddOnMissing)
+        ('the GPU add-on', exports.gpuAddOnMegabytes),
       if (ready && plan.fitFirst && source.fitModelMegabytes > 0)
         ('the fit model', source.fitModelMegabytes),
     ];
@@ -264,14 +274,14 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
             'made.',
       '${videos == 1 ? 'One video' : '$videos videos'}: '
           '${karaokeTimeText(estimate)}'
-          '${withoutVoice ? ', most of it taking the voice out' : ''}.'
+          '${withoutVoice && exports.separateSeconds(seconds) * 2 > estimate ? ', most of it taking the voice out' : ''}.'
           '${widget.songStored ? '' : ' The song is saved first.'}',
       if (downloads.isNotEmpty)
         downloads.length == 1
             ? 'The first time, it downloads ${downloads.single.$1} once '
                   '(${downloads.single.$2} MB).'
             : 'The first time, it downloads $downloadMb MB once: '
-                  '${downloads.map((item) => '${item.$1} (${item.$2} MB)').join(' and ')}.',
+                  '${karaokeDownloadList(downloads)}.',
       // The parts and their licences (plan 11 D4); the full texts come
       // with each download (NOTICES.txt in its folder).
       if (downloads.any((item) => item.$1 == 'the video maker'))
@@ -281,6 +291,10 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
       if (downloads.any((item) => item.$1 == 'the voice remover'))
         'The voice remover is the Inst HQ 4 model from Ultimate Vocal '
             "Remover, downloaded from UVR's own repository.",
+      if (downloads.any((item) => item.$1 == 'the GPU add-on'))
+        'The GPU add-on is ONNX Runtime (MIT) and DirectML (Microsoft): '
+            'the voice comes out about ten times faster on the GPU; Hear '
+            'the words uses it too. If the GPU fails, the CPU takes over.',
       if (downloads.any((item) => item.$1 == 'the fit model'))
         'The fit model is MMS_FA (Pratap et al., Meta AI, 2023), for '
             'non-commercial use (CC BY-NC 4.0).',

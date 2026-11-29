@@ -22,7 +22,10 @@ class KaraokeExports extends ChangeNotifier {
     required this.outputFolder,
     this.toolMegabytes = 0,
     this.separatorMegabytes = 0,
+    this.gpuAddOnMegabytes = 0,
     this.separateSecondsPerSecond = 1.0,
+    this.gpuSeparateSecondsPerSecond = 0.1,
+    this.separatesOnGpu,
     this.renderSecondsPerSecond = 0.35,
     this.busyElsewhere,
     this.openFolder,
@@ -40,13 +43,20 @@ class KaraokeExports extends ChangeNotifier {
   /// The downloads the first export needs, for the dialog.
   final int toolMegabytes;
   final int separatorMegabytes;
+  final int gpuAddOnMegabytes;
 
   /// About how long taking the voice out and making one video take, in
   /// seconds per second of song (the dialog's estimate; session 67 checks:
   /// Inst HQ 4 on the CPU at 8 threads about real time, a video 42-67 s per
-  /// 3 min song at 2 threads).
+  /// 3 min song at 2 threads; session 71: Inst HQ 4 on the GPU 0.08 s a
+  /// second of song).
   final double separateSecondsPerSecond;
+  final double gpuSeparateSecondsPerSecond;
   final double renderSecondsPerSecond;
+
+  /// Whether the voice would be taken out on the GPU now (after the GPU
+  /// add-on's download when it is missing); null: never.
+  final bool Function()? separatesOnGpu;
 
   /// Why another heavy job keeps an export from starting now; null when
   /// none runs. Call [recheck] when that job ends.
@@ -85,6 +95,9 @@ class KaraokeExports extends ChangeNotifier {
   bool get canRemoveVoice => exporter.canRemoveVoice;
   bool get toolReady => exporter.toolReady();
   bool get separatorReady => exporter.separatorReady?.call() ?? false;
+
+  /// Whether an export without the voice would download the GPU add-on.
+  bool get gpuAddOnMissing => exporter.gpuAddOnMissing?.call() ?? false;
 
   /// Asks for [request]: it starts now when nothing else runs, else after
   /// what is before it.
@@ -166,11 +179,20 @@ class KaraokeExports extends ChangeNotifier {
     required int videos,
     required bool withoutVoice,
   }) {
-    final separate = withoutVoice ? seconds * separateSecondsPerSecond : 0;
+    final separate = withoutVoice ? separateSeconds(seconds) : 0;
     final render = videos * seconds * renderSecondsPerSecond;
     // Reading the song and the backgrounds: a few seconds.
     return (separate + render + 5).round();
   }
+
+  /// About how many seconds taking the voice out of a song of [seconds]
+  /// takes, on the GPU when it would run there.
+  int separateSeconds(int seconds) =>
+      (seconds *
+              ((separatesOnGpu?.call() ?? false)
+                  ? gpuSeparateSecondsPerSecond
+                  : separateSecondsPerSecond))
+          .round();
 
   @override
   void dispose() {

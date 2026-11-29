@@ -27,6 +27,7 @@ import 'lyrics/hear_helper.dart';
 import 'lyrics/hear_words.dart';
 import 'lyrics/lyrics_hearer.dart';
 import 'lyrics/model_bundle.dart';
+import 'lyrics/onnx_runtime.dart' show directMlBestGpu;
 import 'lyrics/stt_models.dart';
 import 'lyrics/stt_worker.dart';
 import 'lyrics/lyrics_controller.dart';
@@ -591,6 +592,19 @@ Future<void> main(List<String> args) async {
       settings.hearOnGpu &&
       !gpuFailed &&
       bundleReady(modelsRoot, hearGpuBundle);
+  // A step that failed on the GPU (hearing, or the karaoke voice remover):
+  // the CPU until the app restarts; a damaged GPU file is found and
+  // deleted, so the next start downloads it.
+  void markGpuFailed() {
+    gpuFailed = true;
+    unawaited(
+      bundleIntact(
+        modelsRoot,
+        hearGpuBundle,
+      ).then<void>((_) {}, onError: (Object _) {}),
+    );
+  }
+
   final vocalsDir = Directory(p.join(options.dataDir, 'hear-vocals'));
   // Fixed once per PC: the heard words depend on the thread count (I2c).
   var sttThreads = int.tryParse(store.readSetting(sttThreadsSetting) ?? '');
@@ -718,17 +732,7 @@ Future<void> main(List<String> args) async {
                 },
                 log: logPerf,
                 beforeWhisper: beforeWhisper,
-                onGpuFailed: () {
-                  // CPU until the app restarts; a damaged GPU file is
-                  // found and deleted, so the next start downloads it.
-                  gpuFailed = true;
-                  unawaited(
-                    bundleIntact(
-                      modelsRoot,
-                      hearGpuBundle,
-                    ).then<void>((_) {}, onError: (Object _) {}),
-                  );
-                },
+                onGpuFailed: markGpuFailed,
               ).start(
                 ref: ref,
                 audioPath: audioPath,
@@ -775,8 +779,10 @@ Future<void> main(List<String> args) async {
   // Plan 11 D1-D3: karaoke videos. The video maker (ffmpeg, the public
   // release video-tools-1) and the voice remover (Inst HQ 4, UVR's
   // repository) go into the models folder on the first export that needs
-  // them; the voice is taken out on the CPU in the hear helper, a new one
-  // per export, ended after it. Each export has its own job folder under
+  // them; the voice is taken out in the hear helper, a new one per export,
+  // ended after it: on the GPU when hearing would use it (D1h, the GPU
+  // add-on downloaded with the voice remover when missing), else and after
+  // a GPU failure on the CPU. Each export has its own job folder under
   // karaoke-tmp; the next start removes what a closed window left.
   final karaokeScratch = Directory(p.join(options.dataDir, 'karaoke-tmp'));
   removeOldKaraokeJobs(karaokeScratch);
@@ -787,6 +793,13 @@ Future<void> main(List<String> args) async {
   Directory karaokeFolder() => karaokeOut == null || karaokeOut.isEmpty
       ? karaokeVideosFolder()
       : Directory(karaokeOut);
+  // A GPU add-on download that failed is not tried again until a restart.
+  var gpuAddOnFailed = false;
+  bool karaokeOnGpu() =>
+      (hearInHelper || hearInAppForChecks) &&
+      settings.hearOnGpu &&
+      !gpuFailed &&
+      (!gpuAddOnFailed || bundleReady(modelsRoot, hearGpuBundle));
   final exporter = KaraokeExporter(
     toolReady: () => bundleReady(modelsRoot, videoToolsBundle),
     downloadTool: (onProgress, stop) => downloadBundle(
@@ -814,29 +827,62 @@ Future<void> main(List<String> args) async {
       onProgress: onProgress,
       stop: stop,
     ),
+    gpuAddOnMissing: () =>
+        karaokeOnGpu() && !bundleReady(modelsRoot, hearGpuBundle),
+    downloadGpuAddOn: (onProgress, stop) async {
+      try {
+        await downloadBundle(
+          hearGpuBundle,
+          modelsRoot,
+          freeBytes: () => freeBytesAt(options.dataDir),
+          onProgress: onProgress,
+          stop: stop,
+        );
+      } on DownloadStopped {
+        rethrow;
+      } on Object {
+        // A Stop that surfaced as another error is not a failed download.
+        if (!stop.stopped) gpuAddOnFailed = true;
+        rethrow;
+      }
+    },
     separate: (audioPath, outPath, onProgress, stop) async {
       final temp = Directory(p.join(p.dirname(outPath), 'separate'))
         ..createSync(recursive: true);
       final onnx = p.join(appDir, 'onnxruntime.dll');
+      final gpu = hearOnGpuNow();
+      logPerf('karaoke voice remover on the ${gpu ? 'GPU' : 'CPU'}');
+      final gpuOnnx = gpu
+          ? bundleFile(
+              modelsRoot,
+              hearGpuBundle,
+              'directml/onnxruntime.dll',
+            ).path
+          : null;
       final JobRunner worker;
       final Future<void> Function() closeWorker;
       if (hearInHelper) {
         final helper = ProcessJobRunner(
           helperPath: hearHelperPath,
           onnxRuntimePath: onnx,
+          gpuOnnxRuntimePath: gpuOnnx,
           log: logPerf,
         );
         worker = helper;
         closeWorker = helper.close;
       } else {
-        final inApp = SttWorker(onnxRuntimePath: onnx, log: logPerf);
+        final inApp = SttWorker(
+          onnxRuntimePath: onnx,
+          gpuOnnxRuntimePath: gpuOnnx,
+          log: logPerf,
+        );
         worker = inApp;
         closeWorker = inApp.close;
       }
       try {
         await runInstrumental(
           runner: worker,
-          job: InstrumentalJob(
+          job: (onGpu) => InstrumentalJob(
             audioPath: audioPath,
             outPath: outPath,
             modelPath: bundleFile(
@@ -847,9 +893,18 @@ Future<void> main(List<String> args) async {
             mpvPath: p.join(appDir, 'libmpv-2.dll'),
             tempDir: temp.path,
             threads: sttThreads!,
+            directMlDevice: onGpu ? directMlBestGpu : null,
           ),
           onProgress: onProgress,
           stop: stop,
+          gpu: gpu,
+          onGpuFailed: (error) {
+            logPerf(
+              'karaoke voice remover failed on the GPU '
+              '(${error.runtimeType}), again on the CPU',
+            );
+            markGpuFailed();
+          },
         );
       } finally {
         await closeWorker();
@@ -863,6 +918,8 @@ Future<void> main(List<String> args) async {
     outputFolder: karaokeFolder,
     toolMegabytes: videoToolsBundle.megabytes,
     separatorMegabytes: karaokeInstBundle.megabytes,
+    gpuAddOnMegabytes: hearGpuBundle.megabytes,
+    separatesOnGpu: karaokeOnGpu,
     openFolder: showFileInFolder,
     coverOf: (track) => readStoredCover([
       ...track.largeCovers,

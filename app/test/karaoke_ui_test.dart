@@ -54,22 +54,27 @@ KaraokeRequest _request(String title, {int videos = 1}) => KaraokeRequest(
 
 /// An exporter whose exports end when the test says so.
 class FakeExporter extends KaraokeExporter {
-  FakeExporter({bool removeVoice = true, bool tool = false})
-    : super(
-        toolReady: () => tool,
-        downloadTool: (onProgress, stop) async {},
-        ffmpegPath: () => 'ffmpeg.exe',
-        audioOf: (track, onProgress) async => 'song.mp3',
-        routeKeyOf: (track) => track.sourceKey,
-        decode: (audioPath, outPath) async {},
-        background: (cover, shape) async => Uint8List(0),
-        measure: (text, size) => text.length * size / 2,
-        scratchRoot: () => Directory.systemTemp,
-        outputFolder: () => Directory(r'C:\Videos\Ownsemble'),
-        separatorReady: removeVoice ? () => false : null,
-        downloadSeparator: removeVoice ? (onProgress, stop) async {} : null,
-        separate: removeVoice ? (audio, out, onProgress, stop) async {} : null,
-      );
+  FakeExporter({
+    bool removeVoice = true,
+    bool tool = false,
+    bool gpuAddOnMissing = false,
+  }) : super(
+         toolReady: () => tool,
+         downloadTool: (onProgress, stop) async {},
+         ffmpegPath: () => 'ffmpeg.exe',
+         audioOf: (track, onProgress) async => 'song.mp3',
+         routeKeyOf: (track) => track.sourceKey,
+         decode: (audioPath, outPath) async {},
+         background: (cover, shape) async => Uint8List(0),
+         measure: (text, size) => text.length * size / 2,
+         scratchRoot: () => Directory.systemTemp,
+         outputFolder: () => Directory(r'C:\Videos\Ownsemble'),
+         separatorReady: removeVoice ? () => false : null,
+         downloadSeparator: removeVoice ? (onProgress, stop) async {} : null,
+         separate: removeVoice ? (audio, out, onProgress, stop) async {} : null,
+         gpuAddOnMissing: () => gpuAddOnMissing,
+         downloadGpuAddOn: (onProgress, stop) async {},
+       );
 
   final started = <KaraokeRequest>[];
   final _ends = <Completer<KaraokeOutcome>>[];
@@ -113,6 +118,15 @@ class FakeExporter extends KaraokeExporter {
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  test('downloads are listed with commas and one "and"', () {
+    expect(karaokeDownloadList([('a', 1)]), 'a (1 MB)');
+    expect(karaokeDownloadList([('a', 1), ('b', 2)]), 'a (1 MB) and b (2 MB)');
+    expect(
+      karaokeDownloadList([('a', 1), ('b', 2), ('c', 3)]),
+      'a (1 MB), b (2 MB) and c (3 MB)',
+    );
+  });
+
   group('KaraokeExports', () {
     test(
       'one at a time: the second waits and starts after the first',
@@ -468,7 +482,21 @@ void main() {
       expect(find.text('Make 4 videos'), findsOne);
       // The voice remover's download shows once a no-voice video is asked.
       expect(find.textContaining('downloads 69 MB once'), findsOne);
+      // Four renders (0.35 s a second of song each) outweigh the voice
+      // on the CPU (1 s a second); one landscape no-voice video does not.
+      expect(
+        find.textContaining('most of it taking the voice out'),
+        findsNothing,
+      );
+      await tester.tap(find.text('Landscape'));
+      await tester.pump();
+      await tester.tap(find.text('No voice'));
+      await tester.pump();
       expect(find.textContaining('most of it taking the voice out'), findsOne);
+      await tester.tap(find.text('Both').first);
+      await tester.pump();
+      await tester.tap(find.text('Both').last);
+      await tester.pump();
       await tester.tap(find.text('Whole line'));
       await tester.pump();
       // Whole line: guessed word times do not matter.
@@ -479,6 +507,57 @@ void main() {
       expect(picked!.voices, KaraokeVoice.values);
       expect(picked!.wholeLine, isTrue);
       expect(picked!.hearFirst, isFalse);
+    });
+
+    testWidgets('on the GPU: its add-on downloads, the voice is quick', (
+      tester,
+    ) async {
+      final fake = FakeExporter(tool: true, gpuAddOnMissing: true);
+      final exports = KaraokeExports(
+        exporter: fake,
+        outputFolder: fake.outputFolder,
+        separatorMegabytes: 59,
+        gpuAddOnMegabytes: 81,
+        separatesOnGpu: () => true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(OwnColors.dark),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showKaraokeDialog(
+                  context,
+                  track: _track,
+                  source: readySource(),
+                  exports: exports,
+                  canHear: true,
+                  songStored: true,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pump();
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      // The dialog opens with the last choice; with the voice: no add-on.
+      await tester.tap(find.text('With voice'));
+      await tester.pump();
+      expect(find.textContaining('GPU add-on'), findsNothing);
+      await tester.tap(find.text('No voice'));
+      await tester.pump();
+      expect(find.textContaining('downloads 140 MB once'), findsOne);
+      expect(find.textContaining('The GPU add-on is ONNX Runtime'), findsOne);
+      expect(
+        find.textContaining('most of it taking the voice out'),
+        findsNothing,
+      );
     });
 
     testWidgets('no voice remover in the build: only With the voice', (

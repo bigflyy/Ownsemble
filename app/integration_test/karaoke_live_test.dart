@@ -15,7 +15,9 @@
 //
 // 1. The first song (LRCLIB with its own word times): Karaoke video in the
 //    Lyrics heading, Timing Automatic uses them, Landscape, Both voices ->
-//    2 videos, the voice taken out by ownsemble_hear.exe.
+//    2 videos, the voice taken out by ownsemble_hear.exe, on the GPU (plan
+//    11 D1h: the GPU add-on downloaded from its real address first) unless
+//    OWNSEMBLE_KARAOKE_CPU=1 says the PC has no GPU for it.
 // 2. The second song (LRCLIB lines without word times), its fit forgotten:
 //    Automatic fits the words first (plan 11 D1b; the fit model downloaded
 //    from its real address, the fit kept), Vertical, then Stop while the
@@ -338,6 +340,21 @@ void main() {
     expect(first['steps'], isNot(contains('fit')));
     expect(first['steps'], containsAllInOrder(['separate', 'render-2']));
     expect(first['helpersPeak'], 1, reason: 'the voice taken out in it');
+    final firstPerf = File(p.join(copy.path, 'perf.log')).readAsStringSync();
+    final onGpu = Platform.environment['OWNSEMBLE_KARAOKE_CPU'] != '1';
+    expect(
+      firstPerf,
+      contains('karaoke voice remover on the ${onGpu ? 'GPU' : 'CPU'}'),
+    );
+    if (onGpu) {
+      expect(first['steps'], contains('download-gpuAddOn'));
+      expect(firstPerf, isNot(contains('failed on the GPU')));
+    }
+    final instLine = RegExp(r'stt instrumental: ok in \d+ ms[^\n]*')
+        .firstMatch(firstPerf);
+    expect(instLine, isNotNull, reason: 'the voice remover ran');
+    results['instrumentalLog'] = instLine![0];
+    say('  ${instLine[0]}');
     expect(rowText(), contains('are ready'));
     expect(find.byKey(const ValueKey('karaoke-show')), findsOneWidget);
     expect(await helpers(), 0, reason: 'the helper ends after the export');

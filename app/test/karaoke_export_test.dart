@@ -422,6 +422,12 @@ void main() {
       Future<void> Function(String, String)? decode,
       KaraokeSeparate? separate,
       bool withSeparator = false,
+      bool Function()? gpuAddOnMissing,
+      Future<void> Function(
+        void Function(int bytes, int total) onProgress,
+        DownloadStop stop,
+      )?
+      downloadGpuAddOn,
     }) {
       starter = FfmpegStarter(plays);
       return KaraokeExporter(
@@ -460,6 +466,8 @@ void main() {
                 separatorThere = true;
               }
             : null,
+        gpuAddOnMissing: gpuAddOnMissing,
+        downloadGpuAddOn: downloadGpuAddOn,
         separate: withSeparator
             ? separate ??
                   (audioPath, outPath, onProgress, stop) async {
@@ -701,6 +709,104 @@ void main() {
         p.basename((outcome as KaraokeDone).files.single.path),
         'Artist_ One - Song_ (karaoke, no voice).mp4',
       );
+    });
+
+    // Plan 11 D1h: the GPU add-on for taking the voice out on the GPU.
+    test('the GPU add-on is downloaded after the voice remover', () async {
+      separatorThere = false;
+      var gpuThere = false;
+      final ex = exporter(
+        withSeparator: true,
+        gpuAddOnMissing: () => !gpuThere,
+        downloadGpuAddOn: (onProgress, stop) async {
+          calls.add('download gpu');
+          onProgress(1, 2);
+          gpuThere = true;
+        },
+      );
+      final stages = <String>[];
+      ex.addListener(() {
+        final job = ex.job;
+        if (job != null) stages.add(karaokeStageText(job.stage));
+      });
+      final outcome = await ex.export(
+        request(voices: const [KaraokeVoice.withoutVoice]),
+      );
+      expect(outcome, isA<KaraokeDone>());
+      expect(calls, [
+        'download separator',
+        'download gpu',
+        'audio',
+        'decode',
+        'separate',
+      ]);
+      expect(stages, contains('downloading the GPU add-on, 50% of 0.0 MB'));
+    });
+
+    test(
+      'no GPU add-on download with the voice kept or when it is there',
+      () async {
+        final ex = exporter(
+          withSeparator: true,
+          gpuAddOnMissing: () => true,
+          downloadGpuAddOn: (onProgress, stop) async =>
+              calls.add('download gpu'),
+        );
+        expect(await ex.export(request()), isA<KaraokeDone>());
+        expect(calls, isNot(contains('download gpu')));
+        final there = exporter(
+          withSeparator: true,
+          gpuAddOnMissing: () => false,
+          downloadGpuAddOn: (onProgress, stop) async =>
+              calls.add('download gpu'),
+        );
+        expect(
+          await there.export(
+            request(voices: const [KaraokeVoice.withoutVoice]),
+          ),
+          isA<KaraokeDone>(),
+        );
+        expect(calls, isNot(contains('download gpu')));
+      },
+    );
+
+    test('a failed GPU add-on download goes on, on the CPU', () async {
+      final ex = exporter(
+        withSeparator: true,
+        gpuAddOnMissing: () => true,
+        downloadGpuAddOn: (onProgress, stop) async {
+          calls.add('download gpu');
+          throw const SocketException('no network');
+        },
+      );
+      final outcome = await ex.export(
+        request(voices: const [KaraokeVoice.withoutVoice]),
+      );
+      expect(outcome, isA<KaraokeDone>());
+      expect(calls, ['download gpu', 'audio', 'decode', 'separate']);
+    });
+
+    test('stop while the GPU add-on downloads is a stop', () async {
+      final ex = exporter(
+        withSeparator: true,
+        gpuAddOnMissing: () => true,
+        downloadGpuAddOn: (onProgress, stop) async {
+          await stop.future;
+          throw const DownloadStopped();
+        },
+      );
+      final running = ex.export(
+        request(voices: const [KaraokeVoice.withoutVoice]),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final stage = ex.job?.stage;
+      expect(
+        stage is KaraokeDownloading && stage.part == KaraokePart.gpuAddOn,
+        isTrue,
+      );
+      ex.stop();
+      expect(await running, isA<KaraokeStoppedOutcome>());
+      expect(calls, isNot(contains('separate')));
     });
 
     test('stop while the voice is taken out waits for the helper', () async {

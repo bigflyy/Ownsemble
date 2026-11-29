@@ -113,15 +113,15 @@ class KaraokeFitted {
 }
 
 /// What is being downloaded.
-enum KaraokePart { videoMaker, voiceRemover, fitModel }
+enum KaraokePart { videoMaker, voiceRemover, gpuAddOn, fitModel }
 
 /// How far an export is.
 sealed class KaraokeStage {
   const KaraokeStage();
 }
 
-/// The video maker, the voice remover's model or the fit model ([part])
-/// is being downloaded: [bytes] of [total].
+/// The video maker, the voice remover's model, the GPU add-on or the fit
+/// model ([part]) is being downloaded: [bytes] of [total].
 class KaraokeDownloading extends KaraokeStage {
   const KaraokeDownloading(
     this.bytes,
@@ -249,6 +249,8 @@ class KaraokeExporter extends ChangeNotifier {
     this.threads = 2,
     this.separatorReady,
     this.downloadSeparator,
+    this.gpuAddOnMissing,
+    this.downloadGpuAddOn,
     this.separate,
     this.startProcess,
     this.freeBytes,
@@ -307,6 +309,19 @@ class KaraokeExporter extends ChangeNotifier {
     DownloadStop stop,
   )?
   downloadSeparator;
+
+  /// Whether taking the voice out would run on the GPU but the GPU add-on
+  /// it needs (plan 11 D1h: hear-gpu, the one Hear the words uses) is not
+  /// downloaded; null: never asked.
+  final bool Function()? gpuAddOnMissing;
+
+  /// Downloads the GPU add-on (resumable). A failure other than a Stop is
+  /// not the export's: the voice is then taken out on the CPU.
+  final Future<void> Function(
+    void Function(int bytes, int total) onProgress,
+    DownloadStop stop,
+  )?
+  downloadGpuAddOn;
 
   final KaraokeSeparate? separate;
 
@@ -445,6 +460,31 @@ class KaraokeExporter extends ChangeNotifier {
         }
         if (!separatorReady!()) {
           return const KaraokeFailed('The voice remover did not download.');
+        }
+      }
+      final downloadGpu = downloadGpuAddOn;
+      if (withoutVoice &&
+          downloadGpu != null &&
+          (gpuAddOnMissing?.call() ?? false)) {
+        if (stop.stopped) throw const KaraokeStopped();
+        _move(job, const KaraokeDownloading(0, 0, part: KaraokePart.gpuAddOn));
+        final downloadStop = _downloadStop = DownloadStop();
+        try {
+          await downloadGpu(
+            (bytes, total) => _move(
+              job,
+              KaraokeDownloading(bytes, total, part: KaraokePart.gpuAddOn),
+            ),
+            downloadStop,
+          );
+        } on DownloadStopped {
+          rethrow;
+        } on Object catch (error) {
+          if (stop.stopped) throw const KaraokeStopped();
+          // The CPU takes the voice out instead (slower, same result).
+          _log('karaoke gpu add-on download failed ${error.runtimeType}');
+        } finally {
+          _downloadStop = null;
         }
       }
       if (stop.stopped) throw const KaraokeStopped();
@@ -740,6 +780,7 @@ String karaokeStageText(KaraokeStage stage) => switch (stage) {
     'downloading ${switch (part) {
           KaraokePart.videoMaker => 'the video maker',
           KaraokePart.voiceRemover => 'the voice remover',
+          KaraokePart.gpuAddOn => 'the GPU add-on',
           KaraokePart.fitModel => 'the fit model',
         }}, '
         '${total == 0 ? 0 : bytes * 100 ~/ total}% of '
