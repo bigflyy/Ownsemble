@@ -40,6 +40,7 @@ import 'filter_bar.dart';
 import 'for_you.dart';
 import 'for_you_page.dart';
 import 'hear_words_ui.dart';
+import 'karaoke_batch_dialog.dart';
 import 'karaoke_dialog.dart';
 import 'karaoke_status.dart';
 import 'library_controller.dart';
@@ -1388,6 +1389,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             compact: listWidth < lyricsHeadingWordsWidth,
                           ),
                         ?_albumAddAll(view, tight: tight),
+                        ?_albumMenu(view),
                         ?_listActions(
                           view,
                           compact: listWidth < listActionsCompactWidth,
@@ -2821,6 +2823,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  /// "Karaoke videos..." of [songs], the songs of the list [name] (plan 11
+  /// F2); null when the app makes no karaoke videos.
+  VoidCallback? _karaokeOf(String name, List<Track> songs) {
+    final lyrics = widget.lyrics;
+    final exports = widget.karaoke;
+    if (lyrics == null || exports == null || songs.isEmpty) return null;
+    return () => unawaited(
+      exportKaraokeBatch(
+        context,
+        name: name,
+        tracks: songs,
+        lyrics: lyrics,
+        exports: exports,
+        fitter: widget.lyricsFitter,
+      ),
+    );
+  }
+
+  /// The album heading's menu (karaoke videos of its songs); null when it
+  /// would be empty.
+  Widget? _albumMenu(LibraryView view) {
+    final ref = view.album;
+    if (ref == null || view.kind != ViewKind.album) return null;
+    final onKaraoke = _karaokeOf(ref.title, library.visible);
+    return onKaraoke == null ? null : AlbumHeadingMenu(onKaraoke: onKaraoke);
+  }
+
   /// "Add the other N" on an album whose VK list is in, while + still has
   /// songs of it to add; null otherwise.
   Widget? _albumAddAll(LibraryView view, {required bool tight}) {
@@ -3013,12 +3042,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ? 'Shuffle on'
                 : 'Shuffle',
           ),
-        // Rename and Delete, or Unfollow (plan 08, C4).
+        // Rename and Delete, or Unfollow (plan 08, C4); karaoke videos of
+        // its songs (plan 11 F2).
         if (isPlaylistRef(ref) && widget.playlists != null)
           PlaylistHeadingMenu(
             playlists: widget.playlists!,
             ref: ref,
             onGone: library.goBack,
+            // Every row, so the songs VK blocks are named as skipped
+            // (review finding: they were left out without a word).
+            onKaraoke: _karaokeOf(ref.title, library.visible),
           ),
       ],
     );

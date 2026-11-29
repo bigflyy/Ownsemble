@@ -29,6 +29,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/karaoke/karaoke_batch.dart';
 import 'package:ownsemble/karaoke/karaoke_exporter.dart';
 import 'package:ownsemble/karaoke/karaoke_exports.dart';
 import 'package:ownsemble/karaoke/karaoke_script.dart';
@@ -50,6 +51,7 @@ import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/library_controller.dart';
+import 'package:ownsemble/ui/karaoke_batch_dialog.dart';
 import 'package:ownsemble/ui/karaoke_dialog.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
@@ -390,6 +392,7 @@ void main() {
       'karaoke',
       'karaokerun',
       'karaokedone',
+      'batch',
     };
     if (step == 'heard' ||
         step == 'heardrow' ||
@@ -638,6 +641,64 @@ void main() {
         await settle();
         await tester.pump(const Duration(milliseconds: 600));
         await settle();
+      }
+      if (step == 'batch') {
+        // Plan 11 F2: the dialog for a playlist's songs, its skipped songs
+        // shown.
+        unawaited(
+          exportKaraokeBatch(
+            tester.element(find.byType(LibraryScreen)),
+            name: 'Летний плейлист для долгой дороги на машине к морю',
+            tracks: library.all,
+            lyrics: lyrics,
+            exports: karaoke,
+            fitter: fitter,
+          ),
+        );
+        await settle();
+        await tester.pump(const Duration(seconds: 2));
+        await settle();
+        final skipped = find.byKey(const ValueKey('karaoke-batch-skipped'));
+        if (skipped.evaluate().isNotEmpty) {
+          await tester.tap(skipped);
+          await settle();
+        }
+      }
+      if (step == 'batchrun' || step == 'batchdone') {
+        final track = library.all.first;
+        final batch = KaraokeBatch(
+          name: 'Летний плейлист для долгой дороги',
+          skipped: const [
+            (title: 'Песня один', why: 'it has no timed lyrics'),
+            (title: 'Песня два', why: 'it is not in your library'),
+          ],
+        )..songs = step == 'batchrun' ? 18 : 1;
+        if (step == 'batchrun') batch.ended = 4;
+        if (step == 'batchdone') {
+          batch.made.addAll([
+            for (var i = 0; i < 17; i++) File('Лето/song $i.mp4'),
+          ]);
+          batch.failed.add((title: 'Песня три', why: 'VK refused the song.'));
+        }
+        final request = KaraokeRequest(
+          track: track,
+          key: track.sourceKey!,
+          lines: const [],
+          shiftMs: 0,
+          shapes: KaraokeShape.values,
+          voices: const [KaraokeVoice.withVoice],
+          batch: batch,
+        );
+        karaoke.add(request);
+        await settle();
+        if (step == 'batchdone') {
+          exporter.ends.complete(
+            KaraokeDone([
+              File(r'C:\Users\User\Videos\Ownsemble\Лето\last.mp4'),
+            ]),
+          );
+          await settle();
+        }
       }
       if (step == 'karaokerun' ||
           step == 'karaokedone' ||
@@ -1015,6 +1076,14 @@ void main() {
     ('karaokefit', true, const Size(480, 800)),
     ('karaokenote', false, const Size(760, 900)),
     ('karaokenote', true, const Size(480, 800)),
+    // F2: karaoke videos of a playlist's songs.
+    ('batch', true, const Size(1440, 900)),
+    ('batch', false, const Size(760, 900)),
+    ('batch', true, const Size(480, 800)),
+    ('batchrun', true, const Size(1440, 900)),
+    ('batchrun', false, const Size(480, 800)),
+    ('batchdone', false, const Size(1440, 900)),
+    ('batchdone', true, const Size(760, 900)),
     ('words', true, const Size(1180, 900)),
     ('words', false, const Size(1140, 900)),
   ]) {

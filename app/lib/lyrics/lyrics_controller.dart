@@ -299,6 +299,10 @@ class LyricsController extends ChangeNotifier {
   /// The end of the line of picks: each waits for the one before.
   Future<void> _line = Future<void>.value();
 
+  /// The last pick's failure for an upload when stored lyrics covered it,
+  /// for [askSongLyrics]; by upload key.
+  final _coveredFailures = <String, Object>{};
+
   /// The song the place shows.
   Track? get track => _track;
 
@@ -430,20 +434,23 @@ class LyricsController extends ChangeNotifier {
         _set(_withoutSources(route.key));
         return;
       }
-      _set(switch (error) {
-        VkException(:final slowDown) when slowDown => const LyricsFailed(
-          'VK asks to wait a minute before more lyrics.',
-          slowDown: true,
-        ),
-        LyricsSourceException(:final slowDown) when slowDown =>
-          const LyricsFailed(
-            'The lyrics sources ask to wait a minute.',
-            slowDown: true,
-          ),
-        _ => LyricsFailed(_reasonOf(error)),
-      });
+      _set(_failedOf(error));
     }
   }
+
+  /// What a failed ask shows: a "wait a minute" from VK or the sources
+  /// apart from other failures.
+  static LyricsFailed _failedOf(Object error) => switch (error) {
+    VkException(:final slowDown) when slowDown => const LyricsFailed(
+      'VK asks to wait a minute before more lyrics.',
+      slowDown: true,
+    ),
+    LyricsSourceException(:final slowDown) when slowDown => const LyricsFailed(
+      'The lyrics sources ask to wait a minute.',
+      slowDown: true,
+    ),
+    _ => LyricsFailed(_reasonOf(error)),
+  };
 
   /// The pick for [route]'s upload: a running one is shared, a new one waits
   /// its turn and, when [wanted] says no by then, is dropped unasked.
@@ -581,9 +588,15 @@ class LyricsController extends ChangeNotifier {
       await Future.wait([for (final source in stage) walk(source)]);
       if (pick.settled) break;
     }
-    if (pick.best == null && failures.isNotEmpty) {
+    if (failures.isNotEmpty) {
       final vk = failures.where((failure) => failure.$1 == 'vk');
-      throw (vk.isNotEmpty ? vk.first : failures.first).$2;
+      final first = (vk.isNotEmpty ? vk.first : failures.first).$2;
+      if (pick.best == null) throw first;
+      // Stored lyrics cover the failure; a run over many songs still
+      // needs to hear a "wait a minute" (plan 11 F2, review finding).
+      _coveredFailures[route.key] = first;
+    } else {
+      _coveredFailures.remove(route.key);
     }
     return pick.best;
   }
@@ -1161,15 +1174,26 @@ class LyricsController extends ChangeNotifier {
     final heard = _heardOf(key);
     final words = heard?.lyrics;
     if (words != null) return LyricsShown(words);
-    if (failure != null) return LyricsFailed(_reasonOf(failure));
+    if (failure != null) return _failedOf(failure);
     if (stored.mustAsk && !stored.settled) return const LyricsLoading();
     return LyricsMissing(heard: heard);
+  }
+
+  /// Whether [askSongLyrics] would ask a source for [track] (one is due
+  /// and no timed lyrics are stored), so a run over many songs can keep
+  /// its pace (plan 11 F2: VK refuses many asks in a row).
+  bool mustAskFor(Track track) {
+    final route = routeOf(track);
+    if (route == null) return false;
+    final stored = _storedPick(route.key);
+    return stored.mustAsk && !stored.settled;
   }
 
   /// [songLyricsOf] after asking the sources that are due for [track]
   /// (unless timed lyrics are stored already, as [keepFor]), one ask at a
   /// time with the place's own. A failed ask with nothing stored gives
-  /// [LyricsFailed].
+  /// [LyricsFailed]; with stored lyrics they show, and the failure is
+  /// [SongLyrics.askFailure].
   Future<SongLyrics?> askSongLyrics(Track track) async {
     final route = routeOf(track);
     if (route == null) return null;
@@ -1179,6 +1203,7 @@ class LyricsController extends ChangeNotifier {
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
           await _shared(route, track);
+          failure = _coveredFailures.remove(route.key);
           break;
         } on _Dropped {
           // It shared an ask of the place that was dropped: ask on its own.
@@ -1190,11 +1215,19 @@ class LyricsController extends ChangeNotifier {
       }
     }
     final song = _songLyricsOf(track, failure);
+    if (song == null) return null;
     // Asked and still nothing: what the sources said, not "still asked".
-    if (song != null && song.state is LyricsLoading && !song.shown) {
-      return SongLyrics._(this, song.key, track, _withoutSources(song.key));
-    }
-    return song;
+    final state = song.state is LyricsLoading && !song.shown
+        ? _withoutSources(song.key)
+        : song.state;
+    return SongLyrics._(
+      this,
+      song.key,
+      track,
+      state,
+      shown: song.shown,
+      askFailure: failure == null ? null : _failedOf(failure),
+    );
   }
 
   /// The kept fit of [source]'s lines for the upload [key], whether or
@@ -1538,6 +1571,7 @@ class SongLyrics {
     this.track,
     this.state, {
     this.shown = false,
+    this.askFailure,
   });
 
   final LyricsController _controller;
@@ -1549,6 +1583,10 @@ class SongLyrics {
 
   /// The song is the one the Lyrics place shows.
   final bool shown;
+
+  /// How the ask of [LyricsController.askSongLyrics] failed, also when
+  /// stored lyrics show; null when it did not ask or the ask went well.
+  final LyricsFailed? askFailure;
 
   /// What "Hear the words" heard in the upload, when it is kept.
   HeardLyrics? get heard => _controller._heardOf(key);

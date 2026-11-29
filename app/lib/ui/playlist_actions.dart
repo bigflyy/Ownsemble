@@ -249,24 +249,35 @@ class PlaylistHeadingMenu extends StatelessWidget {
     required this.playlists,
     required this.ref,
     required this.onGone,
+    this.onKaraoke,
   });
 
   final VkPlaylists playlists;
   final AlbumRef ref;
   final VoidCallback onGone;
 
+  /// "Karaoke videos..." of the playlist's songs (plan 11 F2); the menu
+  /// shows for it alone when the playlist cannot be changed from here.
+  final VoidCallback? onKaraoke;
+
   @override
   Widget build(BuildContext context) {
     final list = playlists.playlistOf(ref);
-    if (list == null || playlists.apiOfSource(ref.link!.sourceId) == null) {
-      return const SizedBox.shrink();
-    }
-    final made = list.editable && list.kind == VkPlaylistKind.made;
+    final editable =
+        list != null && playlists.apiOfSource(ref.link!.sourceId) != null;
+    if (!editable && onKaraoke == null) return const SizedBox.shrink();
+    final made = editable && list.editable && list.kind == VkPlaylistKind.made;
     return PopupMenuButton<String>(
       key: const ValueKey('playlist-menu'),
       tooltip: 'Playlist',
       icon: const Icon(Icons.more_horiz),
       itemBuilder: (context) => [
+        if (onKaraoke != null)
+          const PopupMenuItem(
+            key: ValueKey('list-karaoke'),
+            value: 'karaoke',
+            child: Text('Karaoke videos...'),
+          ),
         if (made) ...[
           const PopupMenuItem(
             key: ValueKey('playlist-rename'),
@@ -278,14 +289,15 @@ class PlaylistHeadingMenu extends StatelessWidget {
             value: 'delete',
             child: Text('Delete...'),
           ),
-        ] else
+        ] else if (editable)
           const PopupMenuItem(
             key: ValueKey('playlist-unfollow'),
             value: 'unfollow',
             child: Text('Unfollow'),
           ),
       ],
-      onSelected: (choice) => _act(context, list, choice),
+      onSelected: (choice) =>
+          choice == 'karaoke' ? onKaraoke!() : _act(context, list!, choice),
     );
   }
 

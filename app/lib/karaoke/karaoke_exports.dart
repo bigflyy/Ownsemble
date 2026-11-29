@@ -95,9 +95,14 @@ class KaraokeExports extends ChangeNotifier {
     unawaited(_next());
   }
 
-  /// Stops the export going on and drops the ones waiting.
+  /// Stops the export going on and drops the ones waiting; their batches
+  /// count as stopped.
   void stop() {
     final dropped = _waiting.isNotEmpty;
+    for (final request in _waiting) {
+      request.batch?.stopped = true;
+    }
+    exporter.job?.request.batch?.stopped = true;
     _waiting.clear();
     if (exporter.job != null) {
       exporter.stop();
@@ -135,6 +140,20 @@ class KaraokeExports extends ChangeNotifier {
       outcome = const KaraokeFailed('The export failed. Try again.');
     }
     _running = false;
+    final batch = asked.batch;
+    if (batch != null) {
+      batch.ended++;
+      switch (outcome) {
+        case KaraokeDone(:final files):
+          batch.made.addAll(files);
+        case KaraokeStoppedOutcome(:final files):
+          batch.made.addAll(files);
+          batch.stopped = true;
+        case KaraokeFailed(:final message, :final files):
+          batch.made.addAll(files);
+          batch.failed.add((title: asked.track.title, why: message));
+      }
+    }
     _last = (request: request, outcome: outcome);
     notifyListeners();
     unawaited(_next());

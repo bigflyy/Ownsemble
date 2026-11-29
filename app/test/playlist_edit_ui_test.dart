@@ -10,9 +10,11 @@ import 'dart:async';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/karaoke/karaoke_exports.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/search_index.dart';
 import 'package:ownsemble/library/track.dart';
+import 'package:ownsemble/lyrics/lyrics_controller.dart';
 import 'package:ownsemble/playback/playback_controller.dart';
 import 'package:ownsemble/ui/catalog_search.dart';
 import 'package:ownsemble/ui/library_controller.dart';
@@ -24,6 +26,7 @@ import 'package:ownsemble/ui/sources_scope.dart';
 
 import 'playlist_edits_support.dart';
 import 'catalog_support.dart' show ShowingPlayer;
+import 'karaoke_ui_test.dart' show FakeExporter;
 
 void main() {
   late LibraryStore store;
@@ -93,7 +96,11 @@ void main() {
 
   String keyOf(FakePlaylist list) => '10000_${list.id}';
 
-  Future<void> openApp(WidgetTester tester) async {
+  Future<void> openApp(
+    WidgetTester tester, {
+    LyricsController? lyrics,
+    KaraokeExports? karaoke,
+  }) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -107,6 +114,8 @@ void main() {
             catalog: catalog,
             playlists: playlists,
             settings: ShellSettings.inMemory(),
+            lyrics: lyrics,
+            karaoke: karaoke,
           ),
         ),
       ),
@@ -254,6 +263,44 @@ void main() {
     expect(find.byKey(const ValueKey('list-card-Чужой')), findsOneWidget);
     await closeBar(tester);
     expect(vk.playlists.map((l) => l.title), contains('Чужой'));
+  });
+
+  testWidgets('the playlist menu offers Karaoke videos... beside Rename; it '
+      'opens the dialog for its songs (plan 11 F2)', (tester) async {
+    final fake = FakeExporter();
+    final exports = KaraokeExports(
+      exporter: fake,
+      outputFolder: fake.outputFolder,
+    );
+    final lyrics = LyricsController(
+      load: (source, ref) => null,
+      save: (source, ref, lyrics, {md5, meta}) {},
+      routeOf: lyricsRouteBySource((_) => null),
+    );
+    await openApp(tester, lyrics: lyrics, karaoke: exports);
+    await openPlaylist(tester, 'Мой');
+    await tester.tap(find.byKey(const ValueKey('playlist-menu')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('playlist-rename')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('list-karaoke')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('karaoke-batch-dialog')), findsOneWidget);
+    expect(find.text('Make karaoke videos'), findsOneWidget);
+    // No VK account for lyrics here: both songs are skipped, nothing to make.
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('karaoke-batch-summary')))
+          .data,
+      '0 of 2 songs can be made; 2 skipped.',
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('karaoke-export')))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.byKey(const ValueKey('karaoke-cancel')));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('Rename shows the new name in the heading; Delete asks, then '

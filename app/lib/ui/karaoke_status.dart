@@ -3,6 +3,8 @@
 /// to, with Show in folder, until closed.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../karaoke/karaoke_exporter.dart';
@@ -38,8 +40,16 @@ class KaraokeStatusRow extends StatelessWidget {
       }
       final own = OwnColors.of(context);
       final style = Theme.of(context).textTheme.bodySmall;
-      String song(KaraokeRequest request) => request.track.title;
+      // A song of a playlist or an album says which of how many it is.
+      String song(KaraokeRequest request) {
+        final batch = request.batch;
+        if (batch == null || batch.songs < 2) return request.track.title;
+        final at = math.min(batch.ended + 1, batch.songs);
+        return '${request.track.title} ($at of ${batch.songs}, ${batch.name})';
+      }
+
       String text;
+      String? tooltip;
       double? share;
       var failed = false;
       final actions = <Widget>[];
@@ -79,8 +89,33 @@ class KaraokeStatusRow extends StatelessWidget {
             stopping ? null : exports.stop,
           ),
         );
+      } else if (last!.request.batch case final batch? when batch.finished) {
+        failed = batch.made.isEmpty && batch.failed.isNotEmpty;
+        text = batch.summary();
+        final details = batch.details();
+        if (details.isNotEmpty) tooltip = '$text\n$details';
+        final open = exports.openFolder;
+        if (batch.made.isNotEmpty && open != null) {
+          actions.add(
+            button(
+              'karaoke-show',
+              'Show in folder',
+              () => open(batch.made.last),
+            ),
+          );
+        }
+        actions.add(
+          IconButton(
+            key: const ValueKey('karaoke-close'),
+            tooltip: 'Close',
+            iconSize: 16,
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.close, color: own.dim),
+            onPressed: exports.dismiss,
+          ),
+        );
       } else {
-        final ended = last!;
+        final ended = last;
         final files = switch (ended.outcome) {
           KaraokeDone(:final files) => files,
           KaraokeStoppedOutcome(:final files) => files,
@@ -151,7 +186,7 @@ class KaraokeStatusRow extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Tooltip(
-                    message: text,
+                    message: tooltip ?? text,
                     child: Text(
                       text,
                       key: const ValueKey('karaoke-status-text'),

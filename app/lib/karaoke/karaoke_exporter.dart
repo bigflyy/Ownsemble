@@ -27,6 +27,7 @@ import '../lyrics/lyrics.dart';
 import '../lyrics/lyrics_fitter.dart' show FitAudioError;
 import '../lyrics/stt_worker.dart' show WorkerJobError;
 import 'karaoke_audio.dart';
+import 'karaoke_batch.dart';
 import 'karaoke_files.dart';
 import 'karaoke_render.dart';
 import 'karaoke_script.dart';
@@ -48,6 +49,7 @@ class KaraokeRequest {
     this.wholeLine = false,
     this.fitFirst,
     this.reread,
+    this.batch,
   });
 
   final Track track;
@@ -79,6 +81,10 @@ class KaraokeRequest {
   /// export starts (a fit or a lyrics choice made while it waited in the
   /// queue counts); null keeps this one (plan 11 F1).
   final KaraokeRequest? Function()? reread;
+
+  /// The playlist or album this song was exported with (plan 11 F2): its
+  /// videos go into the batch's folder and the batch counts the outcome.
+  final KaraokeBatch? batch;
 
   int get videos => shapes.length * voices.length;
 }
@@ -617,7 +623,7 @@ class KaraokeExporter extends ChangeNotifier {
           );
           final placed = moveIntoPlace(
             File(p.join(folder.path, renderOutName)),
-            outputFolder(),
+            request.batch?.folderIn(outputFolder()) ?? outputFolder(),
             karaokeFileName(
               artist: track.artist,
               title: track.title,

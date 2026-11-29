@@ -12,6 +12,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../karaoke/karaoke_batch.dart';
 import '../karaoke/karaoke_exporter.dart';
 import '../karaoke/karaoke_exports.dart';
 import '../karaoke/karaoke_script.dart';
@@ -554,6 +555,7 @@ KaraokeRequest? karaokeRequestFor({
   Uint8List? cover,
   LyricsFitter? fitter,
   KaraokeRequest? Function()? reread,
+  KaraokeBatch? batch,
 }) {
   final plan = planKaraoke(source, timing, seconds: track.durationSec.round());
   if (!plan.possible) return null;
@@ -570,6 +572,7 @@ KaraokeRequest? karaokeRequestFor({
         ? karaokeFitFirst(fitter, track, source)
         : null,
     reread: reread,
+    batch: batch,
   );
 }
 
