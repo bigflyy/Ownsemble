@@ -17,6 +17,7 @@ import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/lyrics/fit_model.dart';
 import 'package:ownsemble/lyrics/lyrics.dart';
 import 'package:ownsemble/lyrics/lyrics_fitter.dart' show FitAudioError;
+import 'package:ownsemble/platform/work_rates.dart' show WorkKind;
 import 'package:path/path.dart' as p;
 
 /// What the fake ffmpeg does when started.
@@ -431,6 +432,7 @@ void main() {
       downloadGpuAddOn,
       bool bestOffered = false,
       bool bestArrives = true,
+      void Function(WorkKind kind, int ms, double songSeconds)? timed,
     }) {
       starter = FfmpegStarter(plays);
       var bestThere = false;
@@ -472,6 +474,7 @@ void main() {
             : null,
         gpuAddOnMissing: gpuAddOnMissing,
         downloadGpuAddOn: downloadGpuAddOn,
+        timed: timed,
         bestOffered: () => bestOffered,
         bestReady: () => bestThere,
         downloadBest: (onProgress, stop) async {
@@ -714,6 +717,21 @@ void main() {
       expect(stages, contains('taking the voice out, 50%'));
       expect(stages, contains('making the video 4 of 4, 100%'));
       expect(scratch.listSync(), isEmpty);
+    });
+
+    // Each video made is timed for the estimates (work_rates.dart).
+    test('every video made reports its time and the song length', () async {
+      final times = <(WorkKind, double)>[];
+      final ex = exporter(
+        timed: (kind, ms, songSeconds) => times.add((kind, songSeconds)),
+      );
+      final outcome = await ex.export(request(shapes: KaraokeShape.values));
+      expect(outcome, isA<KaraokeDone>());
+      expect(times, hasLength(2));
+      for (final (kind, songSeconds) in times) {
+        expect(kind, WorkKind.renderVideo);
+        expect(songSeconds, closeTo(2, 0.01)); // the 2 s tone
+      }
     });
 
     // Plan 11 D1e: the Best voice remover (MelBand on the GPU).

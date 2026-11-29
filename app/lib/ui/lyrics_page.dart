@@ -19,6 +19,7 @@ import '../lyrics/lyrics_controller.dart';
 import '../lyrics/lyrics_edit.dart';
 import '../lyrics/lyrics_hearer.dart';
 import '../lyrics/lyrics_sources.dart' show lyricsSourceLabel;
+import '../platform/work_rates.dart';
 import 'hear_words_ui.dart';
 import 'theme.dart';
 
@@ -269,9 +270,9 @@ class _LyricsPageState extends State<LyricsPage> {
             ? 'Add the song to your library to hear its words.'
             : heard == null
             ? 'Hear the words listens to the recording on this PC and writes '
-                  'down what is sung, about '
-                  '${hearer.onGpu ? '15 to 40 seconds' : '1 to 6 minutes'} '
-                  'a song.'
+                  'down what is sung, '
+                  '${aboutTime(workSeconds(hearKind(gpu: hearer.onGpu), track.durationSec))} '
+                  'for this song.'
             : null;
         return lyricsMessage(
           context,

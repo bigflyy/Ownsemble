@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/platform/work_rates.dart' show WorkKind;
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/lyrics/fit_model.dart';
@@ -110,7 +111,9 @@ void main() {
     temp.deleteSync(recursive: true);
   });
 
-  LyricsHearer hearer() => LyricsHearer(
+  LyricsHearer hearer({
+    void Function(WorkKind kind, int ms, double songSeconds)? timed,
+  }) => LyricsHearer(
     lyrics: lyrics,
     bundleReady: ready.contains,
     bundleMegabytes: (bundle) => switch (bundle) {
@@ -184,6 +187,7 @@ void main() {
     },
     busyElsewhere: () => busy,
     log: log.add,
+    timed: timed,
     useGpu: () => gpuOn,
     languageOf: store.hearLanguageOf,
     saveLanguage: store.saveHearLanguage,
@@ -318,6 +322,41 @@ void main() {
     expect(seen, contains('separating the voice from the music'));
     // The vocals went after the save.
     expect(File('${temp.path}/vocals/1_0.vocals16.f32').existsSync(), isFalse);
+  });
+
+  // The estimates learn from finished runs (work_rates.dart).
+  group('timed runs', () {
+    test('a run reports its device and the song length', () async {
+      lyrics.show(tracks[0]);
+      final times = <(WorkKind, double)>[];
+      final outcome = await hearer(
+        timed: (kind, ms, songSeconds) => times.add((kind, songSeconds)),
+      ).hearShown();
+      expect(outcome, isA<HearDone>());
+      expect(times, [(WorkKind.hearCpu, 200.0)]);
+    });
+
+    test('on the GPU with its files: the GPU rate', () async {
+      gpuOn = true;
+      ready.add(HearBundle.gpu);
+      lyrics.show(tracks[0]);
+      final times = <WorkKind>[];
+      await hearer(timed: (kind, ms, s) => times.add(kind)).hearShown();
+      expect(times, [WorkKind.hearGpu]);
+    });
+
+    test('kept vocals (no separation) are no measure', () async {
+      final vocals = File('${temp.path}/vocals/1_0.vocals16.f32')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(List.filled(64, 0));
+      addTearDown(() {
+        if (vocals.existsSync()) vocals.deleteSync();
+      });
+      lyrics.show(tracks[0]);
+      final times = <WorkKind>[];
+      await hearer(timed: (kind, ms, s) => times.add(kind)).hearShown();
+      expect(times, isEmpty);
+    });
   });
 
   group('the GPU files (plan 10 I2i)', () {

@@ -32,6 +32,7 @@ import 'hear_words.dart';
 import 'heard_lyrics.dart';
 import 'lyrics_controller.dart';
 import 'lyrics_fitter.dart' show FitAudioError;
+import '../platform/work_rates.dart' show WorkKind, hearKind;
 import 'stt_worker.dart';
 
 /// How far a run is.
@@ -157,6 +158,7 @@ class LyricsHearer extends ChangeNotifier {
     this.bundleIntact,
     this.busyElsewhere,
     this.log,
+    this.timed,
     this.useGpu,
     this.languageOf,
     this.saveLanguage,
@@ -233,6 +235,12 @@ class LyricsHearer extends ChangeNotifier {
 
   /// One line to perf.log: times and outcomes only, never words or keys.
   final void Function(String line)? log;
+
+  /// Hears each finished run the estimates learn from (work_rates.dart):
+  /// on the GPU or the CPU, [ms] from the run's start for a song of
+  /// [songSeconds]. Left out: runs that used kept vocals (no separation),
+  /// downloaded Whisper on the way, or changed device midway.
+  final void Function(WorkKind kind, int ms, double songSeconds)? timed;
 
   /// [log], never throwing: a line perf.log cannot take must not change
   /// what a run came to (its words may be saved already; Codex review).
@@ -443,6 +451,10 @@ class LyricsHearer extends ChangeNotifier {
       phase = 'run';
       final audioBytes = File(path).lengthSync();
       final vocalsPath = vocalsPathOf(key);
+      final runClock = Stopwatch()..start();
+      final keptVocals = File(vocalsPath).existsSync();
+      final gpuAtStart = _gpu && bundleReady(HearBundle.gpu);
+      var whisperDownloaded = false;
       Directory(p.dirname(vocalsPath)).createSync(recursive: true);
       // Until the pipeline names its first step: kept vocals skip the
       // separation, so it is not named here (seen in hear-55a).
@@ -455,6 +467,7 @@ class LyricsHearer extends ChangeNotifier {
         language: languageFor(key),
         beforeWhisper: (_) async {
           if (!bundleReady(HearBundle.whisper)) {
+            whisperDownloaded = true;
             phase = 'download whisper';
             await _download(job, HearBundle.whisper);
             phase = 'run';
@@ -479,6 +492,18 @@ class LyricsHearer extends ChangeNotifier {
         _log(
           'hear words ${heard.outcome.name} ${clock.elapsedMilliseconds} ms',
         );
+        final gpuAtEnd = _gpu && bundleReady(HearBundle.gpu);
+        if (!keptVocals && !whisperDownloaded && gpuAtStart == gpuAtEnd) {
+          try {
+            timed?.call(
+              hearKind(gpu: gpuAtStart),
+              runClock.elapsedMilliseconds,
+              track.durationSec.toDouble(),
+            );
+          } on Object {
+            // Not learned this time.
+          }
+        }
         return HearDone(heard);
       } finally {
         await listening.cancel();

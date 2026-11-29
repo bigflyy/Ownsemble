@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../library/track.dart';
+import '../platform/work_rates.dart';
 import 'instrumental_job.dart' show VoiceRemover;
 import 'karaoke_exporter.dart';
 
@@ -25,12 +26,8 @@ class KaraokeExports extends ChangeNotifier {
     this.separatorMegabytes = 0,
     this.gpuAddOnMegabytes = 0,
     this.bestMegabytes = 0,
-    this.separateSecondsPerSecond = 1.0,
-    this.gpuSeparateSecondsPerSecond = 0.1,
-    this.bestSeparateSecondsPerSecond = 0.4,
     this.bestUnavailable,
     this.separatesOnGpu,
-    this.renderSecondsPerSecond = 0.35,
     this.busyElsewhere,
     this.openFolder,
     this.coverOf,
@@ -51,19 +48,6 @@ class KaraokeExports extends ChangeNotifier {
 
   /// The Best voice remover's model (plan 11 D1e).
   final int bestMegabytes;
-
-  /// About how long taking the voice out and making one video take, in
-  /// seconds per second of song (the dialog's estimate; session 67 checks:
-  /// Inst HQ 4 on the CPU at 8 threads about real time, a video 42-67 s per
-  /// 3 min song at 2 threads; session 71: Inst HQ 4 on the GPU 0.08 s a
-  /// second of song).
-  final double separateSecondsPerSecond;
-  final double gpuSeparateSecondsPerSecond;
-
-  /// The Best voice remover on the GPU (MelBand, session 65: about 76 s
-  /// for a 3.5 min song).
-  final double bestSeparateSecondsPerSecond;
-  final double renderSecondsPerSecond;
 
   /// Why the Best voice remover cannot run now ("Hear the words is set to
   /// the CPU only"), or null when it can; null function: never offered.
@@ -216,25 +200,27 @@ class KaraokeExports extends ChangeNotifier {
     final separate = withoutVoice
         ? separateSeconds(seconds, remover: remover)
         : 0;
-    final render = videos * seconds * renderSecondsPerSecond;
+    final render = videos * workSeconds(WorkKind.renderVideo, seconds);
     // Reading the song and the backgrounds: a few seconds.
     return (separate + render + 5).round();
   }
 
+  /// Which timed work taking the voice out by [remover] is now (Best on
+  /// the GPU; Fast on the GPU or the CPU).
+  WorkKind removeKind(VoiceRemover remover) =>
+      removerNow(remover) == VoiceRemover.best
+      ? WorkKind.removeBestGpu
+      : (separatesOnGpu?.call() ?? false)
+      ? WorkKind.removeFastGpu
+      : WorkKind.removeFastCpu;
+
   /// About how many seconds taking the voice out of a song of [seconds]
-  /// takes by [remover] (as [removerNow] gives it), on the GPU when it
-  /// would run there.
+  /// takes by [remover] (as [removerNow] gives it) on the device it would
+  /// run on, as learned on this PC (work_rates.dart).
   int separateSeconds(
     int seconds, {
     VoiceRemover remover = VoiceRemover.fast,
-  }) =>
-      (seconds *
-              (removerNow(remover) == VoiceRemover.best
-                  ? bestSeparateSecondsPerSecond
-                  : (separatesOnGpu?.call() ?? false)
-                  ? gpuSeparateSecondsPerSecond
-                  : separateSecondsPerSecond))
-          .round();
+  }) => workSeconds(removeKind(remover), seconds);
 
   @override
   void dispose() {

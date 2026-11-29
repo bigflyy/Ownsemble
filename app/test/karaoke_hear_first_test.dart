@@ -384,7 +384,8 @@ void main() {
     expect(summary(), 'All 3 songs can be made (2 after hearing their words).');
     expect(find.text('Make 3 videos'), findsOne);
     expect(
-      find.textContaining('2 songs get their words heard first, about 1 to 6'),
+      // The time a song on this PC's device (work_rates.dart).
+      find.textContaining('2 songs get their words heard first, about '),
       findsOne,
     );
     expect(

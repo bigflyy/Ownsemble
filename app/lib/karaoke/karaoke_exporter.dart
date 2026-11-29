@@ -26,6 +26,7 @@ import '../lyrics/fit_model.dart' show DownloadStop, DownloadStopped;
 import '../lyrics/lyrics.dart';
 import '../lyrics/lyrics_fitter.dart' show FitAudioError;
 import '../lyrics/stt_worker.dart' show WorkerJobError;
+import '../platform/work_rates.dart' show WorkKind;
 import 'instrumental_job.dart' show VoiceRemover;
 import 'karaoke_audio.dart';
 import 'karaoke_batch.dart';
@@ -309,6 +310,7 @@ class KaraokeExporter extends ChangeNotifier {
     this.startProcess,
     this.freeBytes,
     this.log,
+    this.timed,
   });
 
   /// Whether the video maker is downloaded.
@@ -415,6 +417,19 @@ class KaraokeExporter extends ChangeNotifier {
 
   /// One line to perf.log: steps, times and outcomes, never names.
   final void Function(String line)? log;
+
+  /// Hears each finished step that the dialogs' estimates learn from
+  /// (work_rates.dart): a video made, a full fit of the words; [ms] for a
+  /// song of [songSeconds].
+  final void Function(WorkKind kind, int ms, double songSeconds)? timed;
+
+  void _timed(WorkKind kind, int ms, double songSeconds) {
+    try {
+      timed?.call(kind, ms, songSeconds);
+    } on Object {
+      // Not learned this time.
+    }
+  }
 
   void _log(String line) {
     try {
@@ -670,12 +685,14 @@ class KaraokeExporter extends ChangeNotifier {
         _move(job, const KaraokeFitting(0));
         final downloadStop = _downloadStop = DownloadStop();
         KaraokeFitted fitted;
+        var fitDownloaded = false;
         try {
           // Cut short by a Stop: the fit runs on by itself in its isolate
           // (up to about 40 s) and keeps its result for the Lyrics place;
           // its steps no longer move this ended job (review finding).
           fitted = await _untilStopped(
             fitFirst(audioPath, (stage) {
+              if (stage is KaraokeDownloading) fitDownloaded = true;
               if (identical(_job, job)) _move(job, stage);
             }, downloadStop),
           );
@@ -691,6 +708,15 @@ class KaraokeExporter extends ChangeNotifier {
           'karaoke words ${fitted.lines == null ? 'not fitted' : 'fitted'} '
           '${fitClock.elapsedMilliseconds} ms',
         );
+        // A full fit only: not one with the model's download in it, nor
+        // one from the model's kept output (a few seconds).
+        if (!fitDownloaded && fitClock.elapsedMilliseconds >= 5000) {
+          _timed(
+            WorkKind.fitWords,
+            fitClock.elapsedMilliseconds,
+            track.durationSec.toDouble(),
+          );
+        }
         if (lines.isEmpty) {
           return KaraokeFailed(
             fitNote == null
@@ -827,6 +853,11 @@ class KaraokeExporter extends ChangeNotifier {
           _log(
             'karaoke video ${shape.name} ${voice.name} '
             '${renderClock.elapsedMilliseconds} ms',
+          );
+          _timed(
+            WorkKind.renderVideo,
+            renderClock.elapsedMilliseconds,
+            durationMs / 1000,
           );
         }
       }

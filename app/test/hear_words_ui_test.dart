@@ -192,7 +192,8 @@ void main() {
     final hear = hearer();
     await openPlace(tester, hear);
     expect(text(tester, 'lyrics-message'), 'No lyrics found for this song.');
-    expect(text(tester, 'lyrics-note'), contains('1 to 6 minutes'));
+    // The time for this song on this PC's device (work_rates.dart).
+    expect(text(tester, 'lyrics-note'), contains('for this song'));
     expect(find.byKey(const ValueKey('lyrics-choose')), findsOneWidget);
     runner.hold = (job) => job is GigaamJob;
     await tester.runAsync(() async {

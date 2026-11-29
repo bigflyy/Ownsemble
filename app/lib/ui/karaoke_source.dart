@@ -14,6 +14,7 @@ import '../lyrics/lyrics_controller.dart';
 import '../lyrics/lyrics_fitter.dart';
 import '../lyrics/lyrics_sources.dart' show lyricsSourceLabel;
 import '../lyrics/recording_fit.dart' show canFitLines;
+import '../platform/work_rates.dart';
 import 'lyrics_page.dart' show lyricsLeadMs;
 
 /// The lines of the song shown that a karaoke video would show.
@@ -289,10 +290,11 @@ class KaraokePlan {
 }
 
 /// About how many seconds fitting the words of a song of [seconds] takes:
-/// a moment when the model's output for it is kept ([quick]), else about
-/// 13-40 s for a 3 min song (perf.log, plan 10 G/J).
+/// a moment when the model's output for it is kept ([quick]), else as
+/// learned on this PC's CPU (work_rates.dart; before any fit, about 13-40 s
+/// for a 3 min song, perf.log, plan 10 G/J).
 int karaokeFitSeconds(int seconds, {required bool quick}) =>
-    quick ? 3 : (seconds * 0.15 + 8).round();
+    quick ? 3 : workSeconds(WorkKind.fitWords, seconds);
 
 /// What [timing] does for [source], a song of [seconds].
 KaraokePlan planKaraoke(

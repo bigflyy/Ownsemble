@@ -41,6 +41,7 @@ import 'package:ownsemble/karaoke/karaoke_exporter.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/lyrics/lyrics_controller.dart';
 import 'package:ownsemble/main.dart' as app;
+import 'package:ownsemble/platform/work_rates.dart';
 import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
@@ -57,19 +58,17 @@ void say(String line) => print(line);
 
 int rssMb() => ProcessInfo.currentRss ~/ (1 << 20);
 
-/// How many ownsemble_hear.exe processes run now.
+/// How many ownsemble_hear.exe processes this test's app started (its
+/// children only: the user's own installed app may run one meanwhile,
+/// session 73). [pid] is this process, the app under test.
 Future<int> helpers() async {
-  final list = await Process.run('tasklist', [
-    '/FI',
-    'IMAGENAME eq ownsemble_hear.exe',
-    '/FO',
-    'CSV',
-    '/NH',
+  final list = await Process.run('powershell', [
+    '-NoProfile',
+    '-Command',
+    "(Get-CimInstance Win32_Process -Filter \"Name='ownsemble_hear.exe' "
+        "AND ParentProcessId=$pid\" | Measure-Object).Count",
   ]);
-  return '${list.stdout}'
-      .split('\n')
-      .where((line) => line.contains('ownsemble_hear.exe'))
-      .length;
+  return int.tryParse('${list.stdout}'.trim()) ?? 0;
 }
 
 void main() {
@@ -363,6 +362,26 @@ void main() {
       expect(first['steps'], contains('download-gpuAddOn'));
       expect(firstPerf, isNot(contains('failed on the GPU')));
     }
+    // The estimates learned from this export on this PC's devices
+    // (work_rates.dart): the names read, the voice removal and both
+    // videos timed.
+    final rates = appWorkRates!;
+    expect(rates.devices.gpus, isNotNull, reason: 'GPU names read');
+    expect(rates.devices.cpu, isNotNull, reason: 'CPU name read');
+    final removeKind = best
+        ? WorkKind.removeBestGpu
+        : onGpu
+        ? WorkKind.removeFastGpu
+        : WorkKind.removeFastCpu;
+    expect(rates.learned(removeKind), isTrue);
+    expect(rates.learned(WorkKind.renderVideo), isTrue);
+    expect(RegExp('work time renderVideo').allMatches(firstPerf).length, 2);
+    results['rates'] = {
+      'devices': rates.devices.toJson(),
+      removeKind.name: rates.rateOf(removeKind),
+      'renderVideo': rates.rateOf(WorkKind.renderVideo),
+    };
+    say('  learned: ${results['rates']}');
     if (best) {
       expect(first['steps'], contains('download-bestRemover'));
       expect(firstPerf, contains('karaoke voice removed (best asked)'));

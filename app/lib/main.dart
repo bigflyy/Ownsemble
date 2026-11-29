@@ -37,6 +37,8 @@ import 'lyrics/recording_fit.dart';
 import 'playback/playback_controller.dart';
 import 'platform/end_process.dart';
 import 'platform/free_space.dart';
+import 'platform/device_names.dart';
+import 'platform/work_rates.dart';
 import 'playback/player_service.dart';
 import 'playback/version_book.dart';
 import 'storage/audio_storage.dart';
@@ -661,6 +663,32 @@ Future<void> main(List<String> args) async {
     HearBundle.whisper => whisperBundle,
     HearBundle.gpu => hearGpuBundle,
   };
+  // How long hearing, fitting, taking the voice out and making a video take
+  // on this PC, learned per GPU and CPU (work_rates.dart; user 2026-11-29:
+  // "they must adjust per device per pc"). The device names are read off
+  // the start's path, a few seconds in; until then the last ones count.
+  final workRates = appWorkRates = WorkRates(
+    read: store.readSetting,
+    write: store.writeSetting,
+  );
+  unawaited(
+    Future<void>.delayed(const Duration(seconds: 5)).then((_) async {
+      final names = await readDeviceNames();
+      if (names.cpu == null && names.gpus == null) return;
+      workRates.devices = DeviceNames(
+        cpu: names.cpu ?? workRates.devices.cpu,
+        gpus: names.gpus ?? workRates.devices.gpus,
+      );
+    }),
+  );
+  void workTimed(WorkKind kind, int ms, double songSeconds) {
+    workRates.record(kind, ms, songSeconds);
+    logPerf(
+      'work time ${kind.name} $ms ms for ${songSeconds.round()} s: '
+      'now ${workRates.rateOf(kind).toStringAsFixed(3)} s a second',
+    );
+  }
+
   // Plan 11: karaoke video exports, made below; hearing and fitting wait
   // for them, and they for hearing and fitting (one heavy job at a time).
   late final KaraokeExports karaoke;
@@ -770,6 +798,7 @@ Future<void> main(List<String> args) async {
         ? 'A karaoke video is being made; hear the words after it.'
         : null,
     log: logPerf,
+    timed: workTimed,
   );
   fitter.busyElsewhere = () => hearer.job != null
       ? 'The words of a song are being heard; fit after it.'
@@ -920,6 +949,8 @@ Future<void> main(List<String> args) async {
         worker = inApp;
         closeWorker = inApp.close;
       }
+      final separateClock = Stopwatch()..start();
+      var fellBack = false;
       try {
         await runInstrumental(
           runner: worker,
@@ -952,6 +983,7 @@ Future<void> main(List<String> args) async {
               '(${error.runtimeType}), again on the CPU',
             );
             markGpuFailed();
+            fellBack = true;
             // A damaged Best file of the right size would fail every
             // start: its hash is checked and a bad file deleted, so the
             // next Best export downloads it again (review finding).
@@ -965,12 +997,29 @@ Future<void> main(List<String> args) async {
             }
           },
         );
+        // Learned for the device it ran on; a run that fell back from the
+        // GPU to the CPU is no measure of either.
+        final frames = File(outPath).existsSync()
+            ? File(outPath).lengthSync() ~/ 8
+            : 0;
+        if (!fellBack && frames > 0) {
+          workTimed(
+            best
+                ? WorkKind.removeBestGpu
+                : gpu
+                ? WorkKind.removeFastGpu
+                : WorkKind.removeFastCpu,
+            separateClock.elapsedMilliseconds,
+            frames / 44100,
+          );
+        }
       } finally {
         await closeWorker();
       }
     },
     freeBytes: () => freeBytesAt(options.dataDir),
     log: logPerf,
+    timed: workTimed,
   );
   karaoke = KaraokeExports(
     exporter: exporter,

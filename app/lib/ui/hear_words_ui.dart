@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../lyrics/hear_languages.dart';
 import '../lyrics/heard_lyrics.dart' show HeardLyrics, HeardOutcome;
 import '../lyrics/lyrics_hearer.dart';
+import '../platform/work_rates.dart';
 import 'theme.dart';
 
 /// Asks before the models' first download; true when the user agrees.
@@ -19,6 +20,7 @@ Future<bool> askToDownloadHearModels(
   BuildContext context, {
   required int megabytes,
   required int laterMegabytes,
+  String? time,
 }) async {
   final agreed = await showDialog<bool>(
     context: context,
@@ -32,7 +34,7 @@ Future<bool> askToDownloadHearModels(
           'hears, with their times. It needs models of $megabytes MB, '
           'downloaded once'
           '${laterMegabytes == 0 ? '' : ', and $laterMegabytes MB more the first time a song is not in Russian'}'
-          '; after that it runs on this PC, about 2 to 5 minutes a song. A '
+          '; after that it runs on this PC, ${time ?? 'about 2 to 5 minutes a song'}. A '
           'song that only streams is saved first. The words may be rough: '
           'they are marked so.\n\n'
           'The models: Kim Vocal 2 (from Ultimate Vocal Remover) separates '
@@ -85,6 +87,9 @@ Future<HearOutcome?> hearShownWords(
       context,
       megabytes: hearer.nowMegabytes,
       laterMegabytes: hearer.laterMegabytes,
+      time: hearer.lyrics.track == null
+          ? null
+          : '${aboutTime(workSeconds(hearKind(gpu: hearer.onGpu), hearer.lyrics.track!.durationSec))} for this song',
     );
     if (!agreed || !context.mounted) return null;
   }

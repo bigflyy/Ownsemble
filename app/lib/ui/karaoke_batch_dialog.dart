@@ -19,6 +19,7 @@ import '../library/track.dart';
 import '../lyrics/lyrics_controller.dart';
 import '../lyrics/lyrics_fitter.dart';
 import '../lyrics/lyrics_hearer.dart';
+import '../platform/work_rates.dart';
 import 'karaoke_dialog.dart';
 import 'theme.dart';
 
@@ -95,10 +96,10 @@ planKaraokeBatch(
 }
 
 /// About how many seconds hearing the words of a song of [seconds] takes
-/// ([gpu]: on the GPU). Measured (plan 10 I2i): 13-31 s a song on the GPU,
-/// 75-347 s on the CPU.
+/// ([gpu]: on the GPU), as learned on this PC (work_rates.dart; before any
+/// run, plan 10 I2i: 13-31 s a song on the GPU, 75-347 s on the CPU).
 int karaokeHearSeconds(int seconds, {required bool gpu}) =>
-    (seconds * (gpu ? 0.15 : 1.2)).round() + 10;
+    workSeconds(hearKind(gpu: gpu), seconds);
 
 /// [hearStageText] for the karaoke row: "hearing its words, 40%",
 /// "hearing its words: separating the voice from the music, 40%".
@@ -427,8 +428,10 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
       }
     }
     final hearOnGpu = hearer?.onGpu ?? false;
+    var heardSeconds = 0;
     for (final song in heard) {
       final seconds = song.track.durationSec.round();
+      heardSeconds += karaokeHearSeconds(seconds, gpu: hearOnGpu);
       estimate +=
           karaokeHearSeconds(seconds, gpu: hearOnGpu) +
           exports.estimateSeconds(
@@ -489,8 +492,8 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
             'words fitted to the recording first.',
       if (heard.isNotEmpty)
         "${heard.length == 1 ? 'One song gets its' : '${heard.length} songs get their'} "
-            'words heard first, about '
-            "${hearOnGpu ? '15 to 40 seconds' : '1 to 6 minutes'} a song; a "
+            'words heard first, '
+            '${aboutTime(heardSeconds ~/ heard.length)} a song; a '
             'song with no words heard is skipped then.',
       if (hear && hearer.laterMegabytes > 0)
         'A song not in Russian also downloads Whisper once '

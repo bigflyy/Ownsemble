@@ -8,7 +8,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -22,6 +21,7 @@ import '../library/track.dart';
 import '../lyrics/lyrics_controller.dart';
 import '../lyrics/lyrics_fitter.dart';
 import '../lyrics/lyrics_hearer.dart';
+import '../platform/work_rates.dart';
 import 'hear_words_ui.dart';
 import 'karaoke_source.dart';
 import 'theme.dart';
@@ -65,15 +65,7 @@ VoiceRemover lastKaraokeRemover = VoiceRemover.best;
 
 /// "about 25 s", "about 1 min 20 s", "about 4 min": a voice remover's time,
 /// finer than [karaokeTimeText].
-String karaokeShortTime(int seconds) {
-  if (seconds < 60) return 'about ${math.max(5, (seconds / 5).round() * 5)} s';
-  if (seconds < 180) {
-    final rounded = (seconds / 10).round() * 10;
-    final s = rounded % 60;
-    return 'about ${rounded ~/ 60} min${s == 0 ? '' : ' $s s'}';
-  }
-  return 'about ${(seconds / 60).round()} min';
-}
+String karaokeShortTime(int seconds) => aboutTime(seconds);
 
 /// The line under the Voice remover row: what each one takes for [what]
 /// ("this song", "these 18 songs"), or why Best cannot run now.
@@ -155,6 +147,7 @@ Future<KaraokeChoice?> showKaraokeDialog(
   String? Function()? hearBlocked,
   Listenable? hearChanges,
   bool songStored = true,
+  bool hearOnGpu = false,
   VoidCallback? onChangeLyrics,
 }) => showDialog<KaraokeChoice>(
   context: context,
@@ -163,6 +156,7 @@ Future<KaraokeChoice?> showKaraokeDialog(
     source: source,
     exports: exports,
     canHear: canHear,
+    hearOnGpu: hearOnGpu,
     hearBlocked: hearBlocked,
     hearChanges: hearChanges,
     songStored: songStored,
@@ -180,8 +174,12 @@ class KaraokeDialog extends StatefulWidget {
     this.hearBlocked,
     this.hearChanges,
     this.songStored = true,
+    this.hearOnGpu = false,
     this.onChangeLyrics,
   });
+
+  /// Whether hearing the words would run on the GPU (for its time).
+  final bool hearOnGpu;
 
   final Track track;
   final KaraokeSource source;
@@ -346,8 +344,9 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
                   'whole, as on the Lyrics place.',
       if (blocked != null) 'The words cannot be heard right now: $blocked',
       if (hearFirst)
-        'The words are heard first (2 to 5 minutes), then the video is '
-            'made.',
+        'The words are heard first '
+            '(${aboutTime(workSeconds(hearKind(gpu: widget.hearOnGpu), seconds))}), '
+            'then the video is made.',
       '${videos == 1 ? 'One video' : '$videos videos'}: '
           '${karaokeTimeText(estimate)}'
           '${withoutVoice && exports.separateSeconds(seconds, remover: remover) * 2 > estimate ? ', most of it taking the voice out' : ''}.'
@@ -604,6 +603,7 @@ Future<void> exportShownKaraoke(
               ? 'another song is being heard.'
               : hearer.busyElsewhere?.call(),
     hearChanges: hearer,
+    hearOnGpu: hearer?.onGpu ?? false,
     songStored: exports.isStored?.call(track) ?? true,
     onChangeLyrics: onChangeLyrics,
   );
