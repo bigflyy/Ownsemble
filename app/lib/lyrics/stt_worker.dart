@@ -81,6 +81,7 @@ class WorkerContext {
     int threads,
     bool arena,
     int? directMl,
+    Map<String, String> config,
     OnnxSession session,
   })?
   _open;
@@ -90,19 +91,22 @@ class WorkerContext {
 
   /// The model at [path], opened for this job; the one open before it (a
   /// different model) is closed first, so only one is in memory.
-  /// [directMlDevice] opens it on that DirectML adapter (plan 10 I2i).
+  /// [directMlDevice] opens it on that DirectML adapter (plan 10 I2i);
+  /// [config] holds session settings by name ([OnnxRuntime.open]).
   OnnxSession model(
     String path, {
     required int threads,
     bool memoryArena = true,
     int? directMlDevice,
+    Map<String, String> config = const {},
   }) {
     final open = _open;
     if (open != null &&
         open.path == path &&
         open.threads == threads &&
         open.arena == memoryArena &&
-        open.directMl == directMlDevice) {
+        open.directMl == directMlDevice &&
+        _sameConfig(open.config, config)) {
       return open.session;
     }
     freeModel();
@@ -124,12 +128,14 @@ class WorkerContext {
       threads: threads,
       memoryArena: memoryArena,
       directMlDevice: directMlDevice,
+      config: config,
     );
     _open = (
       path: path,
       threads: threads,
       arena: memoryArena,
       directMl: directMlDevice,
+      config: config,
       session: session,
     );
     _measure();
@@ -454,3 +460,8 @@ void _workerMain((SendPort, String, String?) start) {
     toMain.send([id, 'end', outcome, value, memory]);
   });
 }
+
+/// Whether two session settings maps hold the same entries (no Flutter in
+/// the helper, so no mapEquals).
+bool _sameConfig(Map<String, String> a, Map<String, String> b) =>
+    a.length == b.length && a.entries.every((e) => b[e.key] == e.value);

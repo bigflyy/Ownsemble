@@ -48,6 +48,7 @@ const _releaseSession = 95;
 const _releaseValue = 96;
 const _releaseTensorTypeAndShapeInfo = 99;
 const _releaseSessionOptions = 100;
+const _addSessionConfigEntry = 130;
 const _getExecutionProviderApi = 195;
 
 // Positions in struct OrtDmlApi (dml_provider_factory.h of 1.24.4).
@@ -195,11 +196,15 @@ class OnnxRuntime {
   /// CPU only for operations DirectML lacks; it needs a DirectML build
   /// ([hasDirectMl]) and turns the memory pattern off, as DirectML
   /// requires.
+  ///
+  /// [config] holds session settings by name (AddSessionConfigEntry), such
+  /// as `ep.dml.disable_graph_fusion` (plan 11 D1e).
   OnnxSession open(
     String modelPath, {
     int threads = 4,
     bool memoryArena = true,
     int? directMlDevice,
+    Map<String, String> config = const {},
   }) {
     if (directMlDevice != null && !hasDirectMl) {
       throw OnnxError('onnxruntime $version has no DirectML');
@@ -256,6 +261,30 @@ class OnnxRuntime {
           _check(
             call(_disableMemPattern)
                 .asFunction<Pointer<Void> Function(Pointer<Void>)>()(options),
+          );
+        }
+        final addConfig =
+            _entry<
+                  Pointer<Void> Function(
+                    Pointer<Void>,
+                    Pointer<Utf8>,
+                    Pointer<Utf8>,
+                  )
+                >(_addSessionConfigEntry)
+                .asFunction<
+                  Pointer<Void> Function(
+                    Pointer<Void>,
+                    Pointer<Utf8>,
+                    Pointer<Utf8>,
+                  )
+                >();
+        for (final MapEntry(:key, :value) in config.entries) {
+          _check(
+            addConfig(
+              options,
+              key.toNativeUtf8(allocator: arena),
+              value.toNativeUtf8(allocator: arena),
+            ),
           );
         }
         if (directMlDevice == directMlBestGpu) {
