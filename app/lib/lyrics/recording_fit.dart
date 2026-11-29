@@ -72,6 +72,7 @@ class RecordingFit {
     required this.elapsedMs,
     this.plain = false,
     this.shuffleGain,
+    this.timedSureShare,
   });
 
   /// By index into the lyrics' lines; lines without a start or words are
@@ -91,15 +92,23 @@ class RecordingFit {
   /// told (too few different lines).
   final double? shuffleGain;
 
+  /// Lyrics partly without times only (plan 10 K2): the share of the timed
+  /// lines that are sure. The timed lines' formula (G0b) is the one whose
+  /// verdict was measured on timed lyrics; the new lines' (H1) needs the
+  /// shuffled-order check that a fit of timed lines does not make.
+  final double? timedSureShare;
+
   /// Plain words whose fit cannot be checked: too few different lines.
   bool get undecided => plain && shuffleGain == null;
 
   /// Whether the lyrics seem to belong to this recording (G0b: when under
   /// half the lines are sure, most placements were wrong). Plain words
   /// must also beat their own shuffled order (H1: the sure share alone
-  /// lets words of another song through).
+  /// lets words of another song through). Lyrics partly without times
+  /// need half of their timed lines sure too.
   bool get fits =>
       sureShare >= 0.5 &&
+      (timedSureShare == null || timedSureShare! >= 0.5) &&
       (!plain || (shuffleGain != null && shuffleGain! >= plainGainAt));
 }
 
@@ -130,10 +139,7 @@ Future<RecordingFit> fitToRecording(
       onProgress?.call(done, total);
     }
   });
-  final plain = [
-    for (final line in lines)
-      (startMs: line.startMs, endMs: line.endMs, text: line.text),
-  ];
+  final plain = fitInputOf(lines);
   try {
     return await _fitInIsolate(
       audioPath,
@@ -178,45 +184,101 @@ Future<RecordingFit> _fitInIsolate(
 /// than 3 lines, under 80% of the letters readable by the aligner (the
 /// research skipped those lyrics), or plain words with fewer than 3
 /// different lines (their check cannot tell: line_fit.dart shuffleGain).
-({bool plain, List<SungLine> sung, Map<int, String> plainTexts})? fitTextsOf(
-  List<({int? startMs, int? endMs, String text})> lines,
-) {
-  final plain = lines.every((line) => line.startMs == null);
-  final sung = plain ? const <SungLine>[] : sungLines(lines);
-  // Plain words: every line that may be sung, readable or not, counts for
-  // the readable share; only the readable ones are aligned (Codex review:
-  // lines the aligner cannot read at all were left out of the share).
-  final candidates = <int, String>{
-    if (plain)
+///
+/// Lyrics partly without times (an edit, plan 10 K2): the sung lines
+/// without a time go in [untimed], by their place in [lines], read as
+/// plain words are, and the fit places them among the timed ones. With
+/// fewer than 3 timed sung lines, or fewer timed ones than new ones, the
+/// times say too little: the whole edit is fitted as plain words (unless
+/// plain words cannot be checked and 3 or more lines are timed).
+({
+  bool plain,
+  List<SungLine> sung,
+  Map<int, String> plainTexts,
+  Map<int, String> untimed,
+})?
+fitTextsOf(List<({int? startMs, int? endMs, String text})> lines) {
+  // Every line that may be sung, by its place in [lines].
+  bool maySing(int i) =>
+      lines[i].text.trim().isNotEmpty && !isUnsungLine(lines[i].text);
+  final anyTimed = lines.any((line) => line.startMs != null);
+  final newLines = <int, String>{
+    if (anyTimed)
       for (var i = 0; i < lines.length; i++)
-        if (lines[i].text.trim().isNotEmpty && !isUnsungLine(lines[i].text))
-          i: sungText(lines[i].text),
+        if (lines[i].startMs == null && maySing(i)) i: sungText(lines[i].text),
   };
-  final plainTexts = <int, String>{
-    for (final MapEntry(:key, :value) in candidates.entries)
-      if (romanize(value).words.isNotEmpty) key: value,
-  };
-  var letters = 0;
-  var kept = 0;
-  for (final text in plain ? candidates.values : sung.map((l) => l.text)) {
-    final r = romanize(text);
-    letters += r.letters;
-    kept += r.kept;
+  final timed = anyTimed ? sungLines(lines) : const <SungLine>[];
+  ({
+    bool plain,
+    List<SungLine> sung,
+    Map<int, String> plainTexts,
+    Map<int, String> untimed,
+  })?
+  build(bool plain) {
+    final sung = plain ? const <SungLine>[] : timed;
+    // Plain words: every line that may be sung, readable or not, counts for
+    // the readable share; only the readable ones are aligned (Codex review:
+    // lines the aligner cannot read at all were left out of the share). The
+    // same goes for the new lines of a mixed edit.
+    final candidates = plain
+        ? <int, String>{
+            for (var i = 0; i < lines.length; i++)
+              if (maySing(i)) i: sungText(lines[i].text),
+          }
+        : newLines;
+    final readable = <int, String>{
+      for (final MapEntry(:key, :value) in candidates.entries)
+        if (romanize(value).words.isNotEmpty) key: value,
+    };
+    var letters = 0;
+    var kept = 0;
+    for (final text in [...candidates.values, ...sung.map((l) => l.text)]) {
+      final r = romanize(text);
+      letters += r.letters;
+      kept += r.kept;
+    }
+    final count = plain ? readable.length : sung.length + readable.length;
+    if (count < 3 || letters == 0 || kept / letters < 0.8) return null;
+    if (plain && readable.values.toSet().length < 3) return null;
+    return (
+      plain: plain,
+      sung: sung,
+      plainTexts: plain ? readable : const <int, String>{},
+      untimed: plain ? const <int, String>{} : readable,
+    );
   }
-  final count = plain ? plainTexts.length : sung.length;
-  if (count < 3 || letters == 0 || kept / letters < 0.8) return null;
-  if (plain && plainTexts.values.toSet().length < 3) return null;
-  return (plain: plain, sung: sung, plainTexts: plainTexts);
+
+  if (!anyTimed) return build(true);
+  final asPlain =
+      newLines.isNotEmpty &&
+      (timed.length < 3 || timed.length < newLines.length);
+  if (!asPlain) return build(false);
+  // Plain words that cannot be checked (too few different lines: a chorus
+  // over and over) are fitted among their 3 or more timed lines instead
+  // (Codex review of K2).
+  return build(true) ?? (timed.length >= 3 ? build(false) : null);
 }
 
 /// Whether [lines] can be fitted at all ([fitTextsOf]), so no model is
 /// downloaded for lyrics the fit cannot read (Codex review of H2).
 bool canFitLines(List<LyricLine> lines) =>
-    fitTextsOf([
-      for (final line in lines)
-        (startMs: line.startMs, endMs: line.endMs, text: line.text),
-    ]) !=
-    null;
+    fitTextsOf(fitInputOf(lines)) != null;
+
+/// [lines] as the fit reads them. A row of an edit shown without a usable
+/// time of its own ([LyricLine.passed]: typed and not timed, or earlier
+/// than the line above; [LyricLine.label]: an untimed header) carries the
+/// start of the line above only to be passed over; the fit reads it as a
+/// line without a time (plan 10 K2).
+List<({int? startMs, int? endMs, String text})> fitInputOf(
+  List<LyricLine> lines,
+) => [
+  for (final line in lines)
+    (
+      startMs: line.passed || line.label ? null : line.startMs,
+      endMs: line.passed || line.label ? null : line.endMs,
+      text: line.text,
+    ),
+];
 
 /// [fitToRecording]'s work, on the calling isolate (blocks it).
 RecordingFit fitNow(
@@ -231,7 +293,7 @@ RecordingFit fitNow(
   if (texts == null) {
     throw const FitError('these lyrics have too few lines or letters to fit');
   }
-  final (:plain, :sung, :plainTexts) = texts;
+  final (:plain, :sung, :plainTexts, :untimed) = texts;
   final audioBytes = File(audioPath).lengthSync();
   var cached = emissionCachePath == null
       ? null
@@ -262,6 +324,16 @@ RecordingFit fitNow(
       seconds,
       clock,
       lineTexts: {for (final i in plainTexts.keys) i: lines[i].text},
+    );
+  }
+  if (untimed.isNotEmpty) {
+    return _fitMixed(
+      sung,
+      untimed,
+      emission,
+      seconds,
+      clock,
+      lineTexts: {for (final i in untimed.keys) i: lines[i].text},
     );
   }
   final List<FittedLine> fitted;
@@ -341,6 +413,151 @@ RecordingFit _fitPlain(
     elapsedMs: clock.elapsedMilliseconds,
     plain: true,
     shuffleGain: gain,
+  );
+}
+
+/// [fitNow] for lyrics partly without times (plan 10 K2): the timed lines
+/// [sung] and the new lines [untimed] (by line index, the words to align)
+/// are placed in one alignment, in lyrics order, so the new lines' words
+/// are not pulled onto the timed lines' audio. The timed lines get the
+/// timed fit's signals (G0b) among themselves, as a fully timed fit gives
+/// them, and their starts as [fittedStarts] moves them. A new line keeps
+/// the aligner's start with the plain-words signals (H1) over all lines
+/// placed, when it lies between the final starts of the timed lines
+/// around it; otherwise the new lines of that stretch are spread evenly
+/// between those starts and are not sure. [lineTexts] are the new lines
+/// as shown, for their word times.
+RecordingFit _fitMixed(
+  List<SungLine> sung,
+  Map<int, String> untimed,
+  Emission emission,
+  double seconds,
+  Stopwatch clock, {
+  Map<int, String> lineTexts = const {},
+}) {
+  // Every line to place, in lyrics order: k is its place in [sung], or
+  // null for a new line.
+  final order = <({int index, int? k, String text})>[
+    for (var k = 0; k < sung.length; k++)
+      (index: sung[k].lineIndex, k: k, text: sung[k].text),
+    for (final MapEntry(:key, :value) in untimed.entries)
+      (index: key, k: null, text: value),
+  ]..sort((a, b) => a.index.compareTo(b.index));
+  final texts = [for (final line in order) line.text];
+  final words = [for (final text in texts) romanize(text).words];
+  final secondsPerFrame = seconds / emission.frames;
+  final List<List<PlacedWord>?> plain;
+  final List<List<PlacedWord>?> starred;
+  try {
+    plain = alignLines(emission, words);
+    starred = alignLines(emission, words, star: true);
+  } on AlignmentTooLong {
+    throw const FitError('the lyrics are longer than the recording allows');
+  }
+  // [sung] is in lyrics order, so its lines come in [order] in turn.
+  final timedAt = [
+    for (var p = 0; p < order.length; p++)
+      if (order[p].k != null) p,
+  ];
+  final timed = fittedFromPlaced(
+    sung,
+    [for (final p in timedAt) plain[p]],
+    [for (final p in timedAt) starred[p]],
+    secondsPerFrame,
+  );
+  if (timed.isEmpty) throw const FitError('no line could be placed');
+  final starts = fittedStarts(timed);
+  final result = <int, FitLine>{};
+  var timedSure = 0;
+  for (var j = 0; j < timed.length; j++) {
+    final isSure = timed[j].sure >= sureAt;
+    if (isSure) timedSure++;
+    final line = sung[timed[j].index];
+    result[line.lineIndex] = FitLine(
+      (starts[j] * 1000).round(),
+      sure: isSure,
+      words: isSure
+          ? wordTimesOnText(line.text, line.text, timed[j].wordSpans)
+          : null,
+    );
+  }
+  // The new lines' signals come from every line placed: the pace and the
+  // rate of singing are the song's, timed lines or not.
+  final placedNew = {
+    for (final line in plainFittedFromPlaced(
+      texts,
+      plain,
+      starred,
+      secondsPerFrame,
+    ))
+      if (order[line.index].k == null) line.index: line,
+  };
+  // The new lines between two timed lines placed (or the song's start or
+  // end), stretch by stretch.
+  var newSure = 0;
+  var stretch = <int>[]; // places in [order]
+  int? lowMs; // the final start of the timed line before the stretch
+  void endStretch(int? highMs) {
+    final lines = [
+      for (final p in stretch)
+        if (placedNew[p] != null) placedNew[p]!,
+    ];
+    final low = lowMs ?? 0;
+    final high = highMs ?? (seconds * 1000).round();
+    bool between(PlainFittedLine line) {
+      final ms = (line.start * 1000).round();
+      return (lowMs == null ? ms >= 0 : ms > low) &&
+          (highMs == null ? ms <= high : ms < high);
+    }
+
+    final kept = lines.every(between);
+    for (var n = 0; n < lines.length; n++) {
+      final line = lines[n];
+      final index = order[line.index].index;
+      if (!kept) {
+        // Spread evenly, so the lines stay in order and none is hidden.
+        result[index] = FitLine(
+          low + ((high - low) * (n + 1) / (lines.length + 1)).round(),
+          sure: false,
+        );
+        continue;
+      }
+      final isSure = line.sure >= sureAt;
+      if (isSure) newSure++;
+      result[index] = FitLine(
+        (line.start * 1000).round(),
+        endMs: (line.end * 1000).round(),
+        sure: isSure,
+        words: isSure
+            ? wordTimesOnText(
+                lineTexts[index] ?? texts[line.index],
+                texts[line.index],
+                line.wordSpans,
+              )
+            : null,
+      );
+    }
+    stretch = [];
+  }
+
+  for (var p = 0; p < order.length; p++) {
+    if (order[p].k == null) {
+      stretch.add(p);
+      continue;
+    }
+    final placed = result[order[p].index];
+    if (placed == null) continue; // a timed line without letters to place
+    endStretch(placed.startMs);
+    lowMs = placed.startMs;
+  }
+  endStretch(null);
+  final placedCount = timed.length + placedNew.length;
+  return RecordingFit(
+    lines: result,
+    sureShare: (timedSure + newSure) / placedCount,
+    audioSeconds: seconds,
+    elapsedMs: clock.elapsedMilliseconds,
+    timedSureShare: timedSure / timed.length,
   );
 }
 

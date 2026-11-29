@@ -24,7 +24,22 @@ class StoredFit {
     required this.sureShare,
     required this.fittedAtMs,
     this.words,
+    this.placed,
   });
+
+  /// The rows of a user's edit without a usable time of their own
+  /// ([LyricLine.passed]) that the fit placed, by index (plan 10 K2): they
+  /// are lit at their fitted starts ([withStarts]); the edit's other such
+  /// rows stay passed over. Null when there are none, or for a fit kept
+  /// before.
+  final List<int>? placed;
+
+  String? placedToJson() =>
+      placed == null || placed!.isEmpty ? null : jsonEncode(placed);
+
+  static List<int>? placedFromJson(String? json) => json == null
+      ? null
+      : [for (final index in jsonDecode(json) as List) (index as num).toInt()];
 
   /// [lyricsHashOf] of the lyrics that were fitted.
   final String lyricsHash;
@@ -100,10 +115,20 @@ class StoredFit {
 
 /// A short, stable fingerprint of [lyrics]' words and line times (word
 /// times left out: lyrics that gain them are still the lyrics fitted).
-String lyricsHashOf(Lyrics lyrics) => sha256
-    .convert(utf8.encode(lyrics.linesToJson(words: false)))
-    .toString()
-    .substring(0, 16);
+/// An edit's rows without a usable time of their own count too (passed or
+/// label rows carry the start above, which says nothing of their own: a
+/// time cleared must not keep the fit made with it; Codex review of K2);
+/// lyrics without such rows keep the fingerprint they had.
+String lyricsHashOf(Lyrics lyrics) {
+  final untimed = [
+    for (var i = 0; i < lyrics.lines.length; i++)
+      if (lyrics.lines[i].passed || lyrics.lines[i].label) i,
+  ];
+  final text =
+      lyrics.linesToJson(words: false) +
+      (untimed.isEmpty ? '' : '|untimed ${untimed.join(',')}');
+  return sha256.convert(utf8.encode(text)).toString().substring(0, 16);
+}
 
 /// Every line's start after [fit]: a fitted line takes its new start. Any
 /// other line (a gap, or a line without letters the aligner knows) keeps
@@ -112,17 +137,26 @@ String lyricsHashOf(Lyrics lyrics) => sha256
 /// stays between its lines. Before the first or after the last fitted line
 /// it moves as far as that line moved. Starts never go back and stay
 /// within the recording's [lengthMs].
+///
+/// A row of an edit without a usable time of its own ([LyricLine.passed]:
+/// typed and not timed; [LyricLine.label]: an untimed header; plan 10 K2)
+/// that the fit did not place has no source time to stretch: it keeps the
+/// start of the row above (stays passed over, [withStarts]).
 List<int> fittedLineStarts(
   List<LyricLine> lines,
   Map<int, FitLine> fit, {
   int? lengthMs,
 }) {
+  bool timeless(int i) =>
+      lines[i].startMs == null || lines[i].passed || lines[i].label;
   // The fitted lines that had a start, in order: the anchors.
   final anchors = [
     for (var i = 0; i < lines.length; i++)
-      if (fit[i] != null && lines[i].startMs != null) i,
+      if (fit[i] != null && !timeless(i)) i,
   ];
   final starts = List<int>.filled(lines.length, 0);
+  // Lines without a time that were not fitted, filled in after the rest.
+  final unplaced = <int>[];
   var before = -1; // index into anchors of the last anchor at or before i
   for (var i = 0; i < lines.length; i++) {
     while (before + 1 < anchors.length && anchors[before + 1] <= i) {
@@ -133,7 +167,11 @@ List<int> fittedLineStarts(
       starts[i] = fitted.startMs;
       continue;
     }
-    final old = lines[i].startMs ?? (i == 0 ? 0 : lines[i - 1].startMs ?? 0);
+    if (timeless(i)) {
+      unplaced.add(i);
+      continue;
+    }
+    final old = lines[i].startMs!;
     final after = before + 1 < anchors.length ? anchors[before + 1] : null;
     final prev = before >= 0 ? anchors[before] : null;
     if (prev != null && after != null) {
@@ -150,10 +188,49 @@ List<int> fittedLineStarts(
       starts[i] = old;
     }
   }
+  // In order, so a run of such rows keeps the start above it; a run at the
+  // top takes the start of the first other row.
+  final isUnplaced = {...unplaced};
+  var first = 0;
+  while (first < lines.length && isUnplaced.contains(first)) {
+    first++;
+  }
+  for (final i in unplaced) {
+    starts[i] = i > first
+        ? starts[i - 1]
+        : (first < lines.length ? starts[first] : 0);
+  }
   for (var i = 0; i < starts.length; i++) {
     if (starts[i] < 0) starts[i] = 0;
     if (lengthMs != null && starts[i] > lengthMs) starts[i] = lengthMs;
     if (i > 0 && starts[i] < starts[i - 1]) starts[i] = starts[i - 1];
+  }
+  // A row lit on its own time that the order above pushed onto a new line
+  // the fit placed would hide it (it comes later at the same start; Codex
+  // review of K2: a timed pause after a typed line): it starts where that
+  // line ends, or at the next later start.
+  for (var f = 0; f < lines.length; f++) {
+    if (fit[f] == null || !timeless(f)) continue;
+    final at = starts[f];
+    var k = f + 1;
+    while (k < lines.length &&
+        starts[k] == at &&
+        (lines[k].passed || lines[k].label || fit[k] != null)) {
+      k++;
+    }
+    if (k >= lines.length || starts[k] != at) continue;
+    int? later;
+    for (var j = k + 1; j < lines.length && later == null; j++) {
+      if (starts[j] > at) later = starts[j];
+    }
+    final end = fit[f]!.endMs;
+    final to = end != null && end > at && (later == null || end <= later)
+        ? end
+        : later;
+    if (to == null) continue;
+    for (var j = k; j < lines.length && starts[j] < to; j++) {
+      starts[j] = to;
+    }
   }
   return starts;
 }
@@ -213,26 +290,36 @@ List<int> plainLineStarts(
 /// the fit has them: they are where this recording sings the words. Where
 /// the fit has none, a line keeps its own (moved with its start) only with
 /// [ownWords]: another version's word times are another recording's pace.
+///
+/// An edit's rows keep their label (an untimed header). A passed row (a
+/// line of the edit without a usable time) is lit when the fit placed it
+/// ([placed], [StoredFit.placed], plan 10 K2); the others stay passed over.
 Lyrics withStarts(
   Lyrics lyrics,
   List<int> starts, {
   bool labelUnsung = false,
   List<List<WordTime?>?>? words,
   bool ownWords = true,
-}) => Lyrics(
-  source: lyrics.source,
-  lines: [
-    for (var i = 0; i < lyrics.lines.length; i++)
-      _withWords(
-        lyrics.lines[i].movedTo(
-          starts[i],
-          label: labelUnsung && isUnsungLine(lyrics.lines[i].text),
+  List<int>? placed,
+}) {
+  final lines = lyrics.lines;
+  final lit = {...?placed};
+  return Lyrics(
+    source: lyrics.source,
+    lines: [
+      for (var i = 0; i < lines.length; i++)
+        _withWords(
+          lines[i].movedTo(
+            starts[i],
+            label: lines[i].label || labelUnsung && isUnsungLine(lines[i].text),
+            passed: lines[i].passed && !lit.contains(i),
+          ),
+          words != null && i < words.length ? words[i] : null,
+          keepOwn: ownWords,
         ),
-        words != null && i < words.length ? words[i] : null,
-        keepOwn: ownWords,
-      ),
-  ],
-);
+    ],
+  );
+}
 
 LyricLine _withWords(
   LyricLine line,

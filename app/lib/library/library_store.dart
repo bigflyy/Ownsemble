@@ -1000,7 +1000,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   StoredFit? lyricsFitOf(String ref, String source) {
     final row = _db.select(
       'SELECT lyrics_hash, audio_bytes, starts, sure_share, fitted_at_ms, '
-      'words FROM lyrics_fits '
+      'words, placed FROM lyrics_fits '
       'WHERE ref = ? AND source = ?',
       [ref, source],
     ).firstOrNull;
@@ -1013,6 +1013,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
         sureShare: (row['sure_share'] as num).toDouble(),
         fittedAtMs: row['fitted_at_ms'] as int,
         words: StoredFit.wordsFromJson(row['words'] as String?),
+        placed: StoredFit.placedFromJson(row['placed'] as String?),
       );
     } on FormatException {
       return null; // Unreadable starts: as if never fitted.
@@ -1032,13 +1033,13 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       '''
       INSERT INTO lyrics_fits
         (ref, source, lyrics_hash, audio_bytes, starts, sure_share,
-         fitted_at_ms, words)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         fitted_at_ms, words, placed)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (ref, source) DO UPDATE SET
         lyrics_hash = excluded.lyrics_hash,
         audio_bytes = excluded.audio_bytes, starts = excluded.starts,
         sure_share = excluded.sure_share, fitted_at_ms = excluded.fitted_at_ms,
-        words = excluded.words
+        words = excluded.words, placed = excluded.placed
     ''',
       [
         ref,
@@ -1049,6 +1050,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
         fit.sureShare,
         fit.fittedAtMs,
         fit.wordsToJson(),
+        fit.placedToJson(),
       ],
     );
   }

@@ -423,6 +423,7 @@ KaraokeFitFirst karaokeFitFirst(
           starts,
           labelUnsung: plain,
           words: fit.words,
+          placed: fit.placed,
           ownWords: !source.otherVersion,
         ).lines,
         shiftMs: source.fitShiftMs,

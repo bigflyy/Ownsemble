@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// Schema version this build reads and writes (`PRAGMA user_version`).
 ///
 /// 0 is the speed-gate build's single `tracks` table (or an empty file).
-const librarySchemaVersion = 26;
+const librarySchemaVersion = 27;
 
 /// How many colors sources can have; the theme has one per slot, from 1.
 const sourceColorCount = 6;
@@ -66,6 +66,7 @@ void migrateLibrary(Database db, {String? dataDir}) {
     if (version < 24) _addLyricsEdits(db);
     if (version < 25) _addHearLanguages(db);
     if (version < 26) _addWordTimes(db);
+    if (version < 27) _addFitPlacedRows(db);
     db.execute('PRAGMA user_version = $librarySchemaVersion');
     db.execute('COMMIT');
   } catch (_) {
@@ -655,4 +656,14 @@ void _addWordTimes(Database db) {
   db.execute(
     "UPDATE lyrics SET fetched_at_ms = 0 WHERE found = 1 AND source != 'vk'",
   );
+}
+
+/// Version 27 (plan 10, K2): `lyrics_fits.placed` keeps which rows of a
+/// user's edit without a time of their own the fit placed (StoredFit.placed),
+/// so they are lit after a restart too; null for a fit kept before.
+void _addFitPlacedRows(Database db) {
+  final columns = db.select('PRAGMA table_info(lyrics_fits)');
+  if (!columns.any((column) => column['name'] == 'placed')) {
+    db.execute('ALTER TABLE lyrics_fits ADD COLUMN placed TEXT');
+  }
 }

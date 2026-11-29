@@ -311,8 +311,24 @@ List<FittedLine> fitLines(
   double secondsPerFrame,
 ) {
   final words = [for (final line in lines) romanize(line.text).words];
-  final plain = alignLines(emission, words);
-  final starred = alignLines(emission, words, star: true);
+  return fittedFromPlaced(
+    lines,
+    alignLines(emission, words),
+    alignLines(emission, words, star: true),
+    secondsPerFrame,
+  );
+}
+
+/// [fitLines] from words already placed: [plain] and [starred] hold, per
+/// line of [lines], its placed words without and with "*" ([alignLines]).
+/// A fit of lyrics partly without times (plan 10 K2) places every line's
+/// words in one alignment and reads the timed lines' signals here.
+List<FittedLine> fittedFromPlaced(
+  List<SungLine> lines,
+  List<List<PlacedWord>?> plain,
+  List<List<PlacedWord>?> starred,
+  double secondsPerFrame,
+) {
   final fitted = <FittedLine>[];
   for (var i = 0; i < lines.length; i++) {
     final placed = plain[i];
@@ -469,8 +485,23 @@ List<PlainFittedLine> fitPlainLines(
   double secondsPerFrame,
 ) {
   final words = [for (final text in texts) romanize(text).words];
-  final plain = alignLines(emission, words);
-  final starred = alignLines(emission, words, star: true);
+  return plainFittedFromPlaced(
+    texts,
+    alignLines(emission, words),
+    alignLines(emission, words, star: true),
+    secondsPerFrame,
+  );
+}
+
+/// [fitPlainLines] from words already placed: [plain] and [starred] hold,
+/// per text of [texts], its placed words without and with "*"
+/// ([alignLines]).
+List<PlainFittedLine> plainFittedFromPlaced(
+  List<String> texts,
+  List<List<PlacedWord>?> plain,
+  List<List<PlacedWord>?> starred,
+  double secondsPerFrame,
+) {
   final fitted = <PlainFittedLine>[];
   var at = 0;
   for (var i = 0; i < texts.length; i++) {

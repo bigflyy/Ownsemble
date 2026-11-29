@@ -1368,6 +1368,7 @@ class LyricsController extends ChangeNotifier {
       starts,
       labelUnsung: !lyrics.timed,
       words: fit.words,
+      placed: fit.placed,
       ownWords: !otherVersion,
     );
     if (cache) _lastTimed = (lyrics, starts, words, fitted);

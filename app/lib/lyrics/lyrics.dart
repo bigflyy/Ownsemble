@@ -112,7 +112,7 @@ class LyricLine {
 
   /// This line with its start at [startMs]: the end and the word times move
   /// as far as the start did (none move when the line had no start).
-  LyricLine movedTo(int? startMs, {bool? label}) {
+  LyricLine movedTo(int? startMs, {bool? label, bool? passed}) {
     final old = this.startMs;
     final delta = old == null || startMs == null ? null : startMs - old;
     return LyricLine(
@@ -124,7 +124,7 @@ class LyricLine {
         _ => null,
       },
       label: label ?? this.label,
-      passed: passed,
+      passed: passed ?? this.passed,
       words: delta == null
           ? null
           : words == null

@@ -503,6 +503,14 @@ class LyricsFitter extends ChangeNotifier {
                 for (var i = 0; i < shown.lines.length; i++)
                   result.lines[i]?.words,
               ],
+        // An edit's rows without a time of their own that the fit placed
+        // are lit from now on (plan 10 K2).
+        placed: !fits
+            ? null
+            : [
+                for (var i = 0; i < shown.lines.length; i++)
+                  if (shown.lines[i].passed && result.lines[i] != null) i,
+              ],
       );
       if (fits || keepNoMatchOverFit || !replacing) {
         lyrics.keepFit(key, shown.source, stored, keepOffset: keepOffset);
