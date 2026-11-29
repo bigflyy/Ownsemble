@@ -47,6 +47,7 @@ class KaraokeRequest {
     this.cover,
     this.wholeLine = false,
     this.fitFirst,
+    this.reread,
   });
 
   final Track track;
@@ -73,6 +74,11 @@ class KaraokeRequest {
   /// Fits the words to the recording once it is saved (plan 11 D1b); null
   /// makes the video of [lines] as they are.
   final KaraokeFitFirst? fitFirst;
+
+  /// The request made again from the song's lyrics as they are when the
+  /// export starts (a fit or a lyrics choice made while it waited in the
+  /// queue counts); null keeps this one (plan 11 F1).
+  final KaraokeRequest? Function()? reread;
 
   int get videos => shapes.length * voices.length;
 }

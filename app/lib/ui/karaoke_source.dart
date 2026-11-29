@@ -112,9 +112,15 @@ KaraokeSource? karaokeSourceOf(
   LyricsController lyrics, {
   LyricsFitter? fitter,
 }) {
-  final key = lyrics.shownKey;
+  final shown = lyrics.shownSong;
+  return shown == null ? null : karaokeSourceFor(shown, fitter: fitter);
+}
+
+/// [karaokeSourceOf] for any song (plan 11 F1): its lyrics as the Lyrics
+/// place would show them ([LyricsController.songLyricsOf]).
+KaraokeSource karaokeSourceFor(SongLyrics lyrics, {LyricsFitter? fitter}) {
+  final key = lyrics.key;
   final track = lyrics.track;
-  if (key == null || track == null) return null;
   final state = lyrics.state;
   final heard = lyrics.heard;
   final fitModelMegabytes = fitter == null || fitter.modelReady

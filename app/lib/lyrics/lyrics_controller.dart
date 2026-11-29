@@ -1118,20 +1118,102 @@ class LyricsController extends ChangeNotifier {
   /// version is chosen for the song.
   String? routeKeyOf(Track track) => routeOf(track)?.key;
 
-  /// The kept fit of [source]'s lines for the song shown, whether or not
-  /// it is for the lyrics stored now.
-  StoredFit? _fitOf(String source) {
+  /// The song shown and its lyrics as they show now; null when no song
+  /// with lyrics sources is shown.
+  SongLyrics? get shownSong {
     final key = _shownKey;
-    if (key == null) return null;
-    return saveFit == null ? _fits['$key|$source'] : loadFit?.call(key, source);
+    final track = _track;
+    if (key == null || track == null) return null;
+    return SongLyrics._(this, key, track, _state, shown: true);
   }
+
+  /// [track]'s lyrics as the Lyrics place would show them, from what is
+  /// stored, without asking a source or moving the place (plan 11 F1: a
+  /// karaoke video of a song not shown). The song shown gives what shows.
+  /// Null when no source can have its lyrics.
+  SongLyrics? songLyricsOf(Track track) => _songLyricsOf(track, null);
+
+  SongLyrics? _songLyricsOf(Track track, Object? failure) {
+    final route = routeOf(track);
+    if (route == null) return null;
+    final shown = shownSong;
+    if (shown != null && shown.key == route.key && shown.track.id == track.id) {
+      return shown;
+    }
+    return SongLyrics._(
+      this,
+      route.key,
+      track,
+      _storedState(route.key, failure),
+    );
+  }
+
+  /// What shows for [key] from stored rows only, as [show] would show it:
+  /// the user's own pick or edit, the automatic pick, the heard words;
+  /// else loading while a source was never asked or is due, failed when
+  /// [failure] says the ask failed, missing otherwise.
+  LyricsState _storedState(String key, Object? failure) {
+    final own = _ownLyrics(key);
+    if (own != null) return LyricsShown(own);
+    final stored = _storedPick(key);
+    final best = stored.best;
+    if (best != null) return LyricsShown(best);
+    final heard = _heardOf(key);
+    final words = heard?.lyrics;
+    if (words != null) return LyricsShown(words);
+    if (failure != null) return LyricsFailed(_reasonOf(failure));
+    if (stored.mustAsk && !stored.settled) return const LyricsLoading();
+    return LyricsMissing(heard: heard);
+  }
+
+  /// [songLyricsOf] after asking the sources that are due for [track]
+  /// (unless timed lyrics are stored already, as [keepFor]), one ask at a
+  /// time with the place's own. A failed ask with nothing stored gives
+  /// [LyricsFailed].
+  Future<SongLyrics?> askSongLyrics(Track track) async {
+    final route = routeOf(track);
+    if (route == null) return null;
+    final stored = _storedPick(route.key);
+    Object? failure;
+    if (stored.mustAsk && !stored.settled) {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          await _shared(route, track);
+          break;
+        } on _Dropped {
+          // It shared an ask of the place that was dropped: ask on its own.
+          continue;
+        } on Object catch (error) {
+          failure = error;
+          break;
+        }
+      }
+    }
+    final song = _songLyricsOf(track, failure);
+    // Asked and still nothing: what the sources said, not "still asked".
+    if (song != null && song.state is LyricsLoading && !song.shown) {
+      return SongLyrics._(this, song.key, track, _withoutSources(song.key));
+    }
+    return song;
+  }
+
+  /// The kept fit of [source]'s lines for the upload [key], whether or
+  /// not it is for the lyrics stored now.
+  StoredFit? _fitAt(String key, String source) =>
+      saveFit == null ? _fits['$key|$source'] : loadFit?.call(key, source);
 
   /// The fit of [lyrics] for the song shown, when it was made for these
   /// lyrics and the recording stored now.
   StoredFit? fitFor(Lyrics lyrics) {
-    final fit = _fitOf(lyrics.source);
+    final key = _shownKey;
     final track = _track;
-    if (fit == null || track == null) return null;
+    if (key == null || track == null) return null;
+    return _fitForAt(key, track, lyrics);
+  }
+
+  StoredFit? _fitForAt(String key, Track track, Lyrics lyrics) {
+    final fit = _fitAt(key, lyrics.source);
+    if (fit == null) return null;
     return fit.isFor(lyrics, audioBytes: audioBytesOf?.call(track))
         ? fit
         : null;
@@ -1147,7 +1229,12 @@ class LyricsController extends ChangeNotifier {
   int? otherVersionOf(Lyrics lyrics) {
     final key = _shownKey;
     final track = _track;
-    if (key == null || track == null || lyrics.source == 'vk') return null;
+    if (key == null || track == null) return null;
+    return _otherVersionAt(key, track, lyrics);
+  }
+
+  int? _otherVersionAt(String key, Track track, Lyrics lyrics) {
+    if (lyrics.source == 'vk') return null;
     // Read once per lyrics object, not on every build, and kept with that
     // object: lyrics stored again later (a refresh) come as a new object
     // with their own facts, and a chooser preview of other lyrics does not
@@ -1202,22 +1289,41 @@ class LyricsController extends ChangeNotifier {
   /// fit is kept for them, else as the source timed them; another
   /// version's lyrics (G4c) show their words only until a fit places them.
   Lyrics timedOf(Lyrics lyrics) {
-    final fit = fitFor(lyrics);
+    final key = _shownKey;
+    final track = _track;
+    if (key == null || track == null) return lyrics;
+    return _timedAt(key, track, lyrics, cache: true);
+  }
+
+  /// [timedOf] for the upload [key] of [track]. Only the song shown is
+  /// [cache]d: the Lyrics place gets the same object between builds, and
+  /// another song read for an export must not take that place.
+  Lyrics _timedAt(
+    String key,
+    Track track,
+    Lyrics lyrics, {
+    bool cache = false,
+  }) {
+    final fit = _fitForAt(key, track, lyrics);
     final starts = fit?.starts;
+    final otherVersion = _otherVersionAt(key, track, lyrics) != null;
     if (starts == null) {
-      if (!lyrics.timed || otherVersionOf(lyrics) == null) return lyrics;
+      if (!lyrics.timed || !otherVersion) return lyrics;
       final words = _lastWords;
-      if (words != null && identical(words.$1, lyrics)) return words.$2;
+      if (cache && words != null && identical(words.$1, lyrics)) {
+        return words.$2;
+      }
       final plain = Lyrics(
         source: lyrics.source,
         lines: [for (final line in lyrics.lines) LyricLine(line.text)],
       );
-      _lastWords = (lyrics, plain);
+      if (cache) _lastWords = (lyrics, plain);
       return plain;
     }
     final words = fit!.words;
     final last = _lastTimed;
-    if (last != null &&
+    if (cache &&
+        last != null &&
         identical(last.$1, lyrics) &&
         listEquals(last.$2, starts) &&
         sameFitWords(last.$3, words)) {
@@ -1229,9 +1335,9 @@ class LyricsController extends ChangeNotifier {
       starts,
       labelUnsung: !lyrics.timed,
       words: fit.words,
-      ownWords: otherVersionOf(lyrics) == null,
+      ownWords: !otherVersion,
     );
-    _lastTimed = (lyrics, starts, words, fitted);
+    if (cache) _lastTimed = (lyrics, starts, words, fitted);
     return fitted;
   }
 
@@ -1278,17 +1384,18 @@ class LyricsController extends ChangeNotifier {
 
   /// The name [source]'s hand offset is kept under for the song shown: its
   /// fit's own while its lines show fitted.
-  String _offsetName(String source) {
-    final state = _state;
-    final key = _shownKey;
+  String _offsetName(
+    String key,
+    Track track,
+    LyricsState state,
+    String source,
+  ) {
     // Another source's lines (the chooser's preview): its fit counts only
     // when it is for its lyrics as stored now (Codex review).
     final lyrics = state is LyricsShown && state.lyrics.source == source
         ? state.lyrics
-        : key == null
-        ? null
         : _lyricsOf(source, key);
-    final fit = lyrics == null ? null : fitFor(lyrics);
+    final fit = lyrics == null ? null : _fitForAt(key, track, lyrics);
     return fit?.fits ?? false ? _fitted(source) : source;
   }
 
@@ -1297,21 +1404,24 @@ class LyricsController extends ChangeNotifier {
   /// they show fitted, this is the fit's own offset.
   int offsetOf(String source) {
     final key = _shownKey;
-    if (key == null) return 0;
-    final name = _offsetName(source);
-    return saveOffset == null
-        ? _offsets['$key|$name'] ?? 0
-        : loadOffset?.call(key, name) ?? 0;
+    final track = _track;
+    if (key == null || track == null) return 0;
+    return _offsetAt(key, track, _state, source);
   }
+
+  int _offsetAt(String key, Track track, LyricsState state, String source) =>
+      _storedOffset(key, _offsetName(key, track, state, source));
+
+  int _storedOffset(String key, String name) => saveOffset == null
+      ? _offsets['$key|$name'] ?? 0
+      : loadOffset?.call(key, name) ?? 0;
 
   /// How far [source]'s own timing (not its fit's) is moved for the song
   /// shown, milliseconds; 0 when not moved or no song is shown.
   int ownOffsetOf(String source) {
     final key = _shownKey;
     if (key == null) return 0;
-    return saveOffset == null
-        ? _offsets['$key|$source'] ?? 0
-        : loadOffset?.call(key, source) ?? 0;
+    return _storedOffset(key, source);
   }
 
   void _keepOffset(String key, String name, int offsetMs) {
@@ -1348,14 +1458,15 @@ class LyricsController extends ChangeNotifier {
   /// Sets how far [source]'s lines are moved for the song shown.
   void setOffset(String source, int offsetMs) {
     final key = _shownKey;
-    if (key == null) return;
+    final track = _track;
+    if (key == null || track == null) return;
     final steps = (offsetMs / lyricsOffsetStepMs).round();
     final kept = (steps * lyricsOffsetStepMs).clamp(
       -lyricsOffsetLimitMs,
       lyricsOffsetLimitMs,
     );
     if (kept == offsetOf(source)) return;
-    final name = _offsetName(source);
+    final name = _offsetName(key, track, _state, source);
     _keepOffset(key, name, kept);
     log?.call('lyrics offset $name $kept ms');
     notifyListeners();
@@ -1414,6 +1525,57 @@ class LyricsController extends ChangeNotifier {
 String _kind(Lyrics lyrics) => lyrics.timed ? 'timed' : 'plain';
 
 /// The best answer seen so far by a rank; tells [onBetter] when it changes.
+/// One song's lyrics as the Lyrics place would show them, for any song
+/// (plan 11 F1): what shows ([state]), the heard words, the fit for its
+/// recording and the user's offsets, read the way the place reads them for
+/// the song it shows ([LyricsController.fitFor], [LyricsController.timedOf]
+/// and the rest), without moving the place. A snapshot: read it again
+/// after the lyrics change.
+class SongLyrics {
+  SongLyrics._(
+    this._controller,
+    this.key,
+    this.track,
+    this.state, {
+    this.shown = false,
+  });
+
+  final LyricsController _controller;
+
+  /// The upload the lyrics are for.
+  final String key;
+  final Track track;
+  final LyricsState state;
+
+  /// The song is the one the Lyrics place shows.
+  final bool shown;
+
+  /// What "Hear the words" heard in the upload, when it is kept.
+  HeardLyrics? get heard => _controller._heardOf(key);
+
+  /// The fit of [lyrics] for this upload, when it was made for these
+  /// lyrics and the recording stored now.
+  StoredFit? fitFor(Lyrics lyrics) => _controller._fitForAt(key, track, lyrics);
+
+  bool isFitted(Lyrics lyrics) => fitFor(lyrics)?.fits ?? false;
+
+  /// See [LyricsController.otherVersionOf].
+  int? otherVersionOf(Lyrics lyrics) =>
+      _controller._otherVersionAt(key, track, lyrics);
+
+  /// [lyrics] as they show for this song: fitted when a fit is kept.
+  Lyrics timedOf(Lyrics lyrics) =>
+      _controller._timedAt(key, track, lyrics, cache: shown);
+
+  /// How far [source]'s timed lines are moved for this song (the fit's
+  /// own offset while they show fitted).
+  int offsetOf(String source) =>
+      _controller._offsetAt(key, track, state, source);
+
+  /// How far [source]'s own timing (not its fit's) is moved.
+  int ownOffsetOf(String source) => _controller._storedOffset(key, source);
+}
+
 class _Best {
   _Best(this._rank, {this.onBetter});
 

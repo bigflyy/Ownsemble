@@ -125,9 +125,11 @@ class KaraokeExports extends ChangeNotifier {
     if (_running || _waiting.isEmpty) return;
     if (busyElsewhere?.call() != null) return;
     _running = true;
-    final request = _waiting.removeAt(0);
+    final asked = _waiting.removeAt(0);
     KaraokeOutcome outcome;
+    var request = asked;
     try {
+      request = asked.reread?.call() ?? asked;
       outcome = await exporter.export(request);
     } on Object {
       outcome = const KaraokeFailed('The export failed. Try again.');

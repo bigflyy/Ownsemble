@@ -158,6 +158,56 @@ void main() {
       expect(fake.started.single.track.title, 'a');
     });
 
+    test('a waiting request is made again when it starts (plan 11 F1); '
+        'null keeps it as asked', () async {
+      final fake = FakeExporter();
+      final again = _request('a again');
+      var rereads = 0;
+      final asked = _request('a');
+      final exports =
+          KaraokeExports(exporter: fake, outputFolder: fake.outputFolder)
+            ..add(_request('first'))
+            ..add(
+              KaraokeRequest(
+                track: asked.track,
+                key: asked.key,
+                lines: asked.lines,
+                shiftMs: 0,
+                shapes: asked.shapes,
+                voices: asked.voices,
+                reread: () {
+                  rereads++;
+                  return again;
+                },
+              ),
+            )
+            ..add(
+              KaraokeRequest(
+                track: asked.track,
+                key: asked.key,
+                lines: asked.lines,
+                shiftMs: 0,
+                shapes: asked.shapes,
+                voices: asked.voices,
+                reread: () => null,
+              ),
+            );
+      await _flush();
+      // Not read again while it waits.
+      expect(rereads, 0);
+      fake.end(const KaraokeStoppedOutcome([]));
+      await _flush();
+      await _flush();
+      expect(rereads, 1);
+      expect(identical(fake.started[1], again), isTrue);
+      fake.end(const KaraokeStoppedOutcome([]));
+      await _flush();
+      await _flush();
+      expect(fake.started[2].track.title, 'a');
+      expect(fake.started[2].reread, isNotNull);
+      exports.stop();
+    });
+
     test('Stop stops the export going on and drops the waiting ones', () async {
       final fake = FakeExporter();
       final exports =

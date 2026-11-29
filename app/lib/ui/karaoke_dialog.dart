@@ -512,25 +512,64 @@ Future<void> exportShownKaraoke(
     lines = after;
     timing = KaraokeTiming.automatic;
   }
-  final plan = planKaraoke(lines, timing, seconds: track.durationSec.round());
-  if (!plan.possible) return;
   final cover = await exports.coverOf?.call(track);
-  exports.add(
-    KaraokeRequest(
+  final made = lines;
+  final chosenTiming = timing;
+  // Made again when the export starts: a fit or a lyrics choice made while
+  // it waited counts (plan 11 F1).
+  KaraokeRequest? reread() {
+    final song = lyrics.songLyricsOf(track);
+    if (song == null || song.key != made.key) return null;
+    return karaokeRequestFor(
       track: track,
-      key: lines.key,
-      lines: plan.lines!,
-      shiftMs: plan.shiftMs,
-      shapes: choice.shapes,
-      voices: choice.voices,
+      source: karaokeSourceFor(song, fitter: fitter),
+      timing: chosenTiming,
+      choice: choice,
       cover: cover,
-      wholeLine: choice.wholeLine,
-      // The fit runs in the export, after the song is saved: it waits in
-      // the queue like the rest and shows in the karaoke row.
-      fitFirst: plan.fitFirst && fitter != null
-          ? karaokeFitFirst(fitter, track, lines)
-          : null,
-    ),
+      fitter: fitter,
+    );
+  }
+
+  final request = karaokeRequestFor(
+    track: track,
+    source: made,
+    timing: chosenTiming,
+    choice: choice,
+    cover: cover,
+    fitter: fitter,
+    reread: reread,
+  );
+  if (request != null) exports.add(request);
+}
+
+/// The export of [track] from [source] as [choice] and [timing] ask; null
+/// when [timing] gives nothing for it. With [fitter], words the timing
+/// asks to fit are fitted in the export, after the song is saved: the fit
+/// waits in the queue like the rest and shows in the karaoke row.
+KaraokeRequest? karaokeRequestFor({
+  required Track track,
+  required KaraokeSource source,
+  required KaraokeTiming timing,
+  required KaraokeChoice choice,
+  Uint8List? cover,
+  LyricsFitter? fitter,
+  KaraokeRequest? Function()? reread,
+}) {
+  final plan = planKaraoke(source, timing, seconds: track.durationSec.round());
+  if (!plan.possible) return null;
+  return KaraokeRequest(
+    track: track,
+    key: source.key,
+    lines: plan.lines!,
+    shiftMs: plan.shiftMs,
+    shapes: choice.shapes,
+    voices: choice.voices,
+    cover: cover,
+    wholeLine: choice.wholeLine,
+    fitFirst: plan.fitFirst && fitter != null
+        ? karaokeFitFirst(fitter, track, source)
+        : null,
+    reread: reread,
   );
 }
 
