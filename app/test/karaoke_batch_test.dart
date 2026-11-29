@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/karaoke/instrumental_job.dart' show VoiceRemover;
 import 'package:ownsemble/karaoke/karaoke_batch.dart';
 import 'package:ownsemble/karaoke/karaoke_exporter.dart';
 import 'package:ownsemble/karaoke/karaoke_exports.dart';
@@ -450,6 +451,59 @@ void main() {
       expect(request.batch!.name, 'Лето');
       expect(request.batch!.songs, 1);
       expect(request.batch!.skipped, hasLength(2));
+      exports.stop();
+      fake.end(const KaraokeStoppedOutcome([]));
+      await tester.pumpAndSettle();
+    });
+
+    // Plan 11 D1e: the Voice remover row for a whole list.
+    testWidgets('the Voice remover row gives the times for the songs made; '
+        'the pick goes into every request', (tester) async {
+      lastKaraokeRemover = VoiceRemover.best;
+      final fake = FakeExporter(tool: true);
+      final exports = KaraokeExports(
+        exporter: fake,
+        outputFolder: fake.outputFolder,
+        separatorMegabytes: 59,
+        bestMegabytes: 948,
+        separatesOnGpu: () => true,
+        bestUnavailable: () => null,
+      );
+      await pump(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => exportKaraokeBatch(
+              context,
+              name: 'Лето',
+              tracks: [_song(1), _song(3)],
+              lyrics: lyrics,
+              exports: exports,
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('karaoke-remover')), findsNothing);
+      await tester.tap(find.text('No voice'));
+      await tester.pump();
+      // Only the one song that can be made counts.
+      expect(
+        textOf(tester, 'karaoke-remover-says'),
+        'Best takes the voice out more cleanly: about 1 min 10 s for the '
+        'song. Fast: about 20 s, with a little more voice left.',
+      );
+      expect(find.textContaining('the Best voice remover (948 MB)'), findsOne);
+      await tester.tap(find.text('Fast'));
+      await tester.pump();
+      expect(find.textContaining('Best voice remover'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('karaoke-export')));
+      await tester.pumpAndSettle();
+      expect(fake.started.single.remover, VoiceRemover.fast);
+      expect(lastKaraokeRemover, VoiceRemover.fast);
+      lastKaraokeRemover = VoiceRemover.best;
       exports.stop();
       fake.end(const KaraokeStoppedOutcome([]));
       await tester.pumpAndSettle();

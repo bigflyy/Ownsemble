@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/karaoke/instrumental_job.dart' show VoiceRemover;
 import 'package:ownsemble/karaoke/karaoke_exporter.dart';
 import 'package:ownsemble/karaoke/karaoke_exports.dart';
 import 'package:ownsemble/karaoke/karaoke_script.dart';
@@ -71,7 +72,9 @@ class FakeExporter extends KaraokeExporter {
          outputFolder: () => Directory(r'C:\Videos\Ownsemble'),
          separatorReady: removeVoice ? () => false : null,
          downloadSeparator: removeVoice ? (onProgress, stop) async {} : null,
-         separate: removeVoice ? (audio, out, onProgress, stop) async {} : null,
+         separate: removeVoice
+             ? (audio, out, onProgress, stop, remover) async {}
+             : null,
          gpuAddOnMissing: () => gpuAddOnMissing,
          downloadGpuAddOn: (onProgress, stop) async {},
        );
@@ -558,6 +561,167 @@ void main() {
         find.textContaining('most of it taking the voice out'),
         findsNothing,
       );
+    });
+
+    // Plan 11 D1e: the Voice remover row (user 2026-11-29: "a choice in
+    // the export dialog and, if possible, a time estimate").
+    testWidgets('Voice remover: Best and Fast with their times, Best first; '
+        "Best's model in the downloads and its licence line", (tester) async {
+      lastKaraokeRemover = VoiceRemover.best;
+      final fake = FakeExporter(tool: true);
+      final exports = KaraokeExports(
+        exporter: fake,
+        outputFolder: fake.outputFolder,
+        separatorMegabytes: 59,
+        bestMegabytes: 948,
+        separatesOnGpu: () => true,
+        bestUnavailable: () => null,
+      );
+      KaraokeChoice? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(OwnColors.dark),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async => picked = await showKaraokeDialog(
+                  context,
+                  track: _track,
+                  source: readySource(),
+                  exports: exports,
+                  canHear: true,
+                  songStored: true,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      tester.view.physicalSize = const Size(1000, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pump();
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('With voice'));
+      await tester.pump();
+      // With the voice only: nothing to take out, no row.
+      expect(find.byKey(const ValueKey('karaoke-remover')), findsNothing);
+      await tester.tap(find.text('No voice'));
+      await tester.pump();
+      // One shape (an earlier test may have left Both).
+      await tester.tap(find.text('Landscape'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('karaoke-remover')), findsOne);
+      // 180 s of song: Best 0.4 s a second, Fast on the GPU 0.1.
+      expect(
+        textOf(tester, 'karaoke-remover-says'),
+        'Best takes the voice out more cleanly: about 1 min 10 s for this '
+        'song. Fast: about 20 s, with a little more voice left.',
+      );
+      expect(
+        find.textContaining(
+          'downloads 1007 MB once: the Best voice remover (948 MB) and the '
+          'Fast voice remover (59 MB)',
+        ),
+        findsOne,
+      );
+      expect(find.textContaining("Unwa's Mel-Band RoFormer"), findsOne);
+      expect(
+        find.textContaining('The Fast voice remover is the Inst HQ 4'),
+        findsOne,
+      );
+      // Best's time is in the whole estimate: 72 + 63 + 5 s.
+      expect(find.textContaining('One video: about 2 min'), findsOne);
+      await tester.tap(find.text('Fast'));
+      await tester.pump();
+      expect(
+        find.textContaining('downloads the Fast voice remover once (59 MB)'),
+        findsOne,
+      );
+      expect(find.textContaining('Unwa'), findsNothing);
+      expect(find.textContaining('One video: about 1 min'), findsOne);
+      await tester.tap(find.byKey(const ValueKey('karaoke-export')));
+      await tester.pumpAndSettle();
+      expect(picked!.remover, VoiceRemover.fast);
+      // Remembered for the next dialog in this run.
+      expect(lastKaraokeRemover, VoiceRemover.fast);
+      lastKaraokeRemover = VoiceRemover.best;
+    });
+
+    testWidgets('Best cannot run without the GPU: off, says why, Fast shown '
+        'and no Best download', (tester) async {
+      lastKaraokeRemover = VoiceRemover.best;
+      final fake = FakeExporter(tool: true);
+      final exports = KaraokeExports(
+        exporter: fake,
+        outputFolder: fake.outputFolder,
+        separatorMegabytes: 59,
+        bestMegabytes: 948,
+        bestUnavailable: () => 'Hear the words is set to the CPU only',
+      );
+      KaraokeChoice? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(OwnColors.dark),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async => picked = await showKaraokeDialog(
+                  context,
+                  track: _track,
+                  source: readySource(),
+                  exports: exports,
+                  canHear: true,
+                  songStored: true,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      tester.view.physicalSize = const Size(1000, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pump();
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('No voice'));
+      await tester.pump();
+      expect(
+        textOf(tester, 'karaoke-remover-says'),
+        'Best needs the GPU: Hear the words is set to the CPU only. Fast '
+        'takes the voice out of this song in about 3 min.',
+      );
+      final button = tester.widget<SegmentedButton<VoiceRemover>>(
+        find.byKey(const ValueKey('karaoke-remover')),
+      );
+      expect(button.selected, {VoiceRemover.fast});
+      expect(
+        button.segments.firstWhere((s) => s.value == VoiceRemover.best).enabled,
+        isFalse,
+      );
+      expect(find.textContaining('Best voice remover'), findsNothing);
+      expect(
+        find.textContaining('downloads the Fast voice remover once (59 MB)'),
+        findsOne,
+      );
+      await tester.tap(find.byKey(const ValueKey('karaoke-export')));
+      await tester.pumpAndSettle();
+      // The wish stays Best; the export takes Fast while the GPU is off.
+      expect(picked!.remover, VoiceRemover.best);
+      expect(exports.removerNow(VoiceRemover.best), VoiceRemover.fast);
+    });
+
+    test('voice remover times read as short phrases', () {
+      expect(karaokeShortTime(2), 'about 5 s');
+      expect(karaokeShortTime(18), 'about 20 s');
+      expect(karaokeShortTime(59), 'about 60 s');
+      expect(karaokeShortTime(72), 'about 1 min 10 s');
+      expect(karaokeShortTime(118), 'about 2 min');
+      expect(karaokeShortTime(400), 'about 7 min');
     });
 
     testWidgets('no voice remover in the build: only With the voice', (

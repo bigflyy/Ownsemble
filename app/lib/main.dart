@@ -783,7 +783,10 @@ Future<void> main(List<String> args) async {
   // ended after it: on the GPU when hearing would use it (D1h, the GPU
   // add-on downloaded with the voice remover when missing), else and after
   // a GPU failure on the CPU. Each export has its own job folder under
-  // karaoke-tmp; the next start removes what a closed window left.
+  // karaoke-tmp; the next start removes what a closed window left. D1e:
+  // the dialogs offer Best (MelBand, Ownsemble's voice-remover-1 release,
+  // GPU only) or Fast (Inst HQ 4, also Best's fallback after a GPU
+  // failure).
   final karaokeScratch = Directory(p.join(options.dataDir, 'karaoke-tmp'));
   removeOldKaraokeJobs(karaokeScratch);
   final karaokeMeasure = KaraokeMeasure();
@@ -800,6 +803,21 @@ Future<void> main(List<String> args) async {
       settings.hearOnGpu &&
       !gpuFailed &&
       (!gpuAddOnFailed || bundleReady(modelsRoot, hearGpuBundle));
+  // A Best download that failed is not tried again until a restart; the
+  // export goes on with Fast (review finding).
+  var bestDownloadFailed = false;
+  // Why the Best voice remover cannot run now (it needs the GPU), or null.
+  String? whyNoBest() => !(hearInHelper || hearInAppForChecks)
+      ? 'this build takes the voice out on the CPU only'
+      : !settings.hearOnGpu
+      ? 'Hear the words is set to the CPU only'
+      : gpuFailed
+      ? 'the GPU failed earlier; restart the app to try it again'
+      : !karaokeOnGpu()
+      ? 'the GPU add-on did not download; restart the app to try again'
+      : bestDownloadFailed && !bundleReady(modelsRoot, karaokeBestBundle)
+      ? 'its model did not download; restart the app to try again'
+      : null;
   final exporter = KaraokeExporter(
     toolReady: () => bundleReady(modelsRoot, videoToolsBundle),
     downloadTool: (onProgress, stop) => downloadBundle(
@@ -846,12 +864,35 @@ Future<void> main(List<String> args) async {
         rethrow;
       }
     },
-    separate: (audioPath, outPath, onProgress, stop) async {
+    bestOffered: () => whyNoBest() == null,
+    bestReady: () => bundleReady(modelsRoot, karaokeBestBundle),
+    downloadBest: (onProgress, stop) async {
+      try {
+        await downloadBundle(
+          karaokeBestBundle,
+          modelsRoot,
+          freeBytes: () => freeBytesAt(options.dataDir),
+          onProgress: onProgress,
+          stop: stop,
+        );
+      } on DownloadStopped {
+        rethrow;
+      } on Object {
+        if (!stop.stopped) bestDownloadFailed = true;
+        rethrow;
+      }
+    },
+    separate: (audioPath, outPath, onProgress, stop, remover) async {
       final temp = Directory(p.join(p.dirname(outPath), 'separate'))
         ..createSync(recursive: true);
       final onnx = p.join(appDir, 'onnxruntime.dll');
       final gpu = hearOnGpuNow();
-      logPerf('karaoke voice remover on the ${gpu ? 'GPU' : 'CPU'}');
+      // Best only on the GPU; the CPU try after a GPU failure takes Fast.
+      final best = gpu && remover == VoiceRemover.best;
+      logPerf(
+        'karaoke voice remover ${best ? 'best' : 'fast'} on the '
+        '${gpu ? 'GPU' : 'CPU'}',
+      );
       final gpuOnnx = gpu
           ? bundleFile(
               modelsRoot,
@@ -885,11 +926,18 @@ Future<void> main(List<String> args) async {
           job: (onGpu) => InstrumentalJob(
             audioPath: audioPath,
             outPath: outPath,
-            modelPath: bundleFile(
-              modelsRoot,
-              karaokeInstBundle,
-              instHq4FileName,
-            ).path,
+            modelPath: onGpu && best
+                ? bundleFile(
+                    modelsRoot,
+                    karaokeBestBundle,
+                    melBandFileName,
+                  ).path
+                : bundleFile(
+                    modelsRoot,
+                    karaokeInstBundle,
+                    instHq4FileName,
+                  ).path,
+            remover: onGpu && best ? VoiceRemover.best : VoiceRemover.fast,
             mpvPath: p.join(appDir, 'libmpv-2.dll'),
             tempDir: temp.path,
             threads: sttThreads!,
@@ -904,6 +952,17 @@ Future<void> main(List<String> args) async {
               '(${error.runtimeType}), again on the CPU',
             );
             markGpuFailed();
+            // A damaged Best file of the right size would fail every
+            // start: its hash is checked and a bad file deleted, so the
+            // next Best export downloads it again (review finding).
+            if (best) {
+              unawaited(
+                bundleIntact(
+                  modelsRoot,
+                  karaokeBestBundle,
+                ).then<void>((_) {}, onError: (Object _) {}),
+              );
+            }
           },
         );
       } finally {
@@ -918,6 +977,8 @@ Future<void> main(List<String> args) async {
     outputFolder: karaokeFolder,
     toolMegabytes: videoToolsBundle.megabytes,
     separatorMegabytes: karaokeInstBundle.megabytes,
+    bestMegabytes: karaokeBestBundle.megabytes,
+    bestUnavailable: whyNoBest,
     gpuAddOnMegabytes: hearGpuBundle.megabytes,
     separatesOnGpu: karaokeOnGpu,
     openFolder: showFileInFolder,

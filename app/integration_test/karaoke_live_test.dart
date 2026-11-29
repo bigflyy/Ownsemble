@@ -24,6 +24,9 @@
 //    video is made: nothing kept, the job folder gone.
 // 3. The second song again, Landscape, Whole line, to the end, with the
 //    fit made in 2.
+// OWNSEMBLE_KARAOKE_REMOVER=Best (plan 11 D1e): song 1 takes the voice out
+// by the Best voice remover (MelBand on the GPU), its model downloaded from
+// Ownsemble's voice-remover-1 release first; otherwise Fast (Inst HQ 4).
 // After: no helper process left, karaoke-tmp empty. Steps, times and memory
 // go to <copy>/karaoke-live.json; it prints counts and times only.
 
@@ -185,9 +188,12 @@ void main() {
     }
 
     String? lastTiming;
+    final removerWord =
+        Platform.environment['OWNSEMBLE_KARAOKE_REMOVER'] ?? 'Fast';
 
     /// Opens the dialog from the heading and picks [shape], [voice] and
-    /// [fill] by their segment words.
+    /// [fill] by their segment words, and the voice remover when its row
+    /// shows (only without the voice).
     Future<void> ask({
       required String shape,
       required String voice,
@@ -216,8 +222,10 @@ void main() {
       for (final (row, word) in [
         ('karaoke-shape', shape),
         ('karaoke-voice', voice),
+        ('karaoke-remover', removerWord),
         ('karaoke-fill', fill),
       ]) {
+        if (find.byKey(ValueKey(row)).evaluate().isEmpty) continue;
         await tester.tap(
           find.descendant(
             of: find.byKey(ValueKey(row)),
@@ -343,13 +351,21 @@ void main() {
     expect(first['helpersPeak'], 1, reason: 'the voice taken out in it');
     final firstPerf = File(p.join(copy.path, 'perf.log')).readAsStringSync();
     final onGpu = Platform.environment['OWNSEMBLE_KARAOKE_CPU'] != '1';
+    final best = onGpu && removerWord == 'Best';
     expect(
       firstPerf,
-      contains('karaoke voice remover on the ${onGpu ? 'GPU' : 'CPU'}'),
+      contains(
+        'karaoke voice remover ${best ? 'best' : 'fast'} on the '
+        '${onGpu ? 'GPU' : 'CPU'}',
+      ),
     );
     if (onGpu) {
       expect(first['steps'], contains('download-gpuAddOn'));
       expect(firstPerf, isNot(contains('failed on the GPU')));
+    }
+    if (best) {
+      expect(first['steps'], contains('download-bestRemover'));
+      expect(firstPerf, contains('karaoke voice removed (best asked)'));
     }
     final instLine = RegExp(r'stt instrumental: ok in \d+ ms[^\n]*')
         .firstMatch(firstPerf);

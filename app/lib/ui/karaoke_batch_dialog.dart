@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../karaoke/instrumental_job.dart' show VoiceRemover;
 import '../karaoke/karaoke_batch.dart';
 import '../karaoke/karaoke_exporter.dart';
 import '../karaoke/karaoke_exports.dart';
@@ -288,6 +289,7 @@ List<T> _picked<T>(_Pick pick, T first, T second) => switch (pick) {
 class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
   var _shape = _Pick.first;
   var _voice = _Pick.first;
+  var _remover = lastKaraokeRemover;
   var _wholeLine = false;
   var _timing = KaraokeTiming.automatic;
   var _closed = false;
@@ -390,8 +392,20 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
     final videosEach = _shapes.length * _voices.length;
     final videos = makeable * videosEach;
     final withoutVoice = _voices.contains(KaraokeVoice.withoutVoice);
+    final remover = exports.removerNow(_remover);
     var estimate = 0;
     var separating = 0;
+    // What each voice remover would take for all the songs made.
+    var bestSeconds = 0;
+    var fastSeconds = 0;
+    void countRemovers(int seconds) {
+      bestSeconds += exports.separateSeconds(
+        seconds,
+        remover: VoiceRemover.best,
+      );
+      fastSeconds += exports.separateSeconds(seconds);
+    }
+
     var fitFirst = 0;
     var fitMb = 0;
     for (final (song, plan) in ready) {
@@ -400,8 +414,12 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
         seconds: seconds,
         videos: videosEach,
         withoutVoice: withoutVoice,
+        remover: remover,
       );
-      if (withoutVoice) separating += exports.separateSeconds(seconds);
+      if (withoutVoice) {
+        separating += exports.separateSeconds(seconds, remover: remover);
+      }
+      countRemovers(seconds);
       if (plan.fitFirst) {
         fitFirst++;
         estimate += karaokeFitSeconds(seconds, quick: song.source!.quickFit);
@@ -417,8 +435,12 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
             seconds: seconds,
             videos: videosEach,
             withoutVoice: withoutVoice,
+            remover: remover,
           );
-      if (withoutVoice) separating += exports.separateSeconds(seconds);
+      if (withoutVoice) {
+        separating += exports.separateSeconds(seconds, remover: remover);
+      }
+      countRemovers(seconds);
     }
     final gpuAddOn = withoutVoice && exports.gpuAddOnMissing;
     bool possible(KaraokeTiming timing) => songs.any((song) {
@@ -432,8 +454,7 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
     });
     final downloads = [
       if (!exports.toolReady) ('the video maker', exports.toolMegabytes),
-      if (withoutVoice && !exports.separatorReady)
-        ('the voice remover', exports.separatorMegabytes),
+      if (withoutVoice) ...karaokeRemoverDownloads(exports, remover),
       if (gpuAddOn) ('the GPU add-on', exports.gpuAddOnMegabytes),
       if (fitFirst > 0 && fitMb > 0) ('the fit model', fitMb),
       if (hear && !hearer.bundleReady(HearBundle.hearWords))
@@ -585,6 +606,34 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
                   'karaoke-voice',
                 ),
               ),
+              if (withoutVoice && exports.offersBest) ...[
+                _row(
+                  'Voice remover',
+                  remover,
+                  [
+                    (VoiceRemover.best, 'Best', exports.whyNoBest == null),
+                    (VoiceRemover.fast, 'Fast', true),
+                  ],
+                  (pick) => _remover = pick,
+                  'karaoke-remover',
+                ),
+                if (makeable > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      karaokeRemoverNote(
+                        exports,
+                        bestSeconds: bestSeconds,
+                        fastSeconds: fastSeconds,
+                        what: makeable == 1
+                            ? 'the song'
+                            : 'these $makeable songs',
+                      ),
+                      key: const ValueKey('karaoke-remover-says'),
+                      style: TextStyle(color: colors.dim2, fontSize: 13),
+                    ),
+                  ),
+              ],
               _row(
                 'Timing',
                 _timing,
@@ -672,6 +721,7 @@ class _KaraokeBatchDialogState extends State<KaraokeBatchDialog> {
                     wholeLine: _wholeLine,
                     timing: _timing,
                     hearFirst: hear,
+                    remover: lastKaraokeRemover = _remover,
                   ),
                 )
               : null,
@@ -763,6 +813,7 @@ Future<void> exportKaraokeBatch(
     voices: choice.voices,
     cover: cover,
     wholeLine: choice.wholeLine,
+    remover: choice.remover,
     hearFirst: karaokeHearFirst(
       hearer: hearer!,
       lyrics: lyrics,

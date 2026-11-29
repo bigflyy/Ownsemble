@@ -121,7 +121,7 @@ class _ShownExporter extends KaraokeExporter {
         outputFolder: () => Directory(r'C:\Users\User\Videos\Ownsemble'),
         separatorReady: () => false,
         downloadSeparator: (onProgress, stop) async {},
-        separate: (audio, out, onProgress, stop) async {},
+        separate: (audio, out, onProgress, stop, remover) async {},
       );
 
   KaraokeJob? shown;
@@ -393,6 +393,9 @@ void main() {
       'karaokerun',
       'karaokedone',
       'batch',
+      'karaokebest',
+      'karaokenobest',
+      'batchbest',
     };
     if (step == 'heard' ||
         step == 'heardrow' ||
@@ -541,11 +544,22 @@ void main() {
     );
     // Plan 11: karaoke video exports.
     final exporter = _ShownExporter();
+    // D1e: the Voice remover row (Best on the GPU, or why not).
+    const bestSteps = {'karaokebest', 'karaokenobest', 'batchbest'};
     final karaoke = KaraokeExports(
       exporter: exporter,
       outputFolder: exporter.outputFolder,
       toolMegabytes: 10,
       separatorMegabytes: 59,
+      bestMegabytes: 948,
+      separatesOnGpu: bestSteps.contains(step) && step != 'karaokenobest'
+          ? () => true
+          : null,
+      bestUnavailable: bestSteps.contains(step)
+          ? () => step == 'karaokenobest'
+                ? 'Hear the words is set to the CPU only'
+                : null
+          : null,
       openFolder: (_) {},
     );
     final settings = ShellSettings.inMemory();
@@ -621,7 +635,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 600));
         await settle();
       }
-      if (step == 'karaoke' || step == 'karaokefit') {
+      if (step == 'karaoke' ||
+          step == 'karaokefit' ||
+          step == 'karaokebest' ||
+          step == 'karaokenobest') {
         // The smallest window has no heading button (the song menu has
         // it): the same dialog is opened directly. karaokefit: lines
         // without word times, so Automatic fits them first (D1b).
@@ -641,8 +658,17 @@ void main() {
         await settle();
         await tester.pump(const Duration(milliseconds: 600));
         await settle();
+        if (bestSteps.contains(step)) {
+          await tester.tap(
+            find.descendant(
+              of: find.byKey(const ValueKey('karaoke-voice')),
+              matching: find.text('No voice'),
+            ),
+          );
+          await settle();
+        }
       }
-      if (step == 'batch') {
+      if (step == 'batch' || step == 'batchbest') {
         // Plan 11 F2: the dialog for a playlist's songs, its skipped songs
         // shown.
         unawaited(
@@ -659,7 +685,15 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
         await settle();
         final skipped = find.byKey(const ValueKey('karaoke-batch-skipped'));
-        if (skipped.evaluate().isNotEmpty) {
+        if (step == 'batchbest') {
+          await tester.tap(
+            find.descendant(
+              of: find.byKey(const ValueKey('karaoke-voice')),
+              matching: find.text('Both'),
+            ),
+          );
+          await settle();
+        } else if (skipped.evaluate().isNotEmpty) {
           await tester.tap(skipped);
           await settle();
         }
@@ -1086,6 +1120,12 @@ void main() {
     ('batchdone', true, const Size(760, 900)),
     ('words', true, const Size(1180, 900)),
     ('words', false, const Size(1140, 900)),
+    // D1e: the Voice remover row in both dialogs.
+    ('karaokebest', true, const Size(1440, 900)),
+    ('karaokebest', false, const Size(480, 800)),
+    ('karaokenobest', true, const Size(760, 900)),
+    ('batchbest', true, const Size(1440, 900)),
+    ('batchbest', false, const Size(480, 800)),
   ]) {
     final width = size.width < 600
         ? 'smallest'

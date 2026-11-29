@@ -17,7 +17,7 @@ These would have to change, roughly worst first:
 
 | Part | Problem | Where it comes from | What would need doing |
 |---|---|---|---|
-| MelBand RoFormer InstVoc Duality V2 by Unwa (planned: karaoke without the voice on the GPU, plan 11) | No licence stated on its page (huggingface.co/pcunwa/Mel-Band-Roformer-InstVoc-Duality), so all rights stay with the author; Ownsemble republishes a converted (ONNX) copy | Our public release (planned) | Ask the author for permission, or train or pick a model with a clear licence, or fall back to Inst HQ 4 |
+| MelBand RoFormer InstVoc Duality V2 by Unwa (the Best voice remover: karaoke without the voice on the GPU, plan 11 D1e) | No licence stated on its page (huggingface.co/pcunwa/Mel-Band-Roformer-InstVoc-Duality), so all rights stay with the author; Ownsemble republishes a converted (ONNX) copy | Our public release voice-remover-1 (user 2026-11-29: "Yes, upload it publicly") | Ask the author for permission, or train or pick a model with a clear licence, or fall back to Inst HQ 4 |
 | MMS_FA aligner (the Fit, plan 10) | CC BY-NC 4.0: non-commercial only; republished as int8 ONNX | Our release aligner-model-1 | Fine while free and non-commercial with credit; replace before any paid use |
 | Kim Vocal 2 (Hear the words, and karaoke without the voice) | No licence stated | Downloaded by the app from UVR's own repository (TRvlvr/model_repo), not republished by us | Ask the author (Kimberley Jensen) or replace before distributing |
 | UVR-MDX-NET Inst HQ 4 (karaoke without the voice, on the GPU when it works, else the CPU; plan 11) | No licence stated (UVR model) | Downloaded by the app from UVR's own repository (TRvlvr/model_repo), like Kim Vocal 2, not republished by us | As Kim Vocal 2 |

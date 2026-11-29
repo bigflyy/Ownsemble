@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../library/track.dart';
+import 'instrumental_job.dart' show VoiceRemover;
 import 'karaoke_exporter.dart';
 
 /// An export that ended, with what it came to.
@@ -23,8 +24,11 @@ class KaraokeExports extends ChangeNotifier {
     this.toolMegabytes = 0,
     this.separatorMegabytes = 0,
     this.gpuAddOnMegabytes = 0,
+    this.bestMegabytes = 0,
     this.separateSecondsPerSecond = 1.0,
     this.gpuSeparateSecondsPerSecond = 0.1,
+    this.bestSeparateSecondsPerSecond = 0.4,
+    this.bestUnavailable,
     this.separatesOnGpu,
     this.renderSecondsPerSecond = 0.35,
     this.busyElsewhere,
@@ -45,6 +49,9 @@ class KaraokeExports extends ChangeNotifier {
   final int separatorMegabytes;
   final int gpuAddOnMegabytes;
 
+  /// The Best voice remover's model (plan 11 D1e).
+  final int bestMegabytes;
+
   /// About how long taking the voice out and making one video take, in
   /// seconds per second of song (the dialog's estimate; session 67 checks:
   /// Inst HQ 4 on the CPU at 8 threads about real time, a video 42-67 s per
@@ -52,7 +59,15 @@ class KaraokeExports extends ChangeNotifier {
   /// second of song).
   final double separateSecondsPerSecond;
   final double gpuSeparateSecondsPerSecond;
+
+  /// The Best voice remover on the GPU (MelBand, session 65: about 76 s
+  /// for a 3.5 min song).
+  final double bestSeparateSecondsPerSecond;
   final double renderSecondsPerSecond;
+
+  /// Why the Best voice remover cannot run now ("Hear the words is set to
+  /// the CPU only"), or null when it can; null function: never offered.
+  final String? Function()? bestUnavailable;
 
   /// Whether the voice would be taken out on the GPU now (after the GPU
   /// add-on's download when it is missing); null: never.
@@ -98,6 +113,21 @@ class KaraokeExports extends ChangeNotifier {
 
   /// Whether an export without the voice would download the GPU add-on.
   bool get gpuAddOnMissing => exporter.gpuAddOnMissing?.call() ?? false;
+
+  /// Whether Best's model is downloaded.
+  bool get bestReady => exporter.bestReady?.call() ?? false;
+
+  /// Whether the dialogs show the voice remover choice at all.
+  bool get offersBest => bestUnavailable != null && exporter.canRemoveVoice;
+
+  /// Why Best cannot run now; null when it can (or is never offered).
+  String? get whyNoBest => bestUnavailable?.call();
+
+  /// The voice remover an export asking [asked] gets now.
+  VoiceRemover removerNow(VoiceRemover asked) =>
+      asked == VoiceRemover.best && offersBest && whyNoBest == null
+      ? VoiceRemover.best
+      : VoiceRemover.fast;
 
   /// Asks for [request]: it starts now when nothing else runs, else after
   /// what is before it.
@@ -181,18 +211,27 @@ class KaraokeExports extends ChangeNotifier {
     required int seconds,
     required int videos,
     required bool withoutVoice,
+    VoiceRemover remover = VoiceRemover.fast,
   }) {
-    final separate = withoutVoice ? separateSeconds(seconds) : 0;
+    final separate = withoutVoice
+        ? separateSeconds(seconds, remover: remover)
+        : 0;
     final render = videos * seconds * renderSecondsPerSecond;
     // Reading the song and the backgrounds: a few seconds.
     return (separate + render + 5).round();
   }
 
   /// About how many seconds taking the voice out of a song of [seconds]
-  /// takes, on the GPU when it would run there.
-  int separateSeconds(int seconds) =>
+  /// takes by [remover] (as [removerNow] gives it), on the GPU when it
+  /// would run there.
+  int separateSeconds(
+    int seconds, {
+    VoiceRemover remover = VoiceRemover.fast,
+  }) =>
       (seconds *
-              ((separatesOnGpu?.call() ?? false)
+              (removerNow(remover) == VoiceRemover.best
+                  ? bestSeparateSecondsPerSecond
+                  : (separatesOnGpu?.call() ?? false)
                   ? gpuSeparateSecondsPerSecond
                   : separateSecondsPerSecond))
           .round();

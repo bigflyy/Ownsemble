@@ -8,10 +8,12 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../karaoke/instrumental_job.dart' show VoiceRemover;
 import '../karaoke/karaoke_batch.dart';
 import '../karaoke/karaoke_exporter.dart';
 import '../karaoke/karaoke_exports.dart';
@@ -34,11 +36,16 @@ class KaraokeChoice {
     required this.wholeLine,
     this.hearFirst = false,
     this.timing = KaraokeTiming.automatic,
+    this.remover = VoiceRemover.fast,
   });
 
   final List<KaraokeShape> shapes;
   final List<KaraokeVoice> voices;
   final bool wholeLine;
+
+  /// The voice remover asked for (plan 11 D1e); the export takes Fast when
+  /// Best cannot run then.
+  final VoiceRemover remover;
 
   /// How the lines are timed (D2a); not kept for the next dialog, which
   /// starts at Automatic: a choice made for one song says nothing about
@@ -51,6 +58,71 @@ class KaraokeChoice {
 
 /// The dialog's choices last time in this run of the app.
 KaraokeChoice? _lastChoice;
+
+/// The voice remover picked last in either karaoke dialog in this run of
+/// the app (plan 11 D1e); Best before any pick.
+VoiceRemover lastKaraokeRemover = VoiceRemover.best;
+
+/// "about 25 s", "about 1 min 20 s", "about 4 min": a voice remover's time,
+/// finer than [karaokeTimeText].
+String karaokeShortTime(int seconds) {
+  if (seconds < 60) return 'about ${math.max(5, (seconds / 5).round() * 5)} s';
+  if (seconds < 180) {
+    final rounded = (seconds / 10).round() * 10;
+    final s = rounded % 60;
+    return 'about ${rounded ~/ 60} min${s == 0 ? '' : ' $s s'}';
+  }
+  return 'about ${(seconds / 60).round()} min';
+}
+
+/// The line under the Voice remover row: what each one takes for [what]
+/// ("this song", "these 18 songs"), or why Best cannot run now.
+String karaokeRemoverNote(
+  KaraokeExports exports, {
+  required int bestSeconds,
+  required int fastSeconds,
+  required String what,
+}) {
+  final why = exports.whyNoBest;
+  if (why != null) {
+    return 'Best needs the GPU: $why. Fast takes the voice out of $what '
+        'in ${karaokeShortTime(fastSeconds)}.';
+  }
+  return 'Best takes the voice out more cleanly: '
+      '${karaokeShortTime(bestSeconds)} for $what. Fast: '
+      '${karaokeShortTime(fastSeconds)}, with a little more voice left.';
+}
+
+/// The voice removers an export without the voice still needs to
+/// download: Best's model when [remover] is Best, and Inst HQ 4 in any case
+/// (Fast, and Best's fallback when the GPU fails).
+List<(String, int)> karaokeRemoverDownloads(
+  KaraokeExports exports,
+  VoiceRemover remover,
+) => [
+  if (remover == VoiceRemover.best && !exports.bestReady)
+    ('the Best voice remover', exports.bestMegabytes),
+  if (!exports.separatorReady)
+    (
+      exports.offersBest ? 'the Fast voice remover' : 'the voice remover',
+      exports.separatorMegabytes,
+    ),
+];
+
+/// The licence lines of the voice removers in [downloads] (plan 11 D4).
+List<String> karaokeRemoverLicences(List<(String, int)> downloads) {
+  bool has(String name) => downloads.any((item) => item.$1 == name);
+  return [
+    if (has('the Best voice remover'))
+      "The Best voice remover is Unwa's Mel-Band RoFormer InstVoc Duality "
+          "V2, converted to ONNX and published in Ownsemble's "
+          'voice-remover-1 release; its author states no licence.',
+    if (has('the voice remover') || has('the Fast voice remover'))
+      '${has('the Fast voice remover') ? 'The Fast voice remover' : 'The voice remover'} '
+          'is the Inst HQ 4 model from Ultimate Vocal Remover, downloaded '
+          "from UVR's own repository.",
+  ];
+}
 
 enum _Both { first, second, both }
 
@@ -136,6 +208,7 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
   late _Both _voice;
   late bool _wholeLine;
   var _timing = KaraokeTiming.automatic;
+  var _remover = lastKaraokeRemover;
 
   @override
   void initState() {
@@ -206,8 +279,10 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
       wholeLine: _wholeLine,
       hearFirst: hearFirst,
       timing: _timing,
+      remover: _remover,
     );
     _lastChoice = choice;
+    lastKaraokeRemover = _remover;
     Navigator.of(context).pop(choice);
   }
 
@@ -236,20 +311,21 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
     // words an earlier fit found not to match).
     final hearFirst = !ready && widget.canHear && blocked == null;
     final withoutVoice = _voices.contains(KaraokeVoice.withoutVoice);
+    final remover = exports.removerNow(_remover);
     final videos = _shapes.length * _voices.length;
     final estimate =
         exports.estimateSeconds(
           seconds: seconds,
           videos: videos,
           withoutVoice: withoutVoice,
+          remover: remover,
         ) +
         (ready && plan.fitFirst
             ? karaokeFitSeconds(seconds, quick: source.quickFit)
             : 0);
     final downloads = [
       if (!exports.toolReady) ('the video maker', exports.toolMegabytes),
-      if (withoutVoice && !exports.separatorReady)
-        ('the voice remover', exports.separatorMegabytes),
+      if (withoutVoice) ...karaokeRemoverDownloads(exports, remover),
       if (withoutVoice && exports.gpuAddOnMissing)
         ('the GPU add-on', exports.gpuAddOnMegabytes),
       if (ready && plan.fitFirst && source.fitModelMegabytes > 0)
@@ -274,7 +350,7 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
             'made.',
       '${videos == 1 ? 'One video' : '$videos videos'}: '
           '${karaokeTimeText(estimate)}'
-          '${withoutVoice && exports.separateSeconds(seconds) * 2 > estimate ? ', most of it taking the voice out' : ''}.'
+          '${withoutVoice && exports.separateSeconds(seconds, remover: remover) * 2 > estimate ? ', most of it taking the voice out' : ''}.'
           '${widget.songStored ? '' : ' The song is saved first.'}',
       if (downloads.isNotEmpty)
         downloads.length == 1
@@ -288,9 +364,7 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
         'The video maker is ffmpeg with x264, libass, FreeType, FriBidi, '
             'HarfBuzz and zlib (GPL 2 or later; its source is published with '
             "it in Ownsemble's video-tools-1 release).",
-      if (downloads.any((item) => item.$1 == 'the voice remover'))
-        'The voice remover is the Inst HQ 4 model from Ultimate Vocal '
-            "Remover, downloaded from UVR's own repository.",
+      ...karaokeRemoverLicences(downloads),
       if (downloads.any((item) => item.$1 == 'the GPU add-on'))
         'The GPU add-on is ONNX Runtime (MIT) and DirectML (Microsoft): '
             'the voice comes out about ten times faster on the GPU; Hear '
@@ -380,6 +454,34 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
                   'karaoke-voice',
                 ),
               ),
+              if (withoutVoice && exports.offersBest) ...[
+                _row(
+                  'Voice remover',
+                  remover,
+                  [
+                    (VoiceRemover.best, 'Best', exports.whyNoBest == null),
+                    (VoiceRemover.fast, 'Fast', true),
+                  ],
+                  (pick) => _remover = pick,
+                  'karaoke-remover',
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    karaokeRemoverNote(
+                      exports,
+                      bestSeconds: exports.separateSeconds(
+                        seconds,
+                        remover: VoiceRemover.best,
+                      ),
+                      fastSeconds: exports.separateSeconds(seconds),
+                      what: 'this song',
+                    ),
+                    key: const ValueKey('karaoke-remover-says'),
+                    style: TextStyle(color: colors.dim2, fontSize: 13),
+                  ),
+                ),
+              ],
               if (offerTiming) ...[
                 _row(
                   'Timing',
@@ -582,6 +684,7 @@ KaraokeRequest? karaokeRequestFor({
     voices: choice.voices,
     cover: cover,
     wholeLine: choice.wholeLine,
+    remover: choice.remover,
     fitFirst: plan.fitFirst && fitter != null
         ? karaokeFitFirst(fitter, track, source)
         : null,

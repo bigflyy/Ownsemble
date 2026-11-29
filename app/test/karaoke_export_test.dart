@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/karaoke/instrumental_job.dart' show VoiceRemover;
 import 'package:ownsemble/karaoke/karaoke_audio.dart';
 import 'package:ownsemble/karaoke/karaoke_exporter.dart';
 import 'package:ownsemble/karaoke/karaoke_files.dart';
@@ -428,8 +429,11 @@ void main() {
         DownloadStop stop,
       )?
       downloadGpuAddOn,
+      bool bestOffered = false,
+      bool bestArrives = true,
     }) {
       starter = FfmpegStarter(plays);
+      var bestThere = false;
       return KaraokeExporter(
         toolReady: () => toolThere,
         downloadTool: (onProgress, stop) async {
@@ -468,10 +472,21 @@ void main() {
             : null,
         gpuAddOnMissing: gpuAddOnMissing,
         downloadGpuAddOn: downloadGpuAddOn,
+        bestOffered: () => bestOffered,
+        bestReady: () => bestThere,
+        downloadBest: (onProgress, stop) async {
+          calls.add('download best');
+          onProgress(1, 2);
+          bestThere = bestArrives;
+        },
         separate: withSeparator
             ? separate ??
-                  (audioPath, outPath, onProgress, stop) async {
-                    calls.add('separate');
+                  (audioPath, outPath, onProgress, stop, remover) async {
+                    calls.add(
+                      remover == VoiceRemover.best
+                          ? 'separate best'
+                          : 'separate',
+                    );
                     onProgress(0.5);
                     writeTone(outPath, 44100 * 2, peak: 1.4);
                   }
@@ -483,7 +498,9 @@ void main() {
       List<KaraokeShape> shapes = const [KaraokeShape.landscape],
       List<KaraokeVoice> voices = const [KaraokeVoice.withVoice],
       List<LyricLine> lines = _lines,
+      VoiceRemover remover = VoiceRemover.fast,
     }) => KaraokeRequest(
+      remover: remover,
       track: _track,
       key: '1_2',
       lines: lines,
@@ -699,6 +716,124 @@ void main() {
       expect(scratch.listSync(), isEmpty);
     });
 
+    // Plan 11 D1e: the Best voice remover (MelBand on the GPU).
+    test('Best asked and offered: its model is downloaded after Inst HQ 4 '
+        'and the voice comes out by it', () async {
+      separatorThere = false;
+      final stages = <String>[];
+      final ex = exporter(withSeparator: true, bestOffered: true);
+      ex.addListener(() {
+        final job = ex.job;
+        if (job != null) stages.add(karaokeStageText(job.stage));
+      });
+      final outcome = await ex.export(
+        request(
+          voices: const [KaraokeVoice.withoutVoice],
+          remover: VoiceRemover.best,
+        ),
+      );
+      expect(outcome, isA<KaraokeDone>());
+      expect(calls, [
+        'download separator',
+        'download best',
+        'audio',
+        'decode',
+        'separate best',
+      ]);
+      expect(
+        stages,
+        contains('downloading the Best voice remover, 50% of 0.0 MB'),
+      );
+    });
+
+    test('Best asked but not offered (no GPU): Fast, nothing more '
+        'downloaded', () async {
+      final ex = exporter(withSeparator: true);
+      final outcome = await ex.export(
+        request(
+          voices: const [KaraokeVoice.withoutVoice],
+          remover: VoiceRemover.best,
+        ),
+      );
+      expect(outcome, isA<KaraokeDone>());
+      expect(calls, ['audio', 'decode', 'separate']);
+    });
+
+    test('Fast asked while Best is offered: no Best download', () async {
+      final ex = exporter(withSeparator: true, bestOffered: true);
+      await ex.export(request(voices: const [KaraokeVoice.withoutVoice]));
+      expect(calls, ['audio', 'decode', 'separate']);
+    });
+
+    test('Best only with the voice taken out: a with-voice export never '
+        'downloads it', () async {
+      final ex = exporter(withSeparator: true, bestOffered: true);
+      await ex.export(request(remover: VoiceRemover.best));
+      expect(calls, ['audio', 'decode']);
+    });
+
+    test('Best that does not download: Fast makes the video instead '
+        '(review finding: a playlist must not fail song after song)', () async {
+      final ex = exporter(
+        withSeparator: true,
+        bestOffered: true,
+        bestArrives: false,
+      );
+      final outcome = await ex.export(
+        request(
+          voices: const [KaraokeVoice.withoutVoice],
+          remover: VoiceRemover.best,
+        ),
+      );
+      expect(outcome, isA<KaraokeDone>());
+      expect(calls, ['download best', 'audio', 'decode', 'separate']);
+    });
+
+    test('the GPU add-on comes before Best: when it fails, Best is not '
+        'offered any more and its 948 MB are not downloaded', () async {
+      var addOnFailed = false;
+      final ex = exporter(
+        withSeparator: true,
+        bestOffered: true,
+        gpuAddOnMissing: () => true,
+        downloadGpuAddOn: (onProgress, stop) async {
+          calls.add('download gpu');
+          addOnFailed = true;
+          throw StateError('network');
+        },
+      );
+      final outcome =
+          await KaraokeExporter(
+            toolReady: ex.toolReady,
+            downloadTool: ex.downloadTool,
+            ffmpegPath: ex.ffmpegPath,
+            audioOf: ex.audioOf,
+            routeKeyOf: ex.routeKeyOf,
+            decode: ex.decode,
+            background: ex.background,
+            measure: ex.measure,
+            scratchRoot: ex.scratchRoot,
+            outputFolder: ex.outputFolder,
+            startProcess: ex.startProcess,
+            separatorReady: ex.separatorReady,
+            downloadSeparator: ex.downloadSeparator,
+            gpuAddOnMissing: ex.gpuAddOnMissing,
+            downloadGpuAddOn: ex.downloadGpuAddOn,
+            // As main.dart: a failed add-on download takes the GPU away.
+            bestOffered: () => !addOnFailed,
+            bestReady: ex.bestReady,
+            downloadBest: ex.downloadBest,
+            separate: ex.separate,
+          ).export(
+            request(
+              voices: const [KaraokeVoice.withoutVoice],
+              remover: VoiceRemover.best,
+            ),
+          );
+      expect(outcome, isA<KaraokeDone>());
+      expect(calls, ['download gpu', 'audio', 'decode', 'separate']);
+    });
+
     test('the voice remover is downloaded first when missing', () async {
       separatorThere = false;
       final outcome = await exporter(withSeparator: true)
@@ -814,7 +949,7 @@ void main() {
       late KaraokeExporter ex;
       ex = exporter(
         withSeparator: true,
-        separate: (audioPath, outPath, onProgress, stop) async {
+        separate: (audioPath, outPath, onProgress, stop, remover) async {
           onProgress(0.2);
           await stop.future;
           // The helper ends its job at the next chunk.
@@ -842,7 +977,7 @@ void main() {
     test('a separation with no sound fails', () async {
       final ex = exporter(
         withSeparator: true,
-        separate: (audioPath, outPath, onProgress, stop) async =>
+        separate: (audioPath, outPath, onProgress, stop, remover) async =>
             File(outPath).writeAsBytesSync([]),
       );
       final outcome = await ex.export(

@@ -26,6 +26,7 @@ import '../lyrics/fit_model.dart' show DownloadStop, DownloadStopped;
 import '../lyrics/lyrics.dart';
 import '../lyrics/lyrics_fitter.dart' show FitAudioError;
 import '../lyrics/stt_worker.dart' show WorkerJobError;
+import 'instrumental_job.dart' show VoiceRemover;
 import 'karaoke_audio.dart';
 import 'karaoke_batch.dart';
 import 'karaoke_files.dart';
@@ -51,6 +52,7 @@ class KaraokeRequest {
     this.hearFirst,
     this.reread,
     this.batch,
+    this.remover = VoiceRemover.fast,
   });
 
   final Track track;
@@ -91,6 +93,10 @@ class KaraokeRequest {
   /// The playlist or album this song was exported with (plan 11 F2): its
   /// videos go into the batch's folder and the batch counts the outcome.
   final KaraokeBatch? batch;
+
+  /// Which model takes the voice out (plan 11 D1e). Best runs only on the
+  /// GPU: without it the export takes Fast.
+  final VoiceRemover remover;
 
   int get videos => shapes.length * voices.length;
 }
@@ -137,7 +143,7 @@ class KaraokeFitted {
 }
 
 /// What is being downloaded.
-enum KaraokePart { videoMaker, voiceRemover, gpuAddOn, fitModel }
+enum KaraokePart { videoMaker, voiceRemover, bestRemover, gpuAddOn, fitModel }
 
 /// How far an export is.
 sealed class KaraokeStage {
@@ -260,13 +266,16 @@ typedef KaraokeDecode = Future<void> Function(String audioPath, String outPath);
 
 /// Writes the song at [audioPath] without its voice to [outPath] (44.1 kHz
 /// stereo raw floats at the song's level: InstrumentalJob in the hear
-/// helper in the app). [onProgress] hears the share done; after [stop] it
-/// throws [KaraokeStopped] as soon as the helper has let go of the files.
+/// helper in the app), by the voice remover given (Best on the GPU; Fast,
+/// and Best's fallback when the GPU fails). [onProgress] hears the share
+/// done; after [stop] it throws [KaraokeStopped] as soon as the helper has
+/// let go of the files.
 typedef KaraokeSeparate = Future<void> Function(
   String audioPath,
   String outPath,
   void Function(double share) onProgress,
   KaraokeStop stop,
+  VoiceRemover remover,
 );
 
 /// Room an export needs on the drive for a song of [seconds]: the decoded
@@ -293,6 +302,9 @@ class KaraokeExporter extends ChangeNotifier {
     this.downloadSeparator,
     this.gpuAddOnMissing,
     this.downloadGpuAddOn,
+    this.bestOffered,
+    this.bestReady,
+    this.downloadBest,
     this.separate,
     this.startProcess,
     this.freeBytes,
@@ -365,7 +377,31 @@ class KaraokeExporter extends ChangeNotifier {
   )?
   downloadGpuAddOn;
 
+  /// Whether the Best voice remover can run now (it needs the GPU: the
+  /// switch on, no GPU failure in this run); null: never.
+  final bool Function()? bestOffered;
+
+  /// Whether Best's model is downloaded.
+  final bool Function()? bestReady;
+
+  /// Downloads Best's model (resumable, 948 MB).
+  final Future<void> Function(
+    void Function(int bytes, int total) onProgress,
+    DownloadStop stop,
+  )?
+  downloadBest;
+
   final KaraokeSeparate? separate;
+
+  /// The voice remover [request] gets now: Best only when asked and the
+  /// GPU can run it.
+  VoiceRemover removerFor(KaraokeRequest request) =>
+      request.remover == VoiceRemover.best &&
+          downloadBest != null &&
+          bestReady != null &&
+          (bestOffered?.call() ?? false)
+      ? VoiceRemover.best
+      : VoiceRemover.fast;
 
   /// Whether exports without the voice can be made.
   bool get canRemoveVoice =>
@@ -532,6 +568,42 @@ class KaraokeExporter extends ChangeNotifier {
           _downloadStop = null;
         }
       }
+      // Best's model (plan 11 D1e), after the GPU add-on: Best runs only
+      // on the GPU, so a failed add-on means Fast and no 948 MB download
+      // (review finding). Inst HQ 4 above stays the fallback for a GPU
+      // failure. The choice is made once here for the export.
+      var remover = withoutVoice ? removerFor(request) : VoiceRemover.fast;
+      if (remover == VoiceRemover.best && !bestReady!()) {
+        if (stop.stopped) throw const KaraokeStopped();
+        _move(
+          job,
+          const KaraokeDownloading(0, 0, part: KaraokePart.bestRemover),
+        );
+        final downloadStop = _downloadStop = DownloadStop();
+        try {
+          await downloadBest!(
+            (bytes, total) => _move(
+              job,
+              KaraokeDownloading(bytes, total, part: KaraokePart.bestRemover),
+            ),
+            downloadStop,
+          );
+        } on DownloadStopped {
+          rethrow;
+        } on Object catch (error) {
+          if (stop.stopped) throw const KaraokeStopped();
+          _log('karaoke best remover download failed ${error.runtimeType}');
+        } finally {
+          _downloadStop = null;
+        }
+        if (stop.stopped) throw const KaraokeStopped();
+        if (!bestReady!()) {
+          // Fast makes the video instead, so a playlist does not fail song
+          // after song on one broken download (review finding); the app
+          // stops offering Best until it restarts.
+          remover = VoiceRemover.fast;
+        }
+      }
       if (stop.stopped) throw const KaraokeStopped();
       phase = 'save';
       final free = freeBytes?.call();
@@ -668,6 +740,7 @@ class KaraokeExporter extends ChangeNotifier {
           inst,
           (share) => _move(job, KaraokeSeparating(share)),
           stop,
+          remover,
         );
         if (stop.stopped) throw const KaraokeStopped();
         final instFile = File(inst);
@@ -676,7 +749,8 @@ class KaraokeExporter extends ChangeNotifier {
         }
         final (instPeak, instGain) = await levelFloatFile(inst);
         _log(
-          'karaoke voice removed ${separateClock.elapsedMilliseconds} ms, '
+          'karaoke voice removed (${remover.name} asked) '
+          '${separateClock.elapsedMilliseconds} ms, '
           'peak ${instPeak.toStringAsFixed(2)}, '
           'gain ${instGain.toStringAsFixed(2)}',
         );
@@ -858,6 +932,7 @@ String karaokeStageText(KaraokeStage stage) => switch (stage) {
     'downloading ${switch (part) {
           KaraokePart.videoMaker => 'the video maker',
           KaraokePart.voiceRemover => 'the voice remover',
+          KaraokePart.bestRemover => 'the Best voice remover',
           KaraokePart.gpuAddOn => 'the GPU add-on',
           KaraokePart.fitModel => 'the fit model',
         }}, '
