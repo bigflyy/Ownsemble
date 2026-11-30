@@ -162,6 +162,10 @@ void main() {
         ..saveLyricsOffset('1_1', 'lrclib', 0)
         ..saveLyricsPick('1_1', null);
       await pumpScreen(tester, size);
+      // The smallest window's heading has no room for the moved time (B39):
+      // the line under the title says it, and "earlier" takes it back.
+      final tiny = size.width < 600;
+      String moved(String label) => tiny ? 'Timing' : label;
       // At 480 px the bar's Lyrics button is in More (B26).
       library.toggleLyrics();
       await settle(tester);
@@ -173,7 +177,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('lyrics-later')));
         await settle(tester);
       }
-      expect(offsetLabel(tester), '+1.5 s');
+      expect(offsetLabel(tester), moved('+1.5 s'), reason: '$size');
       expect(lit(tester, 0), isTrue, reason: '$size');
       expect(lit(tester, 1), isFalse);
       expect(
@@ -184,7 +188,7 @@ void main() {
       expect(store.lyricsOffsetOf('1_1', 'lrclib'), 1500);
       await tester.tap(find.byKey(const ValueKey('lyrics-earlier')));
       await settle(tester);
-      expect(offsetLabel(tester), '+1.0 s');
+      expect(offsetLabel(tester), moved('+1.0 s'));
       expect(store.lyricsOffsetOf('1_1', 'lrclib'), 1000);
 
       // The chooser's preview uses the moved time; NetEase has its own.
@@ -223,9 +227,16 @@ void main() {
       await pumpScreen(tester, size);
       await settle(tester);
       expect(library.view.kind, ViewKind.lyrics, reason: 'still open');
-      expect(offsetLabel(tester), '+1.0 s', reason: 'kept in a new run');
-      await tester.tap(find.byKey(const ValueKey('lyrics-offset')));
-      await settle(tester);
+      expect(offsetLabel(tester), moved('+1.0 s'), reason: 'kept in a new run');
+      if (tiny) {
+        for (var i = 0; i < 2; i++) {
+          await tester.tap(find.byKey(const ValueKey('lyrics-earlier')));
+          await settle(tester);
+        }
+      } else {
+        await tester.tap(find.byKey(const ValueKey('lyrics-offset')));
+        await settle(tester);
+      }
       expect(offsetLabel(tester), 'Timing');
       expect(store.lyricsOffsetOf('1_1', 'lrclib'), 0);
       expect(tester.takeException(), isNull, reason: '$size');

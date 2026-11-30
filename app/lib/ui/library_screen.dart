@@ -1500,6 +1500,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             LyricsTimingControl(
                               lyrics: widget.lyrics!,
                               compact: listWidth < lyricsHeadingWordsWidth,
+                              tiny: listWidth < karaokeHeadingMinWidth,
                             ),
                           // Lines / Words, for lyrics with word times (J6).
                           if (view.kind == ViewKind.lyrics &&

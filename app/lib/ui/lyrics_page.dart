@@ -435,6 +435,7 @@ class LyricsTimingControl extends StatelessWidget {
     super.key,
     required this.lyrics,
     this.compact = false,
+    this.tiny = false,
   });
 
   final LyricsController lyrics;
@@ -442,6 +443,10 @@ class LyricsTimingControl extends StatelessWidget {
   /// Icons only (the heading's rule): the middle word "Timing" goes; a
   /// moved time still shows, as it says how far the lines are moved.
   final bool compact;
+
+  /// The smallest window (B39): the moved time goes too, as the heading
+  /// has no room for it; the line under the title still says it.
+  final bool tiny;
 
   @override
   Widget build(BuildContext context) {
@@ -460,7 +465,7 @@ class LyricsTimingControl extends StatelessWidget {
               : () => lyrics.shiftShown(-lyricsOffsetStepMs),
           icon: const Icon(Icons.remove),
         ),
-        if (!compact || offset != 0)
+        if (!compact || (offset != 0 && !tiny))
           Tooltip(
             message: offset == 0
                 ? 'Move the lines when they come too early or too late'
