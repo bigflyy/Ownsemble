@@ -83,7 +83,12 @@ void main() {
     final keys = songKeys.split(',');
     expect(keys.length, 2, reason: 'pass OWNSEMBLE_KARAOKE=video,hear');
     final held = Platform.environment['OWNSEMBLE_GPU_HELD'];
-    final copy = Directory('$dataDir-${held == null ? 'gpubase' : 'gpufull'}');
+    // Hearing alone: a failed GPU export turns the GPU off for the whole
+    // app until it restarts, so step 2 after it never tries the GPU.
+    final hearOnly = Platform.environment['OWNSEMBLE_GPU_HEAR_ONLY'] == '1';
+    final copy = Directory(
+      '$dataDir-${held == null ? 'gpubase' : 'gpufull'}${hearOnly ? '-hear' : ''}',
+    );
     final out = Platform.environment['OWNSEMBLE_KARAOKE_OUT'] ?? '';
     expect(p.isWithin(copy.path, out), isTrue, reason: 'never Videos');
 
@@ -229,53 +234,56 @@ void main() {
     final results = <String, Object?>{'holder': holder};
 
     // 1. No voice, Best.
-    final videoSong = songOf(keys[0]);
-    say('1: ${videoSong.durationSec} s song, Landscape, No voice, Best');
-    await playAndShow(videoSong);
-    await tester.tap(find.byKey(const ValueKey('lyrics-karaoke')));
-    await waitUntil(
-      tester,
-      () => find.byKey(const ValueKey('karaoke-dialog')).evaluate().isNotEmpty,
-      what: 'the dialog',
-    );
-    await tester.pump(const Duration(milliseconds: 400));
-    for (final (row, word) in [
-      ('karaoke-shape', 'Landscape'),
-      ('karaoke-voice', 'No voice'),
-      ('karaoke-remover', 'Best'),
-      ('karaoke-fill', 'Word by word'),
-    ]) {
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(ValueKey(row)),
-          matching: find.text(word),
-        ),
+    if (!hearOnly) {
+      final videoSong = songOf(keys[0]);
+      say('1: ${videoSong.durationSec} s song, Landscape, No voice, Best');
+      await playAndShow(videoSong);
+      await tester.tap(find.byKey(const ValueKey('lyrics-karaoke')));
+      await waitUntil(
+        tester,
+        () =>
+            find.byKey(const ValueKey('karaoke-dialog')).evaluate().isNotEmpty,
+        what: 'the dialog',
       );
-      await tester.pump(const Duration(milliseconds: 200));
-    }
-    await tester.tap(find.byKey(const ValueKey('karaoke-export')));
-    await tester.pump(const Duration(milliseconds: 400));
-    final steps = <List<Object>>[];
-    final clock = Stopwatch()..start();
-    void note() {
-      final stage = exports.job?.stage;
-      final name = stage?.runtimeType.toString();
-      if (name != null && (steps.isEmpty || steps.last.first != name)) {
-        steps.add([name, clock.elapsedMilliseconds]);
+      await tester.pump(const Duration(milliseconds: 400));
+      for (final (row, word) in [
+        ('karaoke-shape', 'Landscape'),
+        ('karaoke-voice', 'No voice'),
+        ('karaoke-remover', 'Best'),
+        ('karaoke-fill', 'Word by word'),
+      ]) {
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(ValueKey(row)),
+            matching: find.text(word),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
       }
-    }
+      await tester.tap(find.byKey(const ValueKey('karaoke-export')));
+      await tester.pump(const Duration(milliseconds: 400));
+      final steps = <List<Object>>[];
+      final clock = Stopwatch()..start();
+      void note() {
+        final stage = exports.job?.stage;
+        final name = stage?.runtimeType.toString();
+        if (name != null && (steps.isEmpty || steps.last.first != name)) {
+          steps.add([name, clock.elapsedMilliseconds]);
+        }
+      }
 
-    exports.addListener(note);
-    final video = await watch(() => !exports.busy && exports.last != null);
-    exports.removeListener(note);
-    final outcome = exports.last!.outcome;
-    video['outcome'] = outcome.runtimeType.toString();
-    if (outcome is KaraokeFailed) video['message'] = outcome.message;
-    video['steps'] = steps;
-    video['perf'] = perfLines(RegExp('karaoke voice|instrumental'));
-    results['video'] = video;
-    say('  video: ${video['outcome']} in ${video['ms']} ms, steps $steps');
-    say('  ${video['helperGpuPeakMB']}, card ${video['cardUsedPeakMB']} MB');
+      exports.addListener(note);
+      final video = await watch(() => !exports.busy && exports.last != null);
+      exports.removeListener(note);
+      final outcome = exports.last!.outcome;
+      video['outcome'] = outcome.runtimeType.toString();
+      if (outcome is KaraokeFailed) video['message'] = outcome.message;
+      video['steps'] = steps;
+      video['perf'] = perfLines(RegExp('karaoke voice|instrumental'));
+      results['video'] = video;
+      say('  video: ${video['outcome']} in ${video['ms']} ms, steps $steps');
+      say('  ${video['helperGpuPeakMB']}, card ${video['cardUsedPeakMB']} MB');
+    }
 
     // 2. Hear the words.
     final hearSong = songOf(keys[1]);
