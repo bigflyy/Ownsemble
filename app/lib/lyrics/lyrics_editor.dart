@@ -32,8 +32,19 @@ class EditLine {
 
   bool get isBreak => text.trim().isEmpty;
 
+  /// The word times as they light: one per word of [text], null for a
+  /// word without a time; null when the line has none (or they do not
+  /// count the same words).
+  List<WordTime?>? get timedWords =>
+      LyricLine(text, startMs: startMs, words: words).words;
+
   EditLine withText(String value) =>
       EditLine(id, value, startMs, value == text ? words : null);
+
+  /// This line with [value] as its word times, its start kept.
+  EditLine withWords(List<WordTime?>? value) =>
+      EditLine(id, text, startMs, value);
+
   EditLine withStart(int? value) => EditLine(
     id,
     text,
@@ -58,6 +69,14 @@ const editNudgeMs = 100;
 
 /// R in Tap to time plays from this far back.
 const tapReplayMs = 3000;
+
+/// Moved by hand, a word stays at least this far after the word before it
+/// and before the word after it, so the words keep their order (J7).
+const wordGapMs = 20;
+
+/// A word given a time when it had none, with no timed word after it,
+/// lasts this long.
+const wordDefaultMs = 300;
 
 /// Lines from "Edit as text" and how many kept a time.
 typedef TextLines = ({
@@ -105,6 +124,7 @@ class LyricsEditor extends ChangeNotifier {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i].text != b[i].text || a[i].startMs != b[i].startMs) return false;
+      if (!listEquals(a[i].timedWords, b[i].timedWords)) return false;
     }
     return true;
   }
@@ -117,6 +137,7 @@ class LyricsEditor extends ChangeNotifier {
     _typingId = typing;
     _redo.clear();
     _lines = next;
+    _settleWords();
     notifyListeners();
   }
 
@@ -125,6 +146,8 @@ class LyricsEditor extends ChangeNotifier {
     _redo.add(_lines);
     _lines = _undo.removeLast();
     _typingId = null;
+    _lastTapped = null;
+    _settleWords();
     notifyListeners();
   }
 
@@ -133,6 +156,8 @@ class LyricsEditor extends ChangeNotifier {
     _undo.add(_lines);
     _lines = _redo.removeLast();
     _typingId = null;
+    _lastTapped = null;
+    _settleWords();
     notifyListeners();
   }
 
@@ -245,6 +270,7 @@ class LyricsEditor extends ChangeNotifier {
   /// without a time when that comes earlier.
   void startTapping(int positionMs) {
     _tapping = true;
+    _tappingWords = false;
     _typingId = null;
     var next = _lines.indexWhere(
       (line) => line.startMs == null || line.startMs! > positionMs,
@@ -257,11 +283,18 @@ class LyricsEditor extends ChangeNotifier {
   void stopTapping() {
     if (!_tapping) return;
     _tapping = false;
+    _tappingWords = false;
+    _lastTapped = null;
     notifyListeners();
   }
 
   /// The row [nextTap] starts at [positionMs] (Space); the next row is up.
+  /// In Tap the words, the word [nextWord] of the open row starts then.
   void tap(int positionMs) {
+    if (_tappingWords) {
+      _tapWord(positionMs);
+      return;
+    }
     if (!_tapping || _nextTap >= _lines.length) return;
     final line = _lines[_nextTap];
     _tapped.add(line.id);
@@ -274,14 +307,24 @@ class LyricsEditor extends ChangeNotifier {
   }
 
   /// Back a row (Left): that row is up again; its time stays until tapped.
+  /// In Tap the words, back a word (into the timed row above).
   void tapBack() {
+    if (_tappingWords) {
+      _wordBack();
+      return;
+    }
     if (!_tapping || _nextTap == 0) return;
     _nextTap--;
     notifyListeners();
   }
 
-  /// Skips the row up (Down): it keeps its time.
+  /// Skips the row up (Down): it keeps its time. In Tap the words, skips
+  /// a word.
   void tapSkip() {
+    if (_tappingWords) {
+      _wordSkip();
+      return;
+    }
     if (!_tapping || _nextTap >= _lines.length) return;
     _nextTap++;
     notifyListeners();
@@ -291,6 +334,316 @@ class LyricsEditor extends ChangeNotifier {
   void tapFrom(int index) {
     if (!_tapping) return;
     _nextTap = index.clamp(0, _lines.length);
+    notifyListeners();
+  }
+
+  // A line's words (plan 10 J7, user 2026-11-30): every time feature of a
+  // line, on one word of the row opened.
+
+  int? _wordsId;
+  int _pickedWord = 0;
+  bool _tappingWords = false;
+  int _nextWord = 0;
+  final _wordsTapped = <(int, int)>{};
+
+  /// The word (row id, word) the last tap of this run timed: a tap on the
+  /// word after it ends it (tapped in a row, each word lasts until the next).
+  (int, int)? _lastTapped;
+
+  /// After a change: an open row that lost its words (deleted, its text
+  /// changed, every time removed, undone) closes, and Tap the words with it,
+  /// so Space and the text fields are not left held by a strip that is gone.
+  void _settleWords() {
+    if (_wordsId == null || wordsOpen >= 0) return;
+    _wordsId = null;
+    if (_tappingWords) {
+      _tapping = false;
+      _tappingWords = false;
+      _lastTapped = null;
+    }
+  }
+
+  /// Whether row [index] has word times to fix (rows without get them from
+  /// a fit or hearing first).
+  bool canTimeWords(int index) =>
+      index >= 0 && index < _lines.length && _lines[index].timedWords != null;
+
+  /// The row whose words are open, -1 for none (also once its words are
+  /// gone: a changed text, every time removed).
+  int get wordsOpen {
+    final id = _wordsId;
+    if (id == null) return -1;
+    final index = indexOf(id);
+    return canTimeWords(index) ? index : -1;
+  }
+
+  /// The word picked in the open row: the one the buttons move.
+  int get pickedWord => _pickedWord;
+
+  /// Opens row [index]'s words with word [picked] picked; another open row
+  /// closes. Rows without word times do not open.
+  void openWords(int index, {int picked = 0}) {
+    if (!canTimeWords(index)) return;
+    _wordsId = _lines[index].id;
+    _pickedWord = picked.clamp(0, _lines[index].timedWords!.length - 1);
+    // Tapping goes on from the picked word of the row opened.
+    if (_tappingWords) {
+      _nextWord = _pickedWord;
+      _lastTapped = null;
+    }
+    notifyListeners();
+  }
+
+  /// Closes the open row's words (and Tap the words with them).
+  void closeWords() {
+    if (_wordsId == null) return;
+    if (_tappingWords) {
+      _tapping = false;
+      _tappingWords = false;
+    }
+    _wordsId = null;
+    notifyListeners();
+  }
+
+  void pickWord(int word) {
+    final open = wordsOpen;
+    if (open < 0) return;
+    _pickedWord = word.clamp(0, _lines[open].timedWords!.length - 1);
+    notifyListeners();
+  }
+
+  /// Word [word] of row [index] starts at [ms]: only that word moves (user:
+  /// "Only that word moves"), kept after the word before it and before the
+  /// word after it; the word before ends where it starts when they would
+  /// overlap; its own end stays unless the start passes it. The first
+  /// timed word's start is the line's start. With [push] (Tap the words)
+  /// later words it passes move after it instead, as they are about to be
+  /// tapped. With [joinBefore] (the word before was just tapped) the word
+  /// before lasts until this one starts.
+  void setWordStart(
+    int index,
+    int word,
+    int ms, {
+    bool push = false,
+    bool joinBefore = false,
+  }) {
+    if (!canTimeWords(index)) return;
+    final line = _lines[index];
+    final words = [...line.timedWords!];
+    if (word < 0 || word >= words.length) return;
+    final old = words[word];
+    int? timedBefore() {
+      for (var i = word - 1; i >= 0; i--) {
+        if (words[i] != null) return i;
+      }
+      return null;
+    }
+
+    int? timedAfter() {
+      for (var i = word + 1; i < words.length; i++) {
+        if (words[i] != null) return i;
+      }
+      return null;
+    }
+
+    final prev = timedBefore();
+    final lower = prev == null ? 0 : words[prev]!.startMs + wordGapMs;
+    int start = math.max(lower, ms);
+    if (push) {
+      var floor = start;
+      for (var i = word + 1; i < words.length; i++) {
+        final later = words[i];
+        if (later == null) continue;
+        if (later.startMs >= floor + wordGapMs) break;
+        final moved = floor + wordGapMs;
+        words[i] = WordTime(moved, math.max(later.endMs, moved + wordGapMs));
+        floor = moved;
+      }
+    } else {
+      // No room between its neighbours (or before the next one at 0).
+      final room = _roomOf(words, word);
+      if (room == null) return;
+      start = start.clamp(room.lower, room.upper);
+    }
+    final next = timedAfter();
+    final nextStart = next == null ? null : words[next]!.startMs;
+    int end = old == null
+        ? nextStart ?? start + wordDefaultMs
+        : old.endMs > start
+        ? old.endMs
+        : start + math.max(old.endMs - old.startMs, wordGapMs);
+    if (nextStart != null && end > nextStart) end = nextStart;
+    if (end <= start) end = start + wordGapMs;
+    words[word] = WordTime(start, end);
+    if (prev != null && (joinBefore || words[prev]!.endMs > start)) {
+      words[prev] = WordTime(words[prev]!.startMs, start);
+    }
+    final first = words.indexWhere((time) => time != null);
+    final startMs = first == word ? start : line.startMs;
+    _apply([..._lines]..[index] = EditLine(line.id, line.text, startMs, words));
+  }
+
+  /// Moves word [word] of row [index] by [deltaMs]; a word without a time
+  /// stays.
+  void nudgeWord(int index, int word, int deltaMs) {
+    if (!canTimeWords(index)) return;
+    final words = _lines[index].timedWords!;
+    if (word < 0 || word >= words.length) return;
+    final time = words[word];
+    if (time == null) return;
+    // Kept between its neighbours; with no room the way it was sent it
+    // stays (later never makes it earlier, nor earlier later).
+    final room = _roomOf(words, word);
+    if (room == null) return;
+    final start = (time.startMs + deltaMs).clamp(room.lower, room.upper);
+    if (deltaMs > 0 ? start <= time.startMs : start >= time.startMs) return;
+    setWordStart(index, word, start);
+  }
+
+  /// Where word [word] may start when moved by hand: at least [wordGapMs]
+  /// after the timed word before it (or at 0) and before the timed word
+  /// after it; null when there is no room.
+  static ({int lower, int upper})? _roomOf(List<WordTime?> words, int word) {
+    var lower = 0;
+    for (var i = word - 1; i >= 0; i--) {
+      if (words[i] case final time?) {
+        lower = time.startMs + wordGapMs;
+        break;
+      }
+    }
+    var upper = 1 << 31;
+    for (var i = word + 1; i < words.length; i++) {
+      if (words[i] case final time?) {
+        upper = time.startMs - wordGapMs;
+        break;
+      }
+    }
+    return upper < lower ? null : (lower: lower, upper: upper);
+  }
+
+  /// Takes word [word]'s time away: it lights with the word before it; with
+  /// no word time left the whole line lights at once.
+  void clearWordTime(int index, int word) {
+    if (!canTimeWords(index)) return;
+    final words = [..._lines[index].timedWords!];
+    if (word < 0 || word >= words.length || words[word] == null) return;
+    words[word] = null;
+    final kept = words.any((time) => time != null) ? words : null;
+    _apply([..._lines]..[index] = _lines[index].withWords(kept));
+  }
+
+  // Tap the words.
+
+  /// Whether Space times words (true) or lines; [tapping] is on for both.
+  bool get tappingWords => _tappingWords;
+
+  /// The word of the open row the next tap times; its word count once the
+  /// last word of the last row with word times is tapped.
+  int get nextWord => _nextWord;
+
+  /// Whether Tap the words is past the last word of the last timed row.
+  bool get wordsDone {
+    final open = wordsOpen;
+    return open < 0 || _nextWord >= _lines[open].timedWords!.length;
+  }
+
+  /// Whether word [word] of row [id] got its time from a tap.
+  bool wordTapped(int id, int word) => _wordsTapped.contains((id, word));
+
+  /// Starts Tap the words in the open row, from the picked word.
+  void startTappingWords() {
+    if (wordsOpen < 0) return;
+    _tapping = true;
+    _tappingWords = true;
+    _typingId = null;
+    _nextWord = _pickedWord;
+    _lastTapped = null;
+    notifyListeners();
+  }
+
+  /// Makes word [word] of the open row the next to tap (a click on it).
+  void tapWordFrom(int word) {
+    final open = wordsOpen;
+    if (!_tappingWords || open < 0) return;
+    final count = _lines[open].timedWords!.length;
+    _nextWord = word.clamp(0, count);
+    _pickedWord = math.min(_nextWord, count - 1);
+    notifyListeners();
+  }
+
+  /// The first row after [index] with word times, -1 for none.
+  int _timedRowAfter(int index) {
+    for (var i = index + 1; i < _lines.length; i++) {
+      if (canTimeWords(i)) return i;
+    }
+    return -1;
+  }
+
+  /// The last row before [index] with word times, -1 for none.
+  int _timedRowBefore(int index) {
+    for (var i = index - 1; i >= 0; i--) {
+      if (canTimeWords(i)) return i;
+    }
+    return -1;
+  }
+
+  /// The next word up: after the open row's last word, the first word of
+  /// the next row with word times (it opens); with none, past the end.
+  void _wordForward() {
+    final open = wordsOpen;
+    final count = _lines[open].timedWords!.length;
+    if (_nextWord < count - 1) {
+      _nextWord++;
+    } else {
+      final next = _timedRowAfter(open);
+      if (next < 0) {
+        _nextWord = count;
+      } else {
+        _wordsId = _lines[next].id;
+        _nextWord = 0;
+      }
+    }
+    final now = wordsOpen;
+    _pickedWord = math.min(_nextWord, _lines[now].timedWords!.length - 1);
+  }
+
+  void _tapWord(int positionMs) {
+    final open = wordsOpen;
+    if (open < 0 || wordsDone) return;
+    final word = _nextWord;
+    final id = _lines[open].id;
+    final afterTapped = word > 0 && _lastTapped == (id, word - 1);
+    _wordsTapped.add((id, word));
+    _lastTapped = (id, word);
+    _wordForward();
+    if (_lines[open].timedWords![word]?.startMs == positionMs && !afterTapped) {
+      notifyListeners();
+      return;
+    }
+    setWordStart(open, word, positionMs, push: true, joinBefore: afterTapped);
+    // setWordStart notifies only on a change.
+    notifyListeners();
+  }
+
+  void _wordBack() {
+    final open = wordsOpen;
+    if (open < 0) return;
+    if (_nextWord > 0) {
+      _nextWord--;
+    } else {
+      final before = _timedRowBefore(open);
+      if (before < 0) return;
+      _wordsId = _lines[before].id;
+      _nextWord = _lines[before].timedWords!.length - 1;
+    }
+    _pickedWord = _nextWord;
+    notifyListeners();
+  }
+
+  void _wordSkip() {
+    if (wordsOpen < 0 || wordsDone) return;
+    _lastTapped = null;
+    _wordForward();
     notifyListeners();
   }
 

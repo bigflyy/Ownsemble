@@ -19,7 +19,8 @@ import '../lyrics/lyrics.dart';
 import '../lyrics/lyrics_edit.dart';
 import '../lyrics/lyrics_editor.dart';
 import '../lyrics/lyrics_sources.dart' show lyricsSourceLabel;
-import 'lyrics_page.dart' show lyricsLeadMs, lyricsNarrowWidth;
+import 'lyrics_page.dart'
+    show lyricsLeadMs, lyricsNarrowWidth, lyricsWordLeadMs;
 import 'theme.dart';
 
 /// Below this width of the place the editor's heading buttons are icons.
@@ -33,6 +34,14 @@ const tapKeys = <(String key, String words)>[
   ('Space', 'line starts now'),
   ('←', 'back a line'),
   ('↓', 'skip a line'),
+  ('R', 'play 3 s back'),
+];
+
+/// The keys of Tap the words (plan 10 J7), as its bar shows them.
+const tapWordKeys = <(String key, String words)>[
+  ('Space', 'word starts now'),
+  ('←', 'back a word'),
+  ('↓', 'skip a word'),
   ('R', 'play 3 s back'),
 ];
 
@@ -340,6 +349,15 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
   /// The line sung now (as the saved edit would light it), -1 for none.
   int _sung = -1;
 
+  /// The word of that line sung now, -1 for none (marked in an open
+  /// line's words).
+  int _sungWord = -1;
+
+  /// The open line's words, scrolled into view when another line opens
+  /// (from its menu, or Tap the words going on to the next line).
+  final _wordsKey = GlobalKey();
+  int? _wordsShownId;
+
   /// The edit as it would show, made again when the rows change.
   Lyrics? _shown;
 
@@ -382,6 +400,24 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
 
   void _changed() {
     _shown = null;
+    final open = _editor.wordsOpen;
+    final openId = open < 0 ? null : _editor.lines[open].id;
+    if (openId != _wordsShownId) {
+      _wordsShownId = openId;
+      if (openId != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final context = _wordsKey.currentContext;
+          if (!mounted || context == null) return;
+          unawaited(
+            Scrollable.ensureVisible(
+              context,
+              duration: const Duration(milliseconds: 200),
+              alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            ),
+          );
+        });
+      }
+    }
     // Rows gone (deleted, joined, undone) drop their fields.
     final ids = {for (final line in _editor.lines) line.id};
     for (final id in [..._fields.keys]) {
@@ -403,7 +439,15 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
 
   void _follow(Duration at) {
     final line = _sungAt(at);
-    if (line != _sung) setState(() => _sung = line);
+    final word = line < 0 || line != _editor.wordsOpen
+        ? -1
+        : _shown!.wordAt(line, at.inMilliseconds + lyricsWordLeadMs);
+    if (line != _sung || word != _sungWord) {
+      setState(() {
+        _sung = line;
+        _sungWord = word;
+      });
+    }
   }
 
   TextEditingController _fieldOf(EditLine line) {
@@ -539,7 +583,11 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
                 )
               : _caption(
                   context,
-                  editor.tapping
+                  editor.tappingWords
+                      ? 'Tap the words: press Space the moment the marked word '
+                            "starts. After a line's last word the next line with "
+                            'word times follows.'
+                      : editor.tapping
                       ? 'Tap to time: press Space the moment the marked line '
                             'starts. Empty lines get a time too: there the '
                             'music plays without words.'
@@ -572,6 +620,14 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
                       ),
                     ),
                   )
+                : index == editor.wordsOpen
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _row(context, colors, index, narrow, playing),
+                      _words(context, colors, index, narrow, playing),
+                    ],
+                  )
                 : _row(context, colors, index, narrow, playing),
           ),
         ),
@@ -590,7 +646,8 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
     final editor = _editor;
     final line = editor.lines[index];
     final note = editor.noteOf(index);
-    final up = editor.tapping && index == editor.nextTap;
+    final up =
+        editor.tapping && !editor.tappingWords && index == editor.nextTap;
     final sung = index == _sung;
     final tapped = editor.tapped(line.id);
     final noteText = switch (note) {
@@ -652,9 +709,9 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
                 alignment: Alignment.centerRight,
               ),
               onPressed: line.startMs == null || !playing
-                  ? (editor.tapping ? () => editor.tapFrom(index) : null)
+                  ? (editor.tapping ? () => _tapFrom(index) : null)
                   : () {
-                      if (editor.tapping) editor.tapFrom(index);
+                      if (editor.tapping) _tapFrom(index);
                       unawaited(
                         widget.seek(Duration(milliseconds: line.startMs!)),
                       );
@@ -746,6 +803,22 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
                 ),
                 const PopupMenuDivider(),
               ],
+              // A line's words (J7): only lines with word times; others
+              // get them from a fit or hearing first.
+              PopupMenuItem<void>(
+                key: const ValueKey('lyrics-edit-words'),
+                enabled: editor.canTimeWords(index),
+                onTap: () => editor.wordsOpen == index
+                    ? editor.closeWords()
+                    : editor.openWords(index),
+                child: Text(
+                  editor.wordsOpen == index
+                      ? 'Close the words'
+                      : editor.canTimeWords(index)
+                      ? 'Time the words'
+                      : 'Time the words (no word times yet)',
+                ),
+              ),
               PopupMenuItem<void>(
                 key: const ValueKey('lyrics-edit-insert-above'),
                 onTap: () {
@@ -791,6 +864,236 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  /// A click on row [index]'s time while tapping: lines go on from that
+  /// row; words go on from its first word (when it has word times).
+  void _tapFrom(int index) {
+    final editor = _editor;
+    if (!editor.tappingWords) {
+      editor.tapFrom(index);
+      return;
+    }
+    if (!editor.canTimeWords(index)) return;
+    editor
+      ..openWords(index)
+      ..tapWordFrom(0);
+  }
+
+  /// The open row's words (plan 10 J7, user 2026-11-30: every time feature
+  /// of a line, on one word): each word with its time, a click picks it
+  /// and plays from there; under them the picked word's -0.1 s, +0.1 s,
+  /// Starts now, Remove its time, Tap the words and Close.
+  Widget _words(
+    BuildContext context,
+    OwnColors colors,
+    int index,
+    bool narrow,
+    bool playing,
+  ) {
+    final editor = _editor;
+    final line = editor.lines[index];
+    final texts = lineWords(line.text);
+    final times = line.timedWords!;
+    final picked = editor.pickedWord.clamp(0, times.length - 1);
+    final time = times[picked];
+    final sungWord = index == _sung ? _sungWord : -1;
+    final up = editor.tappingWords && !editor.wordsDone ? editor.nextWord : -1;
+    final small = IconButton.styleFrom(
+      minimumSize: const Size(36, 36),
+      fixedSize: const Size(36, 36),
+      padding: EdgeInsets.zero,
+    );
+    final pickedText = texts[picked];
+    return KeyedSubtree(
+      key: _wordsKey,
+      child: Container(
+        key: ValueKey('lyrics-edit-words-$index'),
+        margin: EdgeInsets.fromLTRB(narrow ? 8 : 90, 2, 8, 10),
+        padding: const EdgeInsets.fromLTRB(10, 10, 6, 6),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          border: Border.all(color: colors.line),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (var i = 0; i < times.length; i++)
+                  _wordChip(
+                    context,
+                    colors,
+                    index: i,
+                    text: texts[i],
+                    time: times[i],
+                    picked: i == picked,
+                    sung: i == sungWord,
+                    up: i == up,
+                    tapped: editor.wordTapped(line.id, i),
+                    onTap: () {
+                      if (editor.tappingWords) {
+                        editor.tapWordFrom(i);
+                      } else {
+                        editor.pickWord(i);
+                      }
+                      final start = times[i]?.startMs;
+                      if (playing && start != null) {
+                        unawaited(widget.seek(Duration(milliseconds: start)));
+                      }
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 2,
+              runSpacing: 2,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Text(
+                    time == null
+                        ? '"$pickedText": no time, lit with the word before'
+                        : '"$pickedText" starts at ${editTimeText(time.startMs)}',
+                    key: const ValueKey('lyrics-edit-word-picked'),
+                    style: TextStyle(color: colors.dim, fontSize: 13),
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('lyrics-edit-word-earlier'),
+                  style: small,
+                  tooltip: 'Earlier by 0.1 s',
+                  onPressed: time == null
+                      ? null
+                      : () => editor.nudgeWord(index, picked, -editNudgeMs),
+                  icon: const Icon(Icons.remove, size: 18),
+                ),
+                IconButton(
+                  key: const ValueKey('lyrics-edit-word-later'),
+                  style: small,
+                  tooltip: 'Later by 0.1 s',
+                  onPressed: time == null
+                      ? null
+                      : () => editor.nudgeWord(index, picked, editNudgeMs),
+                  icon: const Icon(Icons.add, size: 18),
+                ),
+                IconButton(
+                  key: const ValueKey('lyrics-edit-word-now'),
+                  style: small,
+                  tooltip: 'Starts now',
+                  onPressed: playing
+                      ? () => editor.setWordStart(index, picked, _positionMs)
+                      : null,
+                  icon: const Icon(Icons.my_location, size: 18),
+                ),
+                IconButton(
+                  key: const ValueKey('lyrics-edit-word-clear'),
+                  style: small,
+                  tooltip: 'Remove its time (it lights with the word before)',
+                  onPressed: time == null
+                      ? null
+                      : () => editor.clearWordTime(index, picked),
+                  icon: const Icon(Icons.timer_off_outlined, size: 18),
+                ),
+                const SizedBox(width: 4),
+                narrow
+                    ? IconButton(
+                        key: const ValueKey('lyrics-edit-word-tap'),
+                        style: small,
+                        tooltip: 'Tap the words',
+                        isSelected: editor.tappingWords,
+                        onPressed: () => editor.tappingWords
+                            ? editor.stopTapping()
+                            : editor.startTappingWords(),
+                        icon: const Icon(Icons.touch_app_outlined, size: 18),
+                      )
+                    : FilterChip(
+                        key: const ValueKey('lyrics-edit-word-tap'),
+                        label: const Text('Tap the words'),
+                        selected: editor.tappingWords,
+                        onSelected: (on) => on
+                            ? editor.startTappingWords()
+                            : editor.stopTapping(),
+                      ),
+                IconButton(
+                  key: const ValueKey('lyrics-edit-words-close'),
+                  style: small,
+                  tooltip: 'Close the words',
+                  onPressed: editor.closeWords,
+                  icon: const Icon(Icons.close, size: 18),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// One word of an open line: the word, its start under it ("next" when
+  /// it is the next to tap); the picked word framed, the word sung now in
+  /// the accent colour, a tapped time in the accent colour.
+  Widget _wordChip(
+    BuildContext context,
+    OwnColors colors, {
+    required int index,
+    required String text,
+    required WordTime? time,
+    required bool picked,
+    required bool sung,
+    required bool up,
+    required bool tapped,
+    required VoidCallback onTap,
+  }) {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(8),
+      side: BorderSide(
+        color: picked || up ? colors.accent : colors.line,
+        width: picked || up ? 1.5 : 1,
+      ),
+    );
+    return Material(
+      color: picked ? colors.accentBg : Colors.transparent,
+      shape: shape,
+      child: InkWell(
+        key: ValueKey('lyrics-edit-word-$index'),
+        customBorder: shape,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                text,
+                style: TextStyle(
+                  color: sung ? colors.accent : colors.text,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                up
+                    ? 'next'
+                    : time == null
+                    ? '--'
+                    : editTimeText(time.startMs),
+                style: TextStyle(
+                  color: tapped || up ? colors.accent : colors.dim,
+                  fontSize: 12,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -868,7 +1171,11 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
               FilledButton.icon(
                 key: const ValueKey('lyrics-edit-tap-now'),
                 style: FilledButton.styleFrom(minimumSize: const Size(120, 52)),
-                onPressed: playing && _editor.nextTap < _editor.lines.length
+                onPressed:
+                    playing &&
+                        (_editor.tappingWords
+                            ? !_editor.wordsDone
+                            : _editor.nextTap < _editor.lines.length)
                     ? () => _editor.tap(_positionMs)
                     : null,
                 icon: const Icon(Icons.touch_app),
@@ -883,7 +1190,13 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
             ],
           ),
           const SizedBox(height: 10),
-          if (_editor.nextTap >= _editor.lines.length)
+          if (_editor.tappingWords ? _editor.wordsDone : false)
+            _caption(
+              context,
+              'Every word is tapped. Done? Switch Tap to time off.',
+            )
+          else if (!_editor.tappingWords &&
+              _editor.nextTap >= _editor.lines.length)
             _caption(
               context,
               'Every line is timed. Done? Switch Tap to time off.',
@@ -893,7 +1206,8 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
               spacing: 14,
               runSpacing: 6,
               children: [
-                for (final (key, words) in tapKeys)
+                for (final (key, words)
+                    in _editor.tappingWords ? tapWordKeys : tapKeys)
                   _keyHint(context, key, words),
               ],
             ),

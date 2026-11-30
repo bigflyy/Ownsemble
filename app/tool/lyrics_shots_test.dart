@@ -387,6 +387,7 @@ void main() {
     if (asked) store.saveHearLanguage('1_1', 'en');
     const wordSteps = {
       'words',
+      'wordsedit',
       'wordslines',
       'wordslong',
       'karaoke',
@@ -617,7 +618,7 @@ void main() {
         Duration(
           milliseconds: switch (step) {
             'long' => 16500,
-            'words' || 'wordslines' => 47500,
+            'words' || 'wordslines' || 'wordsedit' => 47500,
             'wordslong' => 19400,
             _ => 46500,
           },
@@ -951,6 +952,19 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.f1);
         await settle();
       }
+      if (step == 'wordsedit') {
+        // J7: the sung line's words open in the editor, one picked.
+        await tester.tap(find.byKey(const ValueKey('lyrics-edit')));
+        await settle();
+        await tester.pump(const Duration(milliseconds: 600));
+        await settle();
+        await tester.tap(find.byKey(const ValueKey('lyrics-edit-menu-6')));
+        await settle();
+        await tester.tap(find.byKey(const ValueKey('lyrics-edit-words')));
+        await settle();
+        await tester.tap(find.byKey(const ValueKey('lyrics-edit-word-2')));
+        await settle();
+      }
       if (step == 'editrow') {
         await tester.tap(find.byKey(const ValueKey('lyrics-choose')));
         await settle();
@@ -1082,6 +1096,9 @@ void main() {
     ('editkeys', true, const Size(1440, 900)),
     ('editkeys', false, const Size(480, 800)),
     ('none', false, const Size(760, 900)),
+    ('wordsedit', true, const Size(1440, 900)),
+    ('wordsedit', false, const Size(760, 900)),
+    ('wordsedit', false, const Size(480, 800)),
     ('words', true, const Size(1440, 900)),
     ('words', false, const Size(1440, 900)),
     ('words', true, const Size(760, 900)),

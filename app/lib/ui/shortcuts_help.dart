@@ -24,10 +24,7 @@ const shortcuts = <(String keys, String action)>[
   ('Ctrl + click a song', 'Pick it or unpick it; then a click picks too'),
   ('Shift + click a song', 'Pick the songs from the last clicked one'),
   ('Ctrl + A', 'Pick every song shown'),
-  (
-    'Esc',
-    'End the jump, stop picking, clear the search, leave the search box',
-  ),
+  ('Esc', 'End the jump, stop picking, clear the search, leave the search box'),
   ('F1 or Ctrl + /', 'This list'),
 ];
 
@@ -42,6 +39,8 @@ const editorShortcuts = <(String keys, String action)>[
   ('Space in Tap to time', 'The marked line starts now'),
   ('Left, Down in Tap to time', 'Back a line, skip a line'),
   ('R in Tap to time', 'Play 3 seconds back'),
+  ('Space in Tap the words', 'The marked word starts now'),
+  ('Left, Down in Tap the words', 'Back a word, skip a word'),
 ];
 
 /// Shows the list of keyboard shortcuts; opened in the lyrics editor
