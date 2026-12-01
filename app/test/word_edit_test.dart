@@ -3,7 +3,8 @@
 // feature a line has works on one word (-0.1 s, +0.1 s, Starts now, Remove
 // its time, Tap the words, undo); moving a word moves only that word, the
 // word before is cut where they would overlap, and the first word's start
-// is the line's start. Only lines that have word times can be opened.
+// is the line's start. Every line with a start opens (J7b, user
+// 2026-12-01): words without a time show none until one is given.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/lyrics/lyrics.dart';
@@ -33,14 +34,15 @@ void main() {
   List<WordTime?> wordsOf(LyricsEditor editor, int line) =>
       editor.result[line].words!;
 
-  test('only lines with word times open; one line at a time', () {
+  test('every line with a start opens, word times or not; one at a time', () {
     final editor = LyricsEditor(start());
     expect(
       [for (var i = 0; i < 4; i++) editor.canTimeWords(i)],
-      [true, true, false, true],
+      [true, true, true, true],
     );
     editor.openWords(2);
-    expect(editor.wordsOpen, -1);
+    expect(editor.wordsOpen, 2);
+    expect(editor.wordTimesOf(2), [null, null, null, null]);
     editor.openWords(1);
     expect(editor.wordsOpen, 1);
     expect(editor.pickedWord, 0);
@@ -114,20 +116,67 @@ void main() {
     // Starts now gives a word without a time one again, up to the next.
     editor.setWordStart(0, 1, 1600);
     expect(wordsOf(editor, 0)[1], const WordTime(1600, 2100));
-    // With every time gone the line lights whole, and cannot be opened.
+    // With every time gone the line lights whole, and stays open to be
+    // timed again.
+    editor.openWords(0, picked: 2);
     for (var i = 0; i < 3; i++) {
       editor.clearWordTime(0, i);
     }
     expect(editor.result[0].words, isNull);
-    expect(editor.canTimeWords(0), isFalse);
-    expect(editor.wordsOpen, -1);
+    expect(editor.canTimeWords(0), isTrue);
+    expect(editor.wordsOpen, 0);
+    expect(editor.wordTimesOf(0), [null, null, null]);
   });
 
-  test('a changed text drops the words and closes the open line', () {
+  test('a changed text drops the words; the line stays open with its new '
+      'words', () {
     final editor = LyricsEditor(start())
-      ..openWords(1)
-      ..setText(1, 'Somebody sang across');
+      ..openWords(1, picked: 2)
+      ..setText(1, 'Somebody sang');
     expect(editor.result[1].words, isNull);
+    expect(editor.wordsOpen, 1);
+    expect(editor.wordTimesOf(1), [null, null]);
+    expect(editor.pickedWord, 1, reason: 'kept inside the new words');
+  });
+
+  test('J7b: a line without word times gets them by hand', () {
+    final editor = LyricsEditor(start())..openWords(2);
+    // Starts now on the first word: its start is the line's start.
+    editor.setWordStart(2, 0, 6100);
+    expect(editor.result[2].startMs, 6100);
+    expect(wordsOf(editor, 2), const [WordTime(6100, 6400), null, null, null]);
+    // A later word: up to the next timed word or 300 ms.
+    editor.setWordStart(2, 2, 6900);
+    expect(wordsOf(editor, 2)[2], const WordTime(6900, 7200));
+    expect(wordsOf(editor, 2)[0], const WordTime(6100, 6400), reason: 'kept');
+    // A nudge moves a word with a time; one without stays.
+    editor.nudgeWord(2, 1, 100);
+    expect(wordsOf(editor, 2)[1], isNull);
+    editor.nudgeWord(2, 2, 100);
+    expect(wordsOf(editor, 2)[2], const WordTime(7000, 7200));
+    editor.undo();
+    editor.undo();
+    editor.undo();
+    expect(editor.result[2].words, isNull, reason: 'undone back to none');
+    expect(editor.result[2].startMs, 6000);
+  });
+
+  test('J7b: a line with no start, a break or no words does not open', () {
+    final editor = LyricsEditor(const [
+      LyricLine('not timed yet'),
+      LyricLine(''),
+      LyricLine('timed', startMs: 2000),
+    ]);
+    expect(
+      [for (var i = 0; i < 3; i++) editor.canTimeWords(i)],
+      [false, false, true],
+    );
+    editor.openWords(0);
+    expect(editor.wordsOpen, -1);
+    // Removing the line's time closes its open words.
+    editor
+      ..openWords(2)
+      ..setStart(2, null);
     expect(editor.wordsOpen, -1);
   });
 
@@ -151,15 +200,19 @@ void main() {
       WordTime(4200, 4600),
     ]);
     expect(editor.wordTapped(editor.lines[1].id, 2), isTrue);
-    // Line 2 has no word times: the taps go on in line 3.
-    expect(editor.wordsOpen, 3);
+    // Line 2 has no word times yet: the taps go on in it (J7b).
+    expect(editor.wordsOpen, 2);
     expect(editor.nextWord, 0);
+    editor.tap(6200);
+    expect(wordsOf(editor, 2)[0], const WordTime(6200, 6500));
+    expect(editor.result[2].startMs, 6200);
+    editor.tapBack();
     editor.tapBack();
     expect(editor.wordsOpen, 1);
     expect(editor.nextWord, 2);
-    editor
-      ..tapSkip()
-      ..tapSkip();
+    for (var i = 0; i < 6; i++) {
+      editor.tapSkip();
+    }
     expect(editor.wordsOpen, 3);
     expect(editor.nextWord, 1);
     editor.tap(8600);
@@ -237,7 +290,10 @@ void main() {
       for (var i = 0; i < 3; i++) {
         editor.clearWordTime(0, i);
       }
-      expect(editor.tapping, isFalse, reason: 'no word time left');
+      // J7b: a line without word times can still be timed.
+      expect(editor.tapping, isTrue, reason: 'no word time left, still open');
+      editor.setStart(0, null);
+      expect(editor.tapping, isFalse, reason: "the line's time removed");
     });
 
     test('only a tap right after the word before ends that word', () {

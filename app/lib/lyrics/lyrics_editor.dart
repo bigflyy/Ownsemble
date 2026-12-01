@@ -350,11 +350,20 @@ class LyricsEditor extends ChangeNotifier {
   /// word after it ends it (tapped in a row, each word lasts until the next).
   (int, int)? _lastTapped;
 
-  /// After a change: an open row that lost its words (deleted, its text
-  /// changed, every time removed, undone) closes, and Tap the words with it,
-  /// so Space and the text fields are not left held by a strip that is gone.
+  /// After a change: an open row that can no longer be timed (deleted, its
+  /// time removed, its text gone) closes, and Tap the words with it, so
+  /// Space and the text fields are not left held by a strip that is gone.
+  /// An open row whose words changed (a changed text) keeps the picked and
+  /// next word inside its words.
   void _settleWords() {
-    if (_wordsId == null || wordsOpen >= 0) return;
+    if (_wordsId == null) return;
+    final open = wordsOpen;
+    if (open >= 0) {
+      final count = wordTimesOf(open)!.length;
+      _pickedWord = math.min(_pickedWord, count - 1);
+      _nextWord = math.min(_nextWord, count);
+      return;
+    }
     _wordsId = null;
     if (_tappingWords) {
       _tapping = false;
@@ -363,10 +372,25 @@ class LyricsEditor extends ChangeNotifier {
     }
   }
 
-  /// Whether row [index] has word times to fix (rows without get them from
-  /// a fit or hearing first).
+  /// Whether row [index]'s words can be timed: a row with a start and
+  /// words, whether or not they have times yet (J7b, user 2026-12-01: "i
+  /// need word times for setting word times why?"). A row without a start
+  /// gets one first.
   bool canTimeWords(int index) =>
-      index >= 0 && index < _lines.length && _lines[index].timedWords != null;
+      index >= 0 &&
+      index < _lines.length &&
+      _lines[index].startMs != null &&
+      lineWords(_lines[index].text).isNotEmpty;
+
+  /// Row [index]'s word times, one per word, null for a word without a time
+  /// (every word, for a row that has none yet); null for a row whose words
+  /// cannot be timed ([canTimeWords]).
+  List<WordTime?>? wordTimesOf(int index) {
+    if (!canTimeWords(index)) return null;
+    final line = _lines[index];
+    return line.timedWords ??
+        List<WordTime?>.filled(lineWords(line.text).length, null);
+  }
 
   /// The row whose words are open, -1 for none (also once its words are
   /// gone: a changed text, every time removed).
@@ -381,11 +405,11 @@ class LyricsEditor extends ChangeNotifier {
   int get pickedWord => _pickedWord;
 
   /// Opens row [index]'s words with word [picked] picked; another open row
-  /// closes. Rows without word times do not open.
+  /// closes. Rows that cannot be timed ([canTimeWords]) do not open.
   void openWords(int index, {int picked = 0}) {
     if (!canTimeWords(index)) return;
     _wordsId = _lines[index].id;
-    _pickedWord = picked.clamp(0, _lines[index].timedWords!.length - 1);
+    _pickedWord = picked.clamp(0, wordTimesOf(index)!.length - 1);
     // Tapping goes on from the picked word of the row opened.
     if (_tappingWords) {
       _nextWord = _pickedWord;
@@ -408,7 +432,7 @@ class LyricsEditor extends ChangeNotifier {
   void pickWord(int word) {
     final open = wordsOpen;
     if (open < 0) return;
-    _pickedWord = word.clamp(0, _lines[open].timedWords!.length - 1);
+    _pickedWord = word.clamp(0, wordTimesOf(open)!.length - 1);
     notifyListeners();
   }
 
@@ -429,7 +453,7 @@ class LyricsEditor extends ChangeNotifier {
   }) {
     if (!canTimeWords(index)) return;
     final line = _lines[index];
-    final words = [...line.timedWords!];
+    final words = [...wordTimesOf(index)!];
     if (word < 0 || word >= words.length) return;
     final old = words[word];
     int? timedBefore() {
@@ -487,7 +511,7 @@ class LyricsEditor extends ChangeNotifier {
   /// stays.
   void nudgeWord(int index, int word, int deltaMs) {
     if (!canTimeWords(index)) return;
-    final words = _lines[index].timedWords!;
+    final words = wordTimesOf(index)!;
     if (word < 0 || word >= words.length) return;
     final time = words[word];
     if (time == null) return;
@@ -525,7 +549,7 @@ class LyricsEditor extends ChangeNotifier {
   /// no word time left the whole line lights at once.
   void clearWordTime(int index, int word) {
     if (!canTimeWords(index)) return;
-    final words = [..._lines[index].timedWords!];
+    final words = [...wordTimesOf(index)!];
     if (word < 0 || word >= words.length || words[word] == null) return;
     words[word] = null;
     final kept = words.any((time) => time != null) ? words : null;
@@ -538,13 +562,13 @@ class LyricsEditor extends ChangeNotifier {
   bool get tappingWords => _tappingWords;
 
   /// The word of the open row the next tap times; its word count once the
-  /// last word of the last row with word times is tapped.
+  /// last word of the last row that can be timed is tapped.
   int get nextWord => _nextWord;
 
-  /// Whether Tap the words is past the last word of the last timed row.
+  /// Whether Tap the words is past the last word of the last row.
   bool get wordsDone {
     final open = wordsOpen;
-    return open < 0 || _nextWord >= _lines[open].timedWords!.length;
+    return open < 0 || _nextWord >= wordTimesOf(open)!.length;
   }
 
   /// Whether word [word] of row [id] got its time from a tap.
@@ -565,13 +589,13 @@ class LyricsEditor extends ChangeNotifier {
   void tapWordFrom(int word) {
     final open = wordsOpen;
     if (!_tappingWords || open < 0) return;
-    final count = _lines[open].timedWords!.length;
+    final count = wordTimesOf(open)!.length;
     _nextWord = word.clamp(0, count);
     _pickedWord = math.min(_nextWord, count - 1);
     notifyListeners();
   }
 
-  /// The first row after [index] with word times, -1 for none.
+  /// The first row after [index] whose words can be timed, -1 for none.
   int _timedRowAfter(int index) {
     for (var i = index + 1; i < _lines.length; i++) {
       if (canTimeWords(i)) return i;
@@ -579,7 +603,7 @@ class LyricsEditor extends ChangeNotifier {
     return -1;
   }
 
-  /// The last row before [index] with word times, -1 for none.
+  /// The last row before [index] whose words can be timed, -1 for none.
   int _timedRowBefore(int index) {
     for (var i = index - 1; i >= 0; i--) {
       if (canTimeWords(i)) return i;
@@ -588,10 +612,10 @@ class LyricsEditor extends ChangeNotifier {
   }
 
   /// The next word up: after the open row's last word, the first word of
-  /// the next row with word times (it opens); with none, past the end.
+  /// the next row whose words can be timed (it opens); with none, past the end.
   void _wordForward() {
     final open = wordsOpen;
-    final count = _lines[open].timedWords!.length;
+    final count = wordTimesOf(open)!.length;
     if (_nextWord < count - 1) {
       _nextWord++;
     } else {
@@ -604,7 +628,7 @@ class LyricsEditor extends ChangeNotifier {
       }
     }
     final now = wordsOpen;
-    _pickedWord = math.min(_nextWord, _lines[now].timedWords!.length - 1);
+    _pickedWord = math.min(_nextWord, wordTimesOf(now)!.length - 1);
   }
 
   void _tapWord(int positionMs) {
@@ -616,7 +640,7 @@ class LyricsEditor extends ChangeNotifier {
     _wordsTapped.add((id, word));
     _lastTapped = (id, word);
     _wordForward();
-    if (_lines[open].timedWords![word]?.startMs == positionMs && !afterTapped) {
+    if (wordTimesOf(open)![word]?.startMs == positionMs && !afterTapped) {
       notifyListeners();
       return;
     }
@@ -634,7 +658,7 @@ class LyricsEditor extends ChangeNotifier {
       final before = _timedRowBefore(open);
       if (before < 0) return;
       _wordsId = _lines[before].id;
-      _nextWord = _lines[before].timedWords!.length - 1;
+      _nextWord = wordTimesOf(before)!.length - 1;
     }
     _pickedWord = _nextWord;
     notifyListeners();

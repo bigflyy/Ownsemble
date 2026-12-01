@@ -16,6 +16,9 @@
 // Space at each word's old start (each time is the player's position at
 // the key); Save; the shown lyrics and the stored edit carry the new
 // times, and the Lyrics page lights the tapped word at its new time.
+// J7b (user 2026-12-01): a later line has every word time removed in the
+// strip (it stays open, every word "--"), then Tap the words gives its
+// words times again; they are saved too.
 // Results go to <copy>/word-edit-live.json (times and counts only).
 
 import 'dart:convert';
@@ -259,9 +262,94 @@ void main() {
     results['taps'] = taps;
     say('4: taps [pressed, set] $taps');
 
+    // 4b. J7b: a later line without word times gets them by tapping.
+    if (player.playing.value) await playback.playOrPause();
+    await tester.tap(find.byKey(const ValueKey('lyrics-edit-tap')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(editor.tapping, isFalse);
+    final row2 = [for (var i = row + 1; i < editor.lines.length; i++) i]
+        .firstWhere(
+          (i) =>
+              editor.canTimeWords(i) &&
+              editor.lines[i].startMs! >= taps.last[1] + 3000 &&
+              (editor.lines[i].timedWords?.take(2).every((w) => w != null) ??
+                  false),
+          orElse: () => fail('no later line with two timed words'),
+        );
+    final before2 = editor.lines[row2].timedWords!;
+    final menu2 = find.byKey(ValueKey('lyrics-edit-menu-$row2'));
+    await tester.ensureVisible(menu2);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(menu2);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const ValueKey('lyrics-edit-words')));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(editor.wordsOpen, row2);
+    // Setup: every word time of the line removed (the strip's Remove its
+    // time was checked in J7; clicks on chips under its tooltip miss).
+    for (var w = 0; w < before2.length; w++) {
+      editor.clearWordTime(row2, w);
+    }
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(editor.lines[row2].timedWords, isNull, reason: 'every time gone');
+    expect(editor.wordsOpen, row2, reason: 'J7b: still open');
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('lyrics-edit-words-$row2')),
+        matching: find.text('--'),
+      ),
+      findsNWidgets(before2.length),
+    );
+    if (player.playing.value) await playback.playOrPause();
+    editor.pickWord(0);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(editor.pickedWord, 0);
+    await tester.tap(find.byKey(const ValueKey('lyrics-edit-word-tap')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(editor.tappingWords, isTrue);
+    expect(editor.nextWord, 0);
+    final from2 = before2[0]!.startMs - 2000;
+    await playback.seek(Duration(milliseconds: from2));
+    await waitUntil(
+      tester,
+      () => (player.position.inMilliseconds - from2).abs() < 300,
+      what: 'the seek to $from2 ms',
+      detail: () => '(position ${player.position.inMilliseconds} ms)',
+    );
+    await playback.playOrPause();
+    final taps2 = <List<int>>[];
+    for (var w = 0; w < 2; w++) {
+      final at = before2[w]!.startMs + 150;
+      await waitUntil(
+        tester,
+        () => player.position.inMilliseconds >= at,
+        timeout: const Duration(seconds: 20),
+        what: 'row $row2 word $w at $at ms',
+        detail: () => '(position ${player.position.inMilliseconds} ms)',
+      );
+      final pressedAt = player.position.inMilliseconds;
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      final got = editor.lines[row2].timedWords![w]!.startMs;
+      taps2.add([pressedAt, got]);
+      expect(
+        (got - pressedAt).abs(),
+        lessThanOrEqualTo(100),
+        reason: 'row $row2 word $w took the position at the key',
+      );
+    }
+    expect(editor.lines[row2].startMs, taps2.first[1], reason: 'first = line');
+    results['untimedRow'] = {
+      'row': row2,
+      'words': before2.length,
+      'taps': taps2,
+    };
+    say('4b: row $row2 cleared (${before2.length} words), taps $taps2');
+
     // 5. Save: the stored edit and the shown lyrics carry the new times.
     if (player.playing.value) await playback.playOrPause();
     final saved = editor.lines[row].timedWords!;
+    final saved2 = editor.lines[row2].timedWords!;
     await tester.tap(find.byKey(const ValueKey('lyrics-edit-save')));
     await waitUntil(
       tester,
@@ -280,6 +368,8 @@ void main() {
     final stored = lyrics.edits!.editOf(song.sourceKey!);
     expect(stored, isNotNull);
     expect(stored!.lines[row].words, saved, reason: 'kept in the library');
+    expect(shown.lines[row2].words, saved2, reason: 'J7b row shown');
+    expect(stored.lines[row2].words, saved2, reason: 'J7b row kept');
     // The Lyrics page lights the tapped word 1 at its new start.
     final word1 = saved[1]!.startMs;
     expect(shown.wordAt(row, word1 + 10), 1);

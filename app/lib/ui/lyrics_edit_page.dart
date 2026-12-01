@@ -803,8 +803,8 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
                 ),
                 const PopupMenuDivider(),
               ],
-              // A line's words (J7): only lines with word times; others
-              // get them from a fit or hearing first.
+              // A line's words (J7, J7b): any line with a start, word
+              // times or not; a line without a start gets one first.
               PopupMenuItem<void>(
                 key: const ValueKey('lyrics-edit-words'),
                 enabled: editor.canTimeWords(index),
@@ -816,7 +816,7 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
                       ? 'Close the words'
                       : editor.canTimeWords(index)
                       ? 'Time the words'
-                      : 'Time the words (no word times yet)',
+                      : 'Time the words (give the line a time first)',
                 ),
               ),
               PopupMenuItem<void>(
@@ -896,7 +896,7 @@ class _LyricsEditPageState extends State<LyricsEditPage> {
     final editor = _editor;
     final line = editor.lines[index];
     final texts = lineWords(line.text);
-    final times = line.timedWords!;
+    final times = editor.wordTimesOf(index)!;
     final picked = editor.pickedWord.clamp(0, times.length - 1);
     final time = times[picked];
     final sungWord = index == _sung ? _sungWord : -1;

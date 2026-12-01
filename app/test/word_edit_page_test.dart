@@ -137,17 +137,32 @@ void main() {
       .widget<Text>(find.byKey(const ValueKey('lyrics-edit-word-picked')))
       .data!;
 
-  testWidgets('a line without word times cannot open its words', (
-    tester,
-  ) async {
+  testWidgets('J7b: a line without word times opens its words and Starts '
+      'now gives one a time', (tester) async {
     await pumpEditor(tester, const Size(1400, 900));
     await tester.tap(find.byKey(const ValueKey('lyrics-edit-menu-0')));
     await settle(tester);
     final item = tester.widget<PopupMenuItem<void>>(
       find.byKey(const ValueKey('lyrics-edit-words')),
     );
-    expect(item.enabled, isFalse);
-    expect(find.text('Time the words (no word times yet)'), findsOneWidget);
+    expect(item.enabled, isTrue);
+    expect(find.text('Time the words'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('lyrics-edit-words')));
+    await settle(tester);
+    expect(inWords(0, '--'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+    // At 4.2 s (the player's position): the picked first word starts now.
+    await tester.tap(find.byKey(const ValueKey('lyrics-edit-word-now')));
+    await settle(tester);
+    expect(inWords(0, '0:04.2'), findsOneWidget);
+    expect(inWords(0, '--'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('lyrics-edit-save')));
+    await settle(tester);
+    expect(store.editOf('1_1')!.lines[0].words, const [
+      WordTime(4200, 4500),
+      null,
+    ]);
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('a word picked, moved and cleared on its own; Save keeps the '
