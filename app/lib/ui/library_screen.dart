@@ -4871,6 +4871,7 @@ class _SourceMark extends StatelessWidget {
   Widget build(BuildContext context) {
     // A row whose own copy was removed while another account keeps it has
     // one account left: no second dot (live check 78a: it threw).
+    if (track.copies.isEmpty) return Tooltip(message: meaning, child: child);
     final accounts = sourceColors(context, track);
     if (accounts.length < 2) return Tooltip(message: meaning, child: child);
     return Tooltip(
