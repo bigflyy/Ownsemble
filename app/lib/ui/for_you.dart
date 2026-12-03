@@ -279,6 +279,36 @@ class ForYou extends ChangeNotifier implements ListCatalog {
 
   bool get hasMix => _shownRecs.any((shown) => shown.$2.page?.hasMix ?? false);
 
+  /// The accounts whose list the card of [list] is, for its dots: both
+  /// accounts of a merged card, the one account of a list only it has.
+  /// Empty when one account shows: its dot would say nothing (plan 12 A1,
+  /// option 4 marked each card under All).
+  List<int> accountsOfList(VkRecList list) {
+    if (shownAccounts.length < 2) return const [];
+    if (list.key.startsWith(_allListPrefix)) {
+      return [
+        for (final merged in _mergedLists())
+          if (merged.key == list.key)
+            for (final part in merged.parts) part.sourceId,
+      ];
+    }
+    final source = _sourceOfList(list);
+    return source == null ? const [] : [source];
+  }
+
+  /// The accounts whose VK Mix the All mix plays in turn, for its dots;
+  /// empty when one account shows.
+  List<int> get mixAccounts => shownAccounts.length < 2
+      ? const []
+      : [
+          for (final (account, recs) in _shownRecs)
+            if (recs.page?.hasMix ?? false) account.id,
+        ];
+
+  /// Whether several accounts' For you shows (All), so songs and cards
+  /// carry their accounts' dots.
+  bool get showsSeveral => shownAccounts.length > 1;
+
   /// When the lists shown came from VK, the oldest account's; null before
   /// the first answer.
   DateTime? get fetchedAt {

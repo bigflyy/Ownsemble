@@ -236,6 +236,26 @@ void main() {
       );
       await shot(tester, '$tag-foryou');
 
+      // Each card's dots: its accounts under All, none for one account
+      // (plan 12 E1).
+      final dotted = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key as ValueKey<String>).value.startsWith('list-accounts-'),
+      );
+      say(
+        '$tag For you dots: ${dotted.evaluate().length} cards, mix '
+        '${find.byKey(const ValueKey('vk-mix-accounts')).evaluate().length}',
+      );
+      if (choice == null) {
+        expect(dotted, findsWidgets);
+        for (final list in merged) {
+          expect(forYou.accountsOfList(list), [first, second]);
+        }
+      } else {
+        expect(dotted, findsNothing);
+      }
+
       if (choice == null) {
         expect(forYou.shownAccounts, hasLength(2));
         // A merged card as a list: songs of both accounts, each through

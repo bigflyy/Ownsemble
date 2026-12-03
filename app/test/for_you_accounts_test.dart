@@ -489,6 +489,94 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // The user's chosen mock-up (option 4) marked whose each card is; the
+  // first build left the dots out (user, 2026-12-03: "you decided to drop
+  // the color circle ... in For you section?").
+  testWidgets("the page: under All each card, VK Mix and Similar row shows "
+      "its accounts' dots; one account chosen shows none", (tester) async {
+    tester.view.physicalSize = const Size(1400, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final library = LibraryController(const []);
+    final sources = ValueNotifier([anna, boris]);
+    library.watchSources(sources);
+    final forYou = ForYou(
+      accounts: () => [anna, boris],
+      chosenSource: () => library.sourceFilter,
+      apiOfSource: (id) => id == anna.id ? annaVk.call : borisVk.call,
+      libraryCopyOfSong: (_) => null,
+    );
+    addTearDown(forYou.dispose);
+    library.vkLists = forYou;
+    await tester.runAsync(forYou.refresh);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(OwnColors.dark),
+        home: SourcesScope(
+          sources: sources,
+          child: LibraryScreen(
+            library: library,
+            playback: PlaybackController(player: ShowingPlayer()),
+            forYou: forYou,
+            settings: ShellSettings.inMemory(),
+          ),
+        ),
+      ),
+    );
+    library.showView(const LibraryView(ViewKind.forYou));
+    await tester.pump();
+    await tester.pump();
+
+    /// The account ids of the dots inside the widget keyed [key].
+    List<int> dotsOf(String key) => [
+      for (final element
+          in find
+              .descendant(
+                of: find.byKey(ValueKey(key)),
+                matching: find.byWidgetPredicate(
+                  (w) =>
+                      w.key is ValueKey<String> &&
+                      (w.key as ValueKey<String>).value.startsWith(
+                        'account-dot-',
+                      ),
+                ),
+              )
+              .evaluate())
+        int.parse(
+          (element.widget.key as ValueKey<String>).value.substring(
+            'account-dot-'.length,
+          ),
+        ),
+    ];
+
+    expect(dotsOf('list-accounts-For you'), [anna.id, boris.id]);
+    expect(dotsOf('list-accounts-New releases'), [anna.id]);
+    expect(dotsOf('list-accounts-Свежее'), [boris.id]);
+    expect(dotsOf('vk-mix-accounts'), [anna.id, boris.id]);
+    expect(find.text('Both accounts, in turn'), findsOneWidget);
+    // The fixture's one "Similar to" shelf: both accounts got the same
+    // songs, so each row has both dots.
+    final shelfDots = find.byWidgetPredicate(
+      (w) =>
+          w.key is ValueKey<String> &&
+          (w.key as ValueKey<String>).value.startsWith('shelf-accounts-'),
+    );
+    expect(shelfDots, findsNWidgets(3));
+    expect(
+      dotsOf((tester.widget(shelfDots.first).key as ValueKey<String>).value),
+      [anna.id, boris.id],
+    );
+
+    await tester.tap(find.byKey(ValueKey('source-filter-${boris.id}')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('list-accounts-Свежее')), findsNothing);
+    expect(find.byKey(const ValueKey('vk-mix-accounts')), findsNothing);
+    expect(shelfDots, findsNothing);
+    expect(find.text('Both accounts, in turn'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   test('a chosen account that is not logged in has no For you', () {
     chosen = 99;
     final forYou = make();

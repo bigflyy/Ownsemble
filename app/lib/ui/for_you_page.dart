@@ -22,6 +22,7 @@ import 'for_you.dart';
 import 'library_controller.dart';
 import 'outside_songs.dart';
 import 'playing_mark.dart';
+import 'sources_scope.dart';
 import 'theme.dart';
 import 'version_marks.dart' show lengthText;
 
@@ -371,6 +372,7 @@ class _ForYouPageState extends State<ForYouPage> {
               _Banner(forYou: forYou, colors: colors),
             if (forYou.hasMix)
               _MixCard(
+                accounts: forYou.mixAccounts,
                 playing: mixPlays && widget.playback.player.playing.value,
                 active: mixPlays,
                 onPlay: _playMix,
@@ -411,6 +413,7 @@ class _ForYouPageState extends State<ForYouPage> {
                       onPlay: (songs, index) => _play(songs, index, ref),
                       listKey: playedFromList(ref).key,
                       onOpen: () => _open(ref),
+                      accounts: forYou.accountsOfList(list),
                       colors: colors,
                     ),
                 ],
@@ -439,6 +442,7 @@ class _ForYouPageState extends State<ForYouPage> {
                     vkTrackId: null,
                   )),
                   restricted: forYou.restrictionOf(track.id),
+                  accounts: _accountsOf(forYou, track),
                   add: widget.catalog == null
                       ? null
                       : recFoundSong(forYou.outside, widget.catalog!, track),
@@ -470,6 +474,7 @@ class _ForYouPageState extends State<ForYouPage> {
                       vkTrackId: null,
                     )),
                     restricted: forYou.restrictionOf(track.id),
+                    accounts: _accountsOf(forYou, track),
                     add: widget.catalog == null
                         ? null
                         : recFoundSong(forYou.outside, widget.catalog!, track),
@@ -487,6 +492,62 @@ class _ForYouPageState extends State<ForYouPage> {
 }
 
 /// A page's one message, with an action under it.
+/// The accounts whose recommendation [track] is, for its dots: none when
+/// one account's For you shows.
+List<int> _accountsOf(ForYou forYou, Track track) => forYou.showsSeveral
+    ? [for (final copy in track.allCopies) copy.sourceId]
+    : const [];
+
+/// The dots of the accounts [ids] (plan 12): whose a For you card, the VK
+/// Mix or a song is when several accounts show. An account not known here
+/// is left out; with none known it shows nothing.
+class AccountDots extends StatelessWidget {
+  const AccountDots({super.key, required this.ids, this.size = 8, this.ring});
+
+  final List<int> ids;
+  final double size;
+
+  /// The colour around each dot, so it stands out on a cover; null for
+  /// none.
+  final Color? ring;
+
+  @override
+  Widget build(BuildContext context) {
+    final sources = SourcesScope.of(context);
+    final known = [
+      for (final id in ids)
+        if (sources.where((s) => s.id == id).firstOrNull case final source?)
+          source,
+    ];
+    if (known.isEmpty) return const SizedBox.shrink();
+    final names = [for (final source in known) source.name];
+    final ring = this.ring;
+    return Tooltip(
+      message: names.length == 1
+          ? 'From ${names.single}'
+          : 'From ${names.take(names.length - 1).join(', ')} and '
+                '${names.last}',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (i, source) in known.indexed)
+            Container(
+              key: ValueKey('account-dot-${source.id}'),
+              width: size,
+              height: size,
+              margin: EdgeInsets.only(left: i == 0 ? 0 : 3),
+              decoration: BoxDecoration(
+                color: colorOfSource(context, source),
+                shape: BoxShape.circle,
+                border: ring == null ? null : Border.all(color: ring, width: 2),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class PageMessage extends StatelessWidget {
   const PageMessage(this.text, {super.key, required this.colors, this.action});
 
@@ -670,6 +731,7 @@ class SectionTitle extends StatelessWidget {
 /// VK Mix: one big card with Play; VK keeps adding songs while it plays.
 class _MixCard extends StatelessWidget {
   const _MixCard({
+    required this.accounts,
     required this.playing,
     required this.active,
     required this.onPlay,
@@ -677,6 +739,8 @@ class _MixCard extends StatelessWidget {
     required this.colors,
   });
 
+  /// The accounts whose mixes it plays in turn (All); empty for one.
+  final List<int> accounts;
   final bool playing;
   final bool active;
   final VoidCallback onPlay;
@@ -714,13 +778,33 @@ class _MixCard extends StatelessWidget {
                     'VK Mix',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                   ),
-                  Text(
-                    active
-                        ? 'Playing now. VK keeps adding songs while you listen'
-                        : 'Endless: VK picks songs for you as you listen',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: colors.dim),
+                  Row(
+                    children: [
+                      if (accounts.isNotEmpty) ...[
+                        AccountDots(
+                          key: const ValueKey('vk-mix-accounts'),
+                          ids: accounts,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Expanded(
+                        child: Text(
+                          active
+                              ? 'Playing now. VK keeps adding songs while you '
+                                    'listen'
+                              : switch (accounts.length) {
+                                  < 2 =>
+                                    'Endless: VK picks songs for you as you '
+                                        'listen',
+                                  2 => 'Both accounts, in turn',
+                                  _ => 'Every account, in turn',
+                                },
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: colors.dim),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -792,9 +876,14 @@ class ListCard extends StatelessWidget {
     required this.onOpen,
     required this.colors,
     this.listKey,
+    this.accounts = const [],
   });
 
   static const side = 128.0;
+
+  /// The accounts whose list this is, as dots on the cover (For you under
+  /// All); empty shows none.
+  final List<int> accounts;
 
   /// The list's `PlayedFrom.key`: the card shows its list playing whenever
   /// the player plays from it, in any order (Shuffle, a row click).
@@ -888,6 +977,17 @@ class ListCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                  if (accounts.isNotEmpty)
+                    Positioned(
+                      left: 8,
+                      bottom: 8,
+                      child: AccountDots(
+                        key: ValueKey('list-accounts-$title'),
+                        ids: accounts,
+                        size: 12,
+                        ring: colors.bg,
+                      ),
+                    ),
                   Positioned(
                     right: 8,
                     bottom: 8,
@@ -945,6 +1045,7 @@ const _actionSlot = 40.0;
 class _ShelfRow extends StatelessWidget {
   const _ShelfRow({
     required this.track,
+    required this.accounts,
     required this.own,
     required this.restricted,
     required this.add,
@@ -955,6 +1056,9 @@ class _ShelfRow extends StatelessWidget {
   });
 
   final Track track;
+
+  /// The accounts VK recommended it to (All); empty for one account.
+  final List<int> accounts;
   final Track? own;
   final int? restricted;
   final FoundSong? add;
@@ -1004,6 +1108,14 @@ class _ShelfRow extends StatelessWidget {
                   ],
                 ),
               ),
+              if (accounts.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6, right: 10),
+                  child: AccountDots(
+                    key: ValueKey('shelf-accounts-${track.id}'),
+                    ids: accounts,
+                  ),
+                ),
               if (state != null)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
