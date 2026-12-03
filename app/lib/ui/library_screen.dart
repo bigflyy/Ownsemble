@@ -1574,6 +1574,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             NewPlaylistButton(
                               playlists: widget.playlists!,
                               onMade: library.openList,
+                              source: library.sourceFilter,
+                              compact: listWidth < filterChipsMinWidth,
                             ),
                           if (view.kind == ViewKind.yearReport &&
                               library.filters != null)
@@ -3657,12 +3659,25 @@ class _ViewHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = OwnColors.of(context);
+    return LayoutBuilder(
+      builder: (context, box) => _build(context, colors, box.maxWidth),
+    );
+  }
+
+  /// A page narrower than this has its pills on a row of their own under
+  /// the title, which keeps its room (live check 78a: at 420 px the title
+  /// "Artists" was gone).
+  static const pagePillsBelowWidth = 640.0;
+
+  Widget _build(BuildContext context, OwnColors colors, double width) {
+    final pillsBelow =
+        filter != null && filterTakesRoom && width < pagePillsBelowWidth;
     final heading = Padding(
       padding: EdgeInsets.fromLTRB(
         onBack == null ? 24 : 12,
         0,
         24,
-        tight || detail != null ? 4 : 10,
+        tight || detail != null || pillsBelow ? 4 : 10,
       ),
       child: LayoutBuilder(
         builder: (context, box) => Row(
@@ -3708,7 +3723,7 @@ class _ViewHeading extends StatelessWidget {
                 ],
               ),
             ),
-            if (filter != null) ...[
+            if (filter != null && !pillsBelow) ...[
               const SizedBox(width: 12),
               // Up to half the row; more chips than fit scroll sideways.
               if (filterTakesRoom)
@@ -3732,22 +3747,28 @@ class _ViewHeading extends StatelessWidget {
       ),
     );
     final detailLine = detail;
-    if (detailLine == null) return heading;
+    if (detailLine == null && !pillsBelow) return heading;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         heading,
-        Padding(
-          padding: EdgeInsets.fromLTRB(24, 0, 24, tight ? 4 : 10),
-          child: Text(
-            detailLine,
-            key: const ValueKey('album-status'),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 13, color: colors.dim),
+        if (pillsBelow)
+          Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, tight ? 4 : 10),
+            child: Align(alignment: Alignment.centerLeft, child: filter),
           ),
-        ),
+        if (detailLine != null)
+          Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, tight ? 4 : 10),
+            child: Text(
+              detailLine,
+              key: const ValueKey('album-status'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: colors.dim),
+            ),
+          ),
       ],
     );
   }
@@ -4848,7 +4869,10 @@ class _SourceMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (track.copies.isEmpty) return Tooltip(message: meaning, child: child);
+    // A row whose own copy was removed while another account keeps it has
+    // one account left: no second dot (live check 78a: it threw).
+    final accounts = sourceColors(context, track);
+    if (accounts.length < 2) return Tooltip(message: meaning, child: child);
     return Tooltip(
       message: '$meaning. In ${sourceNames(context, track)}',
       child: Stack(
@@ -4863,7 +4887,7 @@ class _SourceMark extends StatelessWidget {
               width: 8,
               height: 8,
               decoration: BoxDecoration(
-                color: sourceColors(context, track)[1],
+                color: accounts[1],
                 shape: BoxShape.circle,
                 border: Border.all(color: OwnColors.of(context).bg),
               ),

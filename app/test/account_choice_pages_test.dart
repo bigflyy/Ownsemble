@@ -237,8 +237,13 @@ void main() {
   group('the pills on pages', () {
     late PlaybackController playback;
 
-    Future<void> pump(WidgetTester tester, {double width = 1200}) async {
-      tester.view.physicalSize = Size(width, 900);
+    Future<void> pump(
+      WidgetTester tester, {
+      double width = 1200,
+      double height = 900,
+      bool playlistsLoggedIn = false,
+    }) async {
+      tester.view.physicalSize = Size(width, height);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       playback = PlaybackController(player: ShowingPlayer());
@@ -249,8 +254,9 @@ void main() {
       );
       addTearDown(forYou.dispose);
       final playlists = VkPlaylists(
-        accounts: () => const [],
-        apiOfSource: (_) => null,
+        accounts: () => playlistsLoggedIn ? sources.value : const [],
+        apiOfSource: (_) =>
+            playlistsLoggedIn ? (method, params) async => null : null,
         outside: OutsideSongs(libraryCopyOfSong: (_) => null),
       );
       await tester.pumpWidget(
@@ -296,6 +302,62 @@ void main() {
       await tester.pump();
       expect(pills, findsOneWidget, reason: 'artist page');
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a song another account keeps after its own copy was removed '
+        'shows its row (live check 78a)', (tester) async {
+      tracks.add(
+        Track(
+          id: 7,
+          sourceId: first,
+          source: TrackSource.vk,
+          artist: 'Кино',
+          title: 'Ушла',
+          durationSec: 200,
+          sourceKey: '1_7',
+          ownRemoved: true,
+          copies: const [TrackCopy(sourceId: second, sourceKey: '2_7')],
+        ),
+      );
+      library = LibraryController(tracks)..watchSources(sources);
+      await pump(tester);
+      expect(find.text('Ушла'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Playlists in the live check\'s window: the heading fits; one '
+        'account chosen offers New playlist on it only', (tester) async {
+      await pump(tester, width: 1084, height: 720, playlistsLoggedIn: true);
+      await go(tester, const LibraryView(ViewKind.playlists));
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('playlists-new-$first')), findsOne);
+      expect(find.byKey(const ValueKey('playlists-new-$second')), findsOne);
+      await tester.tap(find.byKey(const ValueKey('source-filter-$second')));
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('playlists-new-$first')), findsNothing);
+      expect(find.byKey(const ValueKey('playlists-new-$second')), findsOne);
+    });
+
+    testWidgets('a narrow page has its pills on a row under the title, a '
+        'wide one beside it (live check 78a)', (tester) async {
+      await pump(tester, width: 1084, height: 720);
+      await go(tester, const LibraryView(ViewKind.artists));
+      final count = find.text('3 artists');
+      expect(
+        tester.getTopLeft(pills).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(count).dy),
+        reason: 'below the title row',
+      );
+      expect(tester.takeException(), isNull);
+      await pump(tester, width: 1600, height: 900);
+      await go(tester, const LibraryView(ViewKind.artists));
+      expect(
+        tester.getTopLeft(pills).dy,
+        lessThan(tester.getBottomLeft(find.text('3 artists')).dy),
+        reason: 'beside the title',
+      );
     });
 
     testWidgets('they never show on Lyrics', (tester) async {

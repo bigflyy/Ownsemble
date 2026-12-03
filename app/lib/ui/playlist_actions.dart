@@ -15,6 +15,7 @@ import '../library/track.dart';
 import '../vk/vk_playlists.dart';
 import 'albums.dart';
 import 'playlists.dart';
+import 'sources_scope.dart';
 
 /// How long an Undo bar of a playlist edit stays, as removing a song's.
 const playlistUndoTime = Duration(seconds: 6);
@@ -360,6 +361,8 @@ class NewPlaylistButton extends StatelessWidget {
     super.key,
     required this.playlists,
     required this.onMade,
+    this.source,
+    this.compact = false,
   });
 
   final VkPlaylists playlists;
@@ -367,23 +370,47 @@ class NewPlaylistButton extends StatelessWidget {
   /// Opens the new playlist.
   final void Function(AlbumRef ref) onMade;
 
+  /// The account the pills chose (plan 12): only its button; null offers
+  /// every account's.
+  final int? source;
+
+  /// A narrow list: icons with their words in the tooltip, so the heading
+  /// keeps its title and pills (live check 78a: it overflowed).
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
-    final accounts = _editingAccounts(playlists);
+    final accounts = [
+      for (final account in _editingAccounts(playlists))
+        if (source == null || account.id == source) account,
+    ];
     if (accounts.isEmpty) return const SizedBox.shrink();
     final several = accounts.length > 1;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final account in accounts)
-          TextButton.icon(
-            key: ValueKey('playlists-new-${account.id}'),
-            onPressed: () => _make(context, account),
-            icon: const Icon(Icons.add, size: 18),
-            label: Text(
-              several ? 'New playlist on ${account.name}' : 'New playlist',
+          if (compact)
+            IconButton(
+              key: ValueKey('playlists-new-${account.id}'),
+              tooltip: several
+                  ? 'New playlist on ${account.name}'
+                  : 'New playlist',
+              onPressed: () => _make(context, account),
+              icon: Icon(
+                Icons.playlist_add,
+                color: several ? colorOfSource(context, account) : null,
+              ),
+            )
+          else
+            TextButton.icon(
+              key: ValueKey('playlists-new-${account.id}'),
+              onPressed: () => _make(context, account),
+              icon: const Icon(Icons.add, size: 18),
+              label: Text(
+                several ? 'New playlist on ${account.name}' : 'New playlist',
+              ),
             ),
-          ),
       ],
     );
   }
