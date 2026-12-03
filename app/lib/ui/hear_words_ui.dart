@@ -112,6 +112,8 @@ Future<HearOutcome?> hearShownWords(
     ),
     HearFailed(:final message, :final retry) => SnackBar(
       content: Text(message),
+      // A note with an action stays until closed unless told not to.
+      persist: false,
       action: retry && context.mounted
           ? SnackBarAction(
               label: 'Try again',

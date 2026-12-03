@@ -153,6 +153,22 @@ void main() {
     }
   });
 
+  testWidgets('"Your edit is saved." goes away by itself; the edit stays '
+      '(user 2026-12-03: "this never disappears")', (tester) async {
+    store.forgetEdit('1_1');
+    await pumpEditor(tester, const Size(1400, 900));
+    await tester.enterText(field(1), 'Second line, fixed');
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('lyrics-edit-save')));
+    await settle(tester);
+    expect(find.text('Your edit is saved.'), findsOneWidget);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(find.text('Your edit is saved.'), findsNothing);
+    expect(store.editOf('1_1'), isNotNull, reason: 'closing is not Undo');
+  });
+
   testWidgets('Enter splits a line; Backspace at its start joins it back', (
     tester,
   ) async {

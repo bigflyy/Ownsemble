@@ -2034,6 +2034,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         SnackBar(
           key: const ValueKey('lyrics-edit-saved'),
           content: const Text('Your edit is saved.'),
+          // A note with an action stays until closed unless told not to.
+          persist: false,
           action: SnackBarAction(
             label: 'Undo',
             onPressed: () => lyrics.undoLastSave(key: key),

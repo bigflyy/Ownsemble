@@ -266,10 +266,13 @@ class LyricsFitButton extends StatelessWidget {
               : 'These lyrics may not match this recording: most lines could '
                     'not be found in it.',
         ),
+        // A note with an action stays until closed unless told not to.
+        persist: false,
         action: SnackBarAction(label: 'Choose lyrics', onPressed: onChoose),
       ),
       FitFailed(:final message, :final retry) => SnackBar(
         content: Text(message),
+        persist: false,
         action: retry && context.mounted
             ? SnackBarAction(label: 'Try again', onPressed: () => _fit(context))
             : null,
