@@ -51,8 +51,8 @@ String whenText(DateTime at, DateTime now) {
 /// The line under the For you title.
 String? forYouDetail(ForYou? forYou, {DateTime? now}) {
   if (forYou == null) return null;
-  final account = forYou.account;
-  if (account == null) {
+  final shown = forYou.shownAccounts;
+  if (shown.isEmpty) {
     return 'Log in to a VK account to see what VK recommends';
   }
   final at = forYou.fetchedAt;
@@ -60,9 +60,10 @@ String? forYouDetail(ForYou? forYou, {DateTime? now}) {
     return forYou.refreshing ? "Getting today's lists from VK..." : 'From VK';
   }
   final when = whenText(at, now ?? DateTime.now());
+  final names = [for (final account in shown) account.name].join(' and ');
   return forYou.refreshing
       ? 'From VK, $when; asking VK for new lists...'
-      : 'From VK for ${account.name}, updated $when';
+      : 'From VK for $names, updated $when';
 }
 
 /// The line under a recommended list's title.
@@ -73,11 +74,13 @@ String? listDetail(ForYou? forYou, AlbumRef ref, AlbumStatus status) {
       : '${status.inLibrary} in your library';
   if (status.load == AlbumLoad.loading) return 'Getting the songs from VK...';
   if (status.load == AlbumLoad.failed) return status.reason;
-  if (key == forYouMixKey) {
+  if (key == forYouMixKey || key == 'all:mix') {
     return 'The songs VK Mix played and lined up so far; more come as you '
         'listen. $yours';
   }
-  if (key.startsWith('similar:')) return 'Songs VK finds similar. $yours';
+  if (key.startsWith('similar:') || key.startsWith('all:similar:')) {
+    return 'Songs VK finds similar. $yours';
+  }
   final list = forYou?.listOf(ref);
   final subtitle = list == null || list.subtitle.isEmpty
       ? ''
@@ -221,10 +224,27 @@ class ForYouPage extends StatefulWidget {
 class _ForYouPageState extends State<ForYouPage> {
   ForYou get forYou => widget.forYou;
 
+  /// The accounts shown when VK was last asked: another pill asks VK for
+  /// the accounts it shows (plan 12).
+  String _openedFor = '';
+
+  String get _shownIds =>
+      [for (final account in forYou.shownAccounts) account.id].join(',');
+
+  @override
+  void didUpdateWidget(ForYouPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final shown = _shownIds;
+    if (shown == _openedFor) return;
+    _openedFor = shown;
+    forYou.open();
+  }
+
   @override
   void initState() {
     super.initState();
     final clock = Stopwatch()..start();
+    _openedFor = _shownIds;
     forYou.open();
     final cached = forYou.hasLists;
     // C4: from the click to the first frame of the place (times only).
@@ -248,10 +268,18 @@ class _ForYouPageState extends State<ForYouPage> {
     });
   }
 
-  /// The songs of [list] as tracks, in VK's order: the library's own song
-  /// in place of each one it has, so its plays count as the library's.
-  List<Track> _tracksOf(List<VkRecSong> songs) => [
-    for (final song in songs) _ownOr(forYou.trackOf(song)),
+  /// The songs of the place [ref] as tracks, in VK's order: the library's
+  /// own song in place of each one it has, so its plays count as the
+  /// library's.
+  List<Track> _tracksOf(AlbumRef ref) => [
+    for (final track in forYou.tracksOfRef(ref)) _ownOr(track),
+  ];
+
+  /// The songs of [ref] that play, given its [tracks] outside the
+  /// library: without those VK gives no file for.
+  List<Track> _playableOf(List<Track> tracks) => [
+    for (final track in tracks)
+      if (forYou.restrictionOf(track.id) == null) _ownOr(track),
   ];
 
   Track _ownOr(Track track) {
@@ -281,10 +309,7 @@ class _ForYouPageState extends State<ForYouPage> {
     }
     // VK Mix's own tracks, even for a song the library has: the mix is
     // told apart by them, to keep adding songs.
-    var songs = [
-      for (final song in forYou.mixSongs)
-        if (song.playable) forYou.trackOf(song),
-    ];
+    var songs = forYou.mixTracks;
     if (songs.isEmpty) songs = await forYou.moreMix();
     if (songs.isEmpty) {
       if (!mounted) return;
@@ -309,9 +334,18 @@ class _ForYouPageState extends State<ForYouPage> {
       listenable: Listenable.merge([forYou, widget.playback, ?widget.catalog]),
       builder: (context, _) {
         if (forYou.account == null) {
+          final chosen = widget.library.sourceFilter;
+          final name = widget.library.filterSources
+              .where((source) => source.id == chosen)
+              .firstOrNull
+              ?.name;
           return PageMessage(
-            'Log in to a VK account (the account button at the bottom) to '
-            'see what VK recommends.',
+            chosen != null && forYou.accounts().isNotEmpty
+                ? '${name ?? 'This account'} is not logged in to VK. Log in '
+                      '(the account button at the bottom) to see what VK '
+                      'recommends to it, or choose All.'
+                : 'Log in to a VK account (the account button at the '
+                      'bottom) to see what VK recommends.',
             colors: colors,
           );
         }
@@ -355,42 +389,48 @@ class _ForYouPageState extends State<ForYouPage> {
                 spacing: 14,
                 runSpacing: 14,
                 children: [
-                  for (final list in forYou.lists)
+                  // Each card's songs are built once a frame.
+                  for (final (list, ref, tracks) in [
+                    for (final list in forYou.lists)
+                      if (forYou.refOf(list) case final ref)
+                        (list, ref, forYou.tracksOfRef(ref)),
+                  ])
                     ListCard(
                       title: list.title,
-                      detail: forYou.songsOf(list.key).isEmpty
-                          ? (list.count == 0
-                                ? 'loading...'
-                                : songCountText(list.count))
-                          : songCountText(forYou.songsOf(list.key).length),
+                      detail: switch (tracks.length) {
+                        0 =>
+                          list.count == 0
+                              ? 'loading...'
+                              : songCountText(list.count),
+                        final count => songCountText(count),
+                      },
                       coverUrl: list.coverUrl,
                       tint: list.tint,
-                      songs: _tracksOf(forYou.songsOf(list.key)),
-                      playable: _tracksOf([
-                        for (final song in forYou.songsOf(list.key))
-                          if (song.playable) song,
-                      ]),
-                      onPlay: (songs, index) =>
-                          _play(songs, index, forYou.refOf(list)),
-                      listKey: playedFromList(forYou.refOf(list)).key,
-                      onOpen: () => _open(forYou.refOf(list)),
+                      songs: [for (final track in tracks) _ownOr(track)],
+                      playable: _playableOf(tracks),
+                      onPlay: (songs, index) => _play(songs, index, ref),
+                      listKey: playedFromList(ref).key,
+                      onOpen: () => _open(ref),
                       colors: colors,
                     ),
                 ],
               ),
             ],
-            for (final shelf in forYou.similar) ...[
+            for (final (shelf, ref) in [
+              for (final shelf in forYou.similar)
+                (shelf, forYou.refOfShelf(shelf)),
+            ]) ...[
               SectionTitle(
                 shelf.title,
                 // VK picks this shelf's song and does not say why.
                 note: 'Picked by VK',
                 colors: colors,
                 onAll: shelf.songs.length > similarRowsShown
-                    ? () => _open(forYou.refOfShelf(shelf))
+                    ? () => _open(ref)
                     : null,
               ),
               for (final (i, track) in _tracksOf(
-                shelf.songs,
+                ref,
               ).take(similarRowsShown).indexed)
                 _ShelfRow(
                   track: track,
@@ -404,18 +444,15 @@ class _ForYouPageState extends State<ForYouPage> {
                       : recFoundSong(forYou.outside, widget.catalog!, track),
                   catalog: widget.catalog,
                   onAdd: widget.onAdd,
-                  onTap: () => _play(
-                    _tracksOf(shelf.songs),
-                    i,
-                    forYou.refOfShelf(shelf),
-                  ),
+                  onTap: () => _play(_tracksOf(ref), i, ref),
                   colors: colors,
                 ),
             ],
             // Own "Similar to" shelves (Stage E): songs like ones the user
             // plays a lot or has not heard in a while.
             for (final shelf in forYou.ownShelves)
-              if (forYou.songsOf(shelf.ref.link!.key) case final songs
+              // The shelf's own place: its account's songs (review 7).
+              if (_tracksOf(shelf.ref) case final songs
                   when songs.isNotEmpty) ...[
                 SectionTitle(
                   shelf.ref.title,
@@ -425,9 +462,7 @@ class _ForYouPageState extends State<ForYouPage> {
                       ? () => _open(shelf.ref)
                       : null,
                 ),
-                for (final (i, track) in _tracksOf(
-                  songs,
-                ).take(similarRowsShown).indexed)
+                for (final (i, track) in songs.take(similarRowsShown).indexed)
                   _ShelfRow(
                     track: track,
                     own: widget.library.vkLists?.libraryCopyOf((
@@ -440,7 +475,7 @@ class _ForYouPageState extends State<ForYouPage> {
                         : recFoundSong(forYou.outside, widget.catalog!, track),
                     catalog: widget.catalog,
                     onAdd: widget.onAdd,
-                    onTap: () => _play(_tracksOf(songs), i, shelf.ref),
+                    onTap: () => _play(songs, i, shelf.ref),
                     colors: colors,
                   ),
               ],

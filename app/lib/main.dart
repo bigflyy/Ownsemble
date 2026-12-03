@@ -399,9 +399,11 @@ Future<void> main(List<String> args) async {
   // Songs of VK's lists the library lacks: one registry for For you and
   // the playlists (plan 08), so a song is the same in both.
   final outside = OutsideSongs(libraryCopyOfSong: catalog.libraryCopyOfSong);
-  // The For you place (plan 07): what VK recommends to the first account.
+  // The For you place (plan 07): what VK recommends to each account, as
+  // the song lists' pills choose (plan 12).
   final forYou = ForYou(
     accounts: () => catalog.accounts,
+    chosenSource: () => library.sourceFilter,
     apiOfSource: (sourceId) => clientOfSource(sourceId)?.call,
     libraryCopyOfSong: catalog.libraryCopyOfSong,
     outside: outside,

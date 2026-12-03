@@ -30,8 +30,14 @@ class OutsideSongs {
   /// [song] as a track streamed through the account of [sourceId]. The same
   /// song of the same account keeps its id. [recommended] marks a song VK
   /// recommended (the thumb-down is offered for those only); a song seen in
-  /// a playlist too stays marked.
-  Track trackOf(VkRecSong song, int sourceId, {bool recommended = false}) {
+  /// a playlist too stays marked. [copies] are the other accounts that got
+  /// the same song (For you's All, plan 12): the row shows their dots.
+  Track trackOf(
+    VkRecSong song,
+    int sourceId, {
+    bool recommended = false,
+    List<TrackCopy> copies = const [],
+  }) {
     final id = _ids.putIfAbsent(
       '$sourceId:${song.key}',
       () => firstOutsideListId - _ids.length,
@@ -56,6 +62,7 @@ class OutsideSongs {
       coverFullUrl: s.coverFullUrl,
       tint: s.tint,
       artists: s.artists,
+      copies: copies,
     );
   }
 
