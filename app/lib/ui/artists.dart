@@ -229,12 +229,64 @@ class LibraryArtists extends ChangeNotifier implements ListCatalog {
   /// The library songs of the artist [key], newest added first.
   List<Track> songsOf(String key) => artistOf(key)?.songs ?? const [];
 
+  // ---- The account the pills chose (plan 12) ----
+
+  ArtistIndex? _ofSource;
+  int? _ofSourceId;
+  List<Track>? _ofSourceFor;
+
+  /// The artists the Artists place and an artist's page show: those of the
+  /// account the song lists' pills chose ([LibraryController.sourceFilter]),
+  /// built from that account's songs (a song several accounts have counts
+  /// in each), or every one for All. Song links and Stats keep [index].
+  ArtistIndex get shownIndex {
+    final source = library.sourceFilter;
+    if (source == null) return index;
+    final tracks = library.all;
+    if (_ofSource == null ||
+        _ofSourceId != source ||
+        !identical(_ofSourceFor, tracks)) {
+      final clock = Stopwatch()..start();
+      final own = [
+        for (final track in tracks)
+          if (track.isFrom(source)) track,
+      ];
+      _ofSource = ArtistIndex.build(
+        own,
+        credits(),
+        albumKeys: albumKeys?.call() ?? const {},
+      );
+      _ofSourceId = source;
+      _ofSourceFor = tracks;
+      _sorted = null;
+      log?.call(
+        'artists index of one account: ${_ofSource!.length} artists from '
+        '${own.length} songs in ${clock.elapsedMilliseconds} ms',
+      );
+    }
+    return _ofSource!;
+  }
+
+  /// The artist [key] as the chosen account has them ([shownIndex]), or
+  /// null when that account has none of their songs.
+  Artist? shownArtistOf(String key) {
+    if (library.sourceFilter == null) return artistOf(key);
+    if (key.startsWith('domain:')) {
+      final known = byDomain(key.substring('domain:'.length));
+      return known == null ? null : shownIndex[known.key];
+    }
+    return shownIndex[key];
+  }
+
   // ---- The place's sort and search ----
 
   late ArtistSort _sort;
   ArtistSort get sort => _sort;
 
   List<Artist>? _sorted;
+
+  /// The index [_sorted] was sorted from.
+  ArtistIndex? _sortedOf;
 
   set sort(ArtistSort value) {
     if (value == _sort) return;
@@ -244,15 +296,19 @@ class LibraryArtists extends ChangeNotifier implements ListCatalog {
     notifyListeners();
   }
 
-  /// The artists the place shows: every one in [sort]'s order, or those
-  /// whose name has every word of [query].
+  /// The artists the place shows: every one of the chosen account
+  /// ([shownIndex]) in [sort]'s order, or those whose name has every word
+  /// of [query].
   List<Artist> shown(String query) {
+    final index = shownIndex;
     final List<Artist> all;
     if (_sort == ArtistSort.mostHeard) {
       // Plays change with every counted play: asked each time (R5).
       all = index.sorted(_sort, plays: plays?.call() ?? const {});
     } else {
+      if (!identical(_sortedOf, index)) _sorted = null;
       all = _sorted ??= index.sorted(_sort);
+      _sortedOf = index;
     }
     final words = searchWords(query);
     if (words.isEmpty) return all;

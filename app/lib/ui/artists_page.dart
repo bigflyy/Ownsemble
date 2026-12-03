@@ -321,10 +321,26 @@ class _ArtistsPageState extends State<ArtistsPage> {
     final colors = OwnColors.of(context);
     final artists = widget.artists;
     return ListenableBuilder(
-      listenable: Listenable.merge([artists, widget.library.searchText]),
+      listenable: Listenable.merge([
+        artists,
+        widget.library,
+        widget.library.searchText,
+      ]),
       builder: (context, _) {
         final query = widget.library.searchText.text;
         final shown = artists.shown(query);
+        if (artists.shownIndex.length == 0 && artists.index.length > 0) {
+          final source = widget.library.sourceFilter;
+          final name = widget.library.filterSources
+              .where((s) => s.id == source)
+              .firstOrNull
+              ?.name;
+          return PageMessage(
+            'No artists in ${name ?? 'this account'}. All shows every '
+            "account's artists.",
+            colors: colors,
+          );
+        }
         if (artists.index.length == 0) {
           return PageMessage(
             'No artists yet. Your songs come here grouped by artist once the '

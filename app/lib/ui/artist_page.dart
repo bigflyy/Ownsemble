@@ -57,14 +57,18 @@ String? vkRefOf(String key, Artist? artist) {
 }
 
 /// "12 songs and 3 albums in your library", "1 song in your library".
-String libraryPartText(Artist? artist) {
+///
+/// With one account chosen in the pills (plan 12), [account] names it:
+/// "1 song in Anna".
+String libraryPartText(Artist? artist, {String? account}) {
+  final where = account ?? 'your library';
   final songs = artist?.songs.length ?? 0;
-  if (songs == 0) return 'None of their songs in your library';
+  if (songs == 0) return 'None of their songs in $where';
   final albums = artist!.albums.length;
   final songText = songCountText(songs);
-  if (albums == 0) return '$songText in your library';
+  if (albums == 0) return '$songText in $where';
   return '$songText and ${albums == 1 ? '1 album' : '$albums albums'} '
-      'in your library';
+      'in $where';
 }
 
 /// "On VK: 74 songs, 22 releases" once VK's page is in; the song count only
@@ -95,10 +99,15 @@ class ArtistPage extends StatefulWidget {
     required this.playback,
     required this.songRow,
     this.outside,
+    this.pills,
   });
 
   /// LibraryView.artist of the page.
   final String artistKey;
+
+  /// The All / account pills of the song lists (plan 12): the page draws
+  /// its own heading, so they sit in a row above it. Null with one account.
+  final Widget? pills;
   final LibraryArtists artists;
   final LibraryController library;
   final PlaybackController playback;
@@ -120,7 +129,7 @@ class _ArtistPageState extends State<ArtistPage> {
     final clock = Stopwatch()..start();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final artist = artists.artistOf(widget.artistKey);
+      final artist = artists.shownArtistOf(widget.artistKey);
       artists.log?.call(
         'artist page: library part in ${clock.elapsedMilliseconds} ms, '
         '${artist?.songs.length ?? 0} songs',
@@ -141,8 +150,8 @@ class _ArtistPageState extends State<ArtistPage> {
 
   void _loadVk({bool again = false}) {
     final key = widget.artistKey;
-    final artist = artists.artistOf(key);
-    final ref = vkRefOf(key, artist);
+    final artist = artists.shownArtistOf(key);
+    final ref = vkRefOf(key, artists.artistOf(key) ?? artist);
     if (ref != null) artists.loadVk(ref, again: again);
     if (!again && artist != null) {
       widget.library.askAlbumCards([
@@ -268,14 +277,18 @@ class _ArtistPageState extends State<ArtistPage> {
       listenable: Listenable.merge([artists, widget.library]),
       builder: (context, _) {
         final key = widget.artistKey;
-        var artist = artists.artistOf(key);
-        final vkRef = vkRefOf(key, artist);
+        // The chosen account's part of the artist (plan 12); the name and
+        // photo stay the library's, also when that account has none.
+        var artist = artists.shownArtistOf(key);
+        var whole = artists.artistOf(key) ?? artist;
+        final vkRef = vkRefOf(key, whole);
         final vk = vkRef == null ? null : artists.vkOf(vkRef);
         final page = vk?.page;
         // A page opened by address name: the library may know the artist
         // by the id VK's page gave.
         if (artist == null && page != null) {
-          artist = artists.index['vk:${page.id}'];
+          artist = artists.shownArtistOf('vk:${page.id}');
+          whole = artists.index['vk:${page.id}'];
         }
         final popularRef = page == null || vk?.sourceId == null
             ? null
@@ -286,7 +299,14 @@ class _ArtistPageState extends State<ArtistPage> {
                 for (final track in artists.popularTracks(page, vk!.sourceId!))
                   _ownOr(track),
               ];
-        final name = artist?.name ?? page?.name ?? '';
+        final name = whole?.name ?? page?.name ?? '';
+        final source = widget.library.sourceFilter;
+        final accountName = source == null
+            ? null
+            : widget.library.filterSources
+                  .where((s) => s.id == source)
+                  .firstOrNull
+                  ?.name;
         return LayoutBuilder(
           builder: (context, box) {
             final narrow = box.maxWidth < 640;
@@ -298,16 +318,24 @@ class _ArtistPageState extends State<ArtistPage> {
               controller: widget.library.scroll,
               padding: const EdgeInsets.fromLTRB(12, 0, 24, 28),
               children: [
+                if (widget.pills case final pills?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8, bottom: 4),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: pills,
+                    ),
+                  ),
                 _Header(
                   name: name,
-                  artist: artist,
-                  photo: artist != null
-                      ? artists.photoOf(artist)
+                  artist: whole,
+                  photo: whole != null
+                      ? artists.photoOf(whole)
                       : page == null
                       ? null
                       : artists.photoOfId(page.id),
                   detail: [
-                    libraryPartText(artist),
+                    libraryPartText(artist, account: accountName),
                     ?vkPartText(
                       popularRef == null
                           ? null

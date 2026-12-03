@@ -107,7 +107,11 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
   Widget build(BuildContext context) {
     final colors = OwnColors.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([playlists, widget.playback]),
+      listenable: Listenable.merge([
+        playlists,
+        widget.playback,
+        widget.library,
+      ]),
       builder: (context, _) {
         final accounts = playlists.accounts();
         if (accounts.isEmpty) {
@@ -117,7 +121,19 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
             colors: colors,
           );
         }
-        final shown = playlists.shown;
+        final source = widget.library.sourceFilter;
+        final shown = playlists.shownOf(source);
+        if (shown.isEmpty && source != null && playlists.shown.isNotEmpty) {
+          final name = widget.library.filterSources
+              .where((s) => s.id == source)
+              .firstOrNull
+              ?.name;
+          return PageMessage(
+            'No playlists of ${name ?? 'this account'} on VK. All shows every '
+            "account's playlists.",
+            colors: colors,
+          );
+        }
         if (shown.isEmpty) {
           final error = [
             for (final account in accounts) ?playlists.errorOf(account.id),

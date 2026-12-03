@@ -1420,8 +1420,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ? library.filters
                   : null;
               final sourceChips =
-                  view.isPage ||
+                  (view.isPage && !view.followsSource) ||
                       view.kind == ViewKind.versions ||
+                      view.kind == ViewKind.vkList ||
                       library.filterSources.length < 2
                   ? null
                   : _SourceFilter(library: library, tight: tight);
@@ -1459,7 +1460,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         count: view.kind == ViewKind.artists && artists != null
                             ? artistCountText(
                                 artists.shown(library.searchText.text).length,
-                                artists.index.length,
+                                artists.shownIndex.length,
                               )
                             : view.kind == ViewKind.lyricsChoices
                             ? _lyricsFoundText()
@@ -1617,6 +1618,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         // A song's versions are one song: nothing to filter.
                         // On Songs the source chips join the filter chips.
                         filter: filters == null ? sourceChips : null,
+                        filterTakesRoom: view.followsSource,
                       ),
                     ),
                   if (filterBar != null && !tight)
@@ -1742,6 +1744,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             playback: widget.playback,
                             child: ArtistPage(
                               artistKey: view.artist!,
+                              pills: sourceChips,
                               artists: artists,
                               library: library,
                               playback: widget.playback,
@@ -3621,10 +3624,16 @@ class _ViewHeading extends StatelessWidget {
     required this.jump,
     required this.tight,
     this.filter,
+    this.filterTakesRoom = false,
     this.onBack,
     this.detail,
     this.actions = const [],
   });
+
+  /// Whether [filter] takes the room its pills need, up to half the row,
+  /// instead of an even share with the title: a page's short title
+  /// (Artists, Playlists, For you; plan 12) leaves the pills that room.
+  final bool filterTakesRoom;
 
   /// Buttons at the end of the title row (a song's versions: search again).
   final List<Widget> actions;
@@ -3655,63 +3664,71 @@ class _ViewHeading extends StatelessWidget {
         24,
         tight || detail != null ? 4 : 10,
       ),
-      child: Row(
-        children: [
-          if (onBack != null) ...[
-            IconButton(
-              key: const ValueKey('album-back'),
-              tooltip: 'Back (Alt+Left)',
-              visualDensity: tight ? VisualDensity.compact : null,
-              onPressed: onBack,
-              icon: const Icon(Icons.arrow_back),
-            ),
-            const SizedBox(width: 4),
-          ],
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Flexible(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: tight ? 16 : 26,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (count != null) ...[
-                  const SizedBox(width: 10),
-                  // Shrinks too: a short window has the filters in this row.
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            if (onBack != null) ...[
+              IconButton(
+                key: const ValueKey('album-back'),
+                tooltip: 'Back (Alt+Left)',
+                visualDensity: tight ? VisualDensity.compact : null,
+                onPressed: onBack,
+                icon: const Icon(Icons.arrow_back),
+              ),
+              const SizedBox(width: 4),
+            ],
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
                   Flexible(
                     child: Text(
-                      count!,
+                      title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: colors.dim),
+                      style: TextStyle(
+                        fontSize: tight ? 16 : 26,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
+                  if (count != null) ...[
+                    const SizedBox(width: 10),
+                    // Shrinks too: a short window has the filters in this row.
+                    Flexible(
+                      child: Text(
+                        count!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: colors.dim),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-          if (filter != null) ...[
-            const SizedBox(width: 12),
-            // Up to half the row; more chips than fit scroll sideways.
-            Flexible(child: filter!),
+            if (filter != null) ...[
+              const SizedBox(width: 12),
+              // Up to half the row; more chips than fit scroll sideways.
+              if (filterTakesRoom)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: box.maxWidth / 2),
+                  child: filter!,
+                )
+              else
+                Flexible(child: filter!),
+            ],
+            ...actions,
+            if (jump.isTyping) ...[
+              const SizedBox(width: 16),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 260),
+                child: _JumpPill(jump: jump),
+              ),
+            ],
           ],
-          ...actions,
-          if (jump.isTyping) ...[
-            const SizedBox(width: 16),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 260),
-              child: _JumpPill(jump: jump),
-            ),
-          ],
-        ],
+        ),
       ),
     );
     final detailLine = detail;

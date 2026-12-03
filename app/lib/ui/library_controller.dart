@@ -139,6 +139,15 @@ class LibraryView {
       kind == ViewKind.forYou ||
       showsLyrics;
 
+  /// Whether the page follows the All / account pills of the song lists
+  /// (plan 12): Artists, an artist's page, Playlists and For you. Stats, a
+  /// year report and Lyrics stay every account's: a play has no account.
+  bool get followsSource =>
+      kind == ViewKind.artists ||
+      kind == ViewKind.artist ||
+      kind == ViewKind.playlists ||
+      kind == ViewKind.forYou;
+
   /// Whether the view is the Lyrics place or its chooser: the mic button
   /// is lit and closes them.
   bool get showsLyrics =>
@@ -681,17 +690,18 @@ class LibraryController extends ChangeNotifier {
 
   /// Opens the album [track] is from, as a new place: its songs in the
   /// library at once, and the rest once its source lists them. The search
-  /// and the source filter stay with the place that is left.
+  /// stays with the place that is left; the account chosen in the pills is
+  /// kept (plan 12: one choice everywhere).
   void openAlbum(Track track) {
     final album = albumOf(track);
     if (album == null) return;
     final view = LibraryView(ViewKind.album, album: album);
-    if (view == _view && _appliedQuery.isEmpty && _source == null) return;
+    if (view == _view && _appliedQuery.isEmpty) return;
     // Opening an album whose list failed asks again; Back and Forward to it
     // do not.
     _albumFailures.remove(album);
     _places.leave(_here);
-    _showList(view, '', null);
+    _showList(view, '', _source);
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
@@ -699,28 +709,29 @@ class LibraryController extends ChangeNotifier {
   /// song's album: a release on an artist's page (plan 09, R11).
   void openAlbumRef(AlbumRef album) {
     final view = LibraryView(ViewKind.album, album: album);
-    if (view == _view && _appliedQuery.isEmpty && _source == null) return;
+    if (view == _view && _appliedQuery.isEmpty) return;
     _albumFailures.remove(album);
     _places.leave(_here);
-    _showList(view, '', null);
+    _showList(view, '', _source);
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
   /// Opens the page of the artist [key] (LibraryView.artist) as a new
-  /// place. The search and the source filter stay with the place left.
+  /// place. The search stays with the place left; the account chosen in
+  /// the pills is kept (plan 12: one choice everywhere).
   void openArtist(String key) {
     final view = LibraryView(ViewKind.artist, artist: key);
     if (view == _view && _appliedQuery.isEmpty) return;
     _places.leave(_here);
-    _showList(view, '', null);
+    _showList(view, '', _source);
   }
 
   /// Opens the artist [key]'s library songs as a song list ("Show all").
   void openArtistSongs(String key) {
     final view = LibraryView(ViewKind.artistSongs, artist: key);
-    if (view == _view && _appliedQuery.isEmpty && _source == null) return;
+    if (view == _view && _appliedQuery.isEmpty) return;
     _places.leave(_here);
-    _showList(view, '', null);
+    _showList(view, '', _source);
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
@@ -730,13 +741,13 @@ class LibraryController extends ChangeNotifier {
     final view = LibraryView(ViewKind.vkList, album: list);
     final cached = vkLists?.cached(list);
     if (cached != null) _albumLists[list] = cached;
-    if (view == _view && _appliedQuery.isEmpty && _source == null) {
+    if (view == _view && _appliedQuery.isEmpty) {
       listChanged(list);
       return;
     }
     _albumFailures.remove(list);
     _places.leave(_here);
-    _showList(view, '', null);
+    _showList(view, '', _source);
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
@@ -1235,9 +1246,11 @@ class LibraryController extends ChangeNotifier {
   /// A list played from a page without opening it (a card's Play on For you
   /// or Playlists) passes its [view].
   void notePlayedFrom({LibraryView? view}) {
+    // A page's play keeps the account chosen: going to the song must not
+    // switch the pills (plan 12).
     final from = view == null
         ? Place(view: _view, search: _appliedQuery, source: _source)
-        : Place(view: view, search: '');
+        : Place(view: view, search: '', source: _source);
     if (_playedFrom == from) return;
     _playedFrom = from;
     _writeSetting?.call(
@@ -1545,7 +1558,9 @@ class LibraryController extends ChangeNotifier {
   /// ids; Songs then gets its own list instead of the whole library.
   void _filterBaseBySource() {
     final source = _source;
-    if (source == null) return;
+    // A VK list (a recommended list, a playlist, an artist's Popular) is
+    // VK's list, the same under any choice: its pills are hidden (plan 12).
+    if (source == null || _view.kind == ViewKind.vkList) return;
     final base = _base ?? _all;
     final ids = _baseEntryIds;
     final tracks = <Track>[];

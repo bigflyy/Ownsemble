@@ -184,6 +184,13 @@ class VkPlaylists extends ChangeNotifier implements ListCatalog {
     ];
   }
 
+  /// [shown] for the account the song lists' pills chose ([source]), or
+  /// every account's for null (plan 12).
+  List<AccountPlaylists> shownOf(int? source) => [
+    for (final part in shown)
+      if (source == null || part.account.id == source) part,
+  ];
+
   /// Every playlist of [sourceId] VK gave, followed albums too.
   List<VkPlaylist> allOf(int sourceId) {
     _loadCache();
