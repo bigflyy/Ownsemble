@@ -264,7 +264,7 @@ void main() {
       }
       expect(credit(), startsWith('Words only'));
       expect(find.byKey(const ValueKey('lyrics-timed')), findsNothing);
-      expect(find.byKey(const ValueKey('lyrics-offset')), findsNothing);
+      expect(find.byKey(const ValueKey('lyrics-earlier')), findsNothing);
       expect(find.byKey(const ValueKey('lyrics-fit')), findsOneWidget);
 
       final memoryBefore = rssMb();
@@ -351,17 +351,20 @@ void main() {
       expect(timed.timed, isTrue);
       expect(credit(), contains('timed by fitting to this recording'));
       expect(find.byKey(const ValueKey('lyrics-timed')), findsOneWidget);
-      expect(find.byKey(const ValueKey('lyrics-offset')), findsOneWidget);
+      // The stepper's earlier button: its middle one hides in a narrow heading.
+      expect(find.byKey(const ValueKey('lyrics-earlier')), findsOneWidget);
 
       // A click on a fitted line ahead jumps to its fitted start (paused,
       // so only the jump can bring it there).
       await playback.playOrPause();
       await tester.pump(const Duration(milliseconds: 500));
       final pausedAt = player.position.inMilliseconds;
+      // The Lyrics place's rows: the fitted lines and the "..." rows it
+      // adds where nothing is sung (plan 10 L); its row keys count these.
+      final view = lyrics.pausedOf(shown);
       final ahead = [
-        for (var i = 0; i < timed.lines.length; i++)
-          if (!timed.lines[i].isGap &&
-              timed.lines[i].startMs! > pausedAt + 15000)
+        for (var i = 0; i < view.lines.length; i++)
+          if (!view.lines[i].isGap && view.lines[i].startMs! > pausedAt + 15000)
             i,
       ];
       if (ahead.isNotEmpty) {
@@ -369,7 +372,7 @@ void main() {
         final line = find.byKey(ValueKey('lyrics-line-$target'));
         await tester.ensureVisible(line);
         await tester.pump(const Duration(milliseconds: 400));
-        final targetMs = timed.lines[target].startMs!;
+        final targetMs = view.lines[target].startMs!;
         await tester.tap(line);
         await waitUntil(
           tester,
@@ -391,17 +394,17 @@ void main() {
       // the line before it, in the break, and in the line after it, the
       // lit row is the one the fitted starts say (the same lead as the
       // screen), and the break lights during its pause.
-      final count = timed.lines.length;
+      final count = view.lines.length;
       int? gap;
       for (var i = 1; i + 1 < count; i++) {
-        final before = timed.lines[i - 1], after = timed.lines[i + 1];
-        if (timed.lines[i].isGap &&
+        final before = view.lines[i - 1], after = view.lines[i + 1];
+        if (view.lines[i].isGap &&
             !before.isGap &&
             !after.isGap &&
             !before.label &&
             !after.label &&
-            timed.lines[i].startMs! - before.startMs! >= 1000 &&
-            after.startMs! - timed.lines[i].startMs! >= 1000) {
+            view.lines[i].startMs! - before.startMs! >= 1000 &&
+            after.startMs! - view.lines[i].startMs! >= 1000) {
           gap = i;
           break;
         }
@@ -414,11 +417,11 @@ void main() {
           ('after', gap + 1),
         ]) {
           // Halfway into the row's own span, less the screen's lead.
-          final start = timed.lines[line].startMs!;
-          final end = timed.lines[line + 1 < count ? line + 1 : line].startMs!;
+          final start = view.lines[line].startMs!;
+          final end = view.lines[line + 1 < count ? line + 1 : line].startMs!;
           final at = (start + end) ~/ 2 - lyricsLeadMs;
           final lit = await litAt(at, count);
-          expect(lit, timed.lineAt(at + lyricsLeadMs), reason: '#$index $name');
+          expect(lit, view.lineAt(at + lyricsLeadMs), reason: '#$index $name');
           expect(lit, line, reason: '#$index $name the break');
           points[name] = at;
         }

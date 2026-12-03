@@ -403,11 +403,16 @@ void main() {
       );
       // 23 s: the first verse's first line is lit.
       expect(shown.lineAt(23000), 1);
-      // The header is a label (H5): shown, never lit, no jump.
+      // The header is a label (H5): shown, never lit, no jump. The Lyrics
+      // place shows a "..." row first: the singing starts at 22 s (plan 10
+      // L), so the place's rows are one further down than the fit's.
       expect(shown.lines[0].label, isTrue);
-      expect(find.byKey(const ValueKey('lyrics-label-0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('lyrics-line-0')), findsNothing);
-      expect(find.byKey(const ValueKey('lyrics-line-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('lyrics-line-0')), findsOneWidget);
+      // The intro's row and the blank line between the verses.
+      expect(find.text('...'), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('lyrics-label-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('lyrics-line-1')), findsNothing);
+      expect(find.byKey(const ValueKey('lyrics-line-2')), findsOneWidget);
       expect(find.text('[Verse 1]'), findsOneWidget);
       expect(find.byType(LyricsTimingControl), findsOneWidget);
 

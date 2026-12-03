@@ -308,7 +308,7 @@ class _LyricsPageState extends State<LyricsPage> {
         final heard = widget.lyrics.heard;
         final yours = widget.lyrics.chosen == heardSource;
         return LyricsLines(
-          lyrics: widget.lyrics.timedOf(lyrics),
+          lyrics: widget.lyrics.pausedOf(lyrics),
           offsetMs: widget.lyrics.offsetOf(lyrics.source),
           position: widget.position,
           positions: widget.positions,
@@ -324,7 +324,7 @@ class _LyricsPageState extends State<LyricsPage> {
       case LyricsShown(:final lyrics) when lyrics.source == editedSource:
         final fitted = widget.lyrics.isFitted(lyrics);
         return LyricsLines(
-          lyrics: widget.lyrics.timedOf(lyrics),
+          lyrics: widget.lyrics.pausedOf(lyrics),
           offsetMs: widget.lyrics.offsetOf(lyrics.source),
           position: widget.position,
           positions: widget.positions,
@@ -384,7 +384,7 @@ class _LyricsPageState extends State<LyricsPage> {
             ? 'Words only, from $label; looking for timed lyrics...'
             : 'Words only, from $label: no source has times for this song';
         return LyricsLines(
-          lyrics: widget.lyrics.timedOf(lyrics),
+          lyrics: widget.lyrics.pausedOf(lyrics),
           offsetMs: widget.lyrics.offsetOf(lyrics.source),
           position: widget.position,
           positions: widget.positions,

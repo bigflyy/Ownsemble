@@ -185,7 +185,7 @@ void main() {
       expect(shown.timed, isTrue, reason: 'timed, so it can be fitted');
       expect(credit(), contains('another version'));
       expect(find.byKey(const ValueKey('lyrics-timed')), findsNothing);
-      expect(find.byKey(const ValueKey('lyrics-offset')), findsNothing);
+      expect(find.byKey(const ValueKey('lyrics-earlier')), findsNothing);
       final firstLine = shown.lines.indexWhere((l) => !l.isGap);
       final before = player.position;
       await tester.tap(find.text(shown.lines[firstLine].text).first);
@@ -247,23 +247,27 @@ void main() {
       expect(fitted.timed, isTrue);
       expect(credit(), contains('fitted to this recording'));
       expect(find.byKey(const ValueKey('lyrics-timed')), findsOneWidget);
-      expect(find.byKey(const ValueKey('lyrics-offset')), findsOneWidget);
+      // The stepper's earlier button: its middle one hides in a narrow heading.
+      expect(find.byKey(const ValueKey('lyrics-earlier')), findsOneWidget);
 
       // A click on a fitted line ahead jumps to its fitted start (paused,
       // so only the jump can bring it there).
       await playback.playOrPause();
       await tester.pump(const Duration(milliseconds: 500));
       final pausedAt = player.position.inMilliseconds;
+      // The Lyrics place's rows: the fitted lines and the "..." rows it
+      // adds where nothing is sung (plan 10 L); its row keys count these.
+      final view = lyrics.pausedOf(shown);
       final target = [
-        for (var i = 0; i < fitted.lines.length; i++)
-          if (!fitted.lines[i].isGap &&
-              fitted.lines[i].startMs! > pausedAt + 15000)
+        for (var i = 0; i < view.lines.length; i++)
+          if (!view.lines[i].isGap && view.lines[i].startMs! > pausedAt + 15000)
             i,
       ].first;
+      final source = fitted.lines.indexOf(view.lines[target]);
       final line = find.byKey(ValueKey('lyrics-line-$target'));
       await tester.ensureVisible(line);
       await tester.pump(const Duration(milliseconds: 400));
-      final targetMs = fitted.lines[target].startMs!;
+      final targetMs = view.lines[target].startMs!;
       await tester.tap(line);
       await waitUntil(
         tester,
@@ -273,7 +277,7 @@ void main() {
       );
       say(
         '#$index clicked line $target: at ${player.position.inMilliseconds}'
-        ' ms, fitted $targetMs, source ${shown.lines[target].startMs}',
+        ' ms, fitted $targetMs, source ${shown.lines[source].startMs}',
       );
       await playback.playOrPause();
 

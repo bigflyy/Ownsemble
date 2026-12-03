@@ -1328,6 +1328,34 @@ class LyricsController extends ChangeNotifier {
     return _timedAt(key, track, lyrics, cache: true);
   }
 
+  /// What the Lyrics place shows of [lyrics]: [timedOf], and when a fit
+  /// timed them, a "..." row wherever nothing is sung for [fitPauseMs] or
+  /// more (plan 10 L, [withPauses]). Only the Lyrics place: the editor and
+  /// the karaoke export read [timedOf], whose rows match the fit's.
+  Lyrics pausedOf(Lyrics lyrics) {
+    final timed = timedOf(lyrics);
+    final track = _track;
+    if (identical(timed, lyrics) ||
+        track == null ||
+        fitFor(lyrics)?.starts == null) {
+      return timed;
+    }
+    final songMs = track.durationSec > 0 ? track.durationSec * 1000 : null;
+    final offset = offsetOf(lyrics.source);
+    final last = _lastPaused;
+    if (last != null &&
+        identical(last.$1, timed) &&
+        last.$2 == songMs &&
+        last.$3 == offset) {
+      return last.$4;
+    }
+    final paused = withPauses(timed, songMs: songMs, offsetMs: offset);
+    _lastPaused = (timed, songMs, offset, paused);
+    return paused;
+  }
+
+  (Lyrics, int?, int, Lyrics)? _lastPaused;
+
   /// [timedOf] for the upload [key] of [track]. Only the song shown is
   /// [cache]d: the Lyrics place gets the same object between builds, and
   /// another song read for an export must not take that place.

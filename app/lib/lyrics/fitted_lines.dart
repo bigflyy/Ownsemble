@@ -353,3 +353,100 @@ bool sameFitWords(List<List<WordTime?>?>? a, List<List<WordTime?>?>? b) {
   }
   return true;
 }
+
+/// How long nothing may be sung before fitted lyrics show a "..." row
+/// there (plan 10 L). The user may want it tweaked later (2026-12-03: "not
+/// sure about 8s"): this is the one place to change it. The same length as
+/// heard lyrics' gap rows.
+const fitPauseMs = 8000;
+
+/// [lyrics] (a fit's, as [withStarts] made them) with an empty timed row,
+/// shown as "...", wherever nothing is sung for [pauseMs] or more, so the
+/// line before does not stay lit through the music (plan 10 L):
+///
+/// - at 0 when the first lit row starts that late (a long intro);
+/// - where a sung line ends when the next lit row starts that much later;
+/// - where the last sung line ends when the song ([songMs]) goes on that
+///   long after it.
+///
+/// [offsetMs] is the hand offset the place shows the lyrics with (a row at
+/// t is heard at t + [offsetMs]): it changes how long the intro and the end
+/// are heard, not the pauses between lines.
+///
+/// A line's end is its last timed word's: the fit gives word times only to
+/// the lines it is sure of, so no row follows a line it was not sure of.
+/// A gap row the lyrics have already is kept and nothing is added beside
+/// it (its own time may mark a held note the fit's word end misses). A row
+/// goes before the first header between the two lines (a header heads the
+/// part after the music), else after the rows that start by the line's
+/// end (an edit's lines passed over); rows after it that started earlier
+/// (never lit, never jumped to) take its start, so the rows stay in time
+/// order for [Lyrics.lineAt]. Gives [lyrics] itself when nothing is added,
+/// and plain lyrics as they are.
+Lyrics withPauses(
+  Lyrics lyrics, {
+  int? songMs,
+  int offsetMs = 0,
+  int pauseMs = fitPauseMs,
+}) {
+  if (!lyrics.timed) return lyrics;
+  final lines = [...lyrics.lines];
+  bool lit(LyricLine line) => !line.label && !line.passed;
+  // Row index -> the gap row to put before it (lines.length: at the end).
+  final before = <int, LyricLine>{};
+
+  // Where a row starting at [at] goes among lines[from..to); the rows
+  // from there on that start earlier are moved to [at].
+  int placeOf(int at, int from, int to) {
+    var place = from;
+    while (place < to && !lines[place].label && lines[place].startMs! <= at) {
+      place++;
+    }
+    for (var k = place; k < to && lines[k].startMs! < at; k++) {
+      lines[k] = lines[k].movedTo(at);
+    }
+    return place;
+  }
+
+  final first = lines.indexWhere(lit);
+  if (first >= 0 &&
+      !lines[first].isGap &&
+      lines[first].startMs! + offsetMs >= pauseMs) {
+    before[0] = LyricLine('', startMs: 0, endMs: lines[first].startMs);
+  }
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    if (!lit(line) || line.isGap) continue;
+    final end = line.words?.whereType<WordTime>().lastOrNull?.endMs;
+    if (end == null) continue;
+    var next = i + 1;
+    while (next < lines.length && !lit(lines[next])) {
+      next++;
+    }
+    if (next < lines.length) {
+      final nextStart = lines[next].startMs!;
+      if (lines[next].isGap || nextStart - end < pauseMs) continue;
+      before[placeOf(end, i + 1, next)] = LyricLine(
+        '',
+        startMs: end,
+        endMs: nextStart,
+      );
+    } else if (songMs != null && songMs - (end + offsetMs) >= pauseMs) {
+      before[placeOf(end, i + 1, lines.length)] = LyricLine(
+        '',
+        startMs: end,
+        endMs: songMs - offsetMs,
+      );
+    }
+  }
+  if (before.isEmpty) return lyrics;
+  return Lyrics(
+    source: lyrics.source,
+    lines: [
+      for (var i = 0; i <= lines.length; i++) ...[
+        ?before[i],
+        if (i < lines.length) lines[i],
+      ],
+    ],
+  );
+}

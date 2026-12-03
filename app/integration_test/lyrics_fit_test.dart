@@ -287,16 +287,19 @@ void main() {
     await playback.playOrPause();
     await tester.pump(const Duration(milliseconds: 500));
     final pausedAt = player.position.inMilliseconds;
+    // The Lyrics place's rows: the fitted lines and the "..." rows it
+    // adds where nothing is sung (plan 10 L); its row keys count these.
+    final view = lyrics.pausedOf(shown);
     final target = [
-      for (var i = 0; i < fitted.lines.length; i++)
-        if (!fitted.lines[i].isGap &&
-            fitted.lines[i].startMs! > pausedAt + 15000)
+      for (var i = 0; i < view.lines.length; i++)
+        if (!view.lines[i].isGap && view.lines[i].startMs! > pausedAt + 15000)
           i,
     ].first;
+    final source = fitted.lines.indexOf(view.lines[target]);
     final line = find.byKey(ValueKey('lyrics-line-$target'));
     await tester.ensureVisible(line);
     await tester.pump(const Duration(milliseconds: 400));
-    final targetMs = fitted.lines[target].startMs!;
+    final targetMs = view.lines[target].startMs!;
     await tester.tap(line);
     await waitUntil(
       tester,
@@ -306,10 +309,10 @@ void main() {
     );
     say(
       'paused at $pausedAt ms, clicked line $target (fitted $targetMs ms, '
-      'source ${shown.lines[target].startMs} ms): now at '
+      'source ${shown.lines[source].startMs} ms): now at '
       '${player.position.inMilliseconds} ms',
     );
-    expect(lyrics.timedOf(shown).lineAt(targetMs + 120), target);
+    expect(lyrics.pausedOf(shown).lineAt(targetMs + 120), target);
     await playback.playOrPause();
 
     // The lit line follows the fitted times.
@@ -346,7 +349,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       final at = player.position.inMilliseconds;
-      final expected = fitted.lineAt(at + 120);
+      final expected = view.lineAt(at + 120);
       final bySource = shown.lineAt(at + 120);
       final lit = litLine();
       checks.add('$at ms: lit $lit, fitted $expected, source $bySource');
