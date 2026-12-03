@@ -1738,6 +1738,18 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       ''').first['total']
           as int;
 
+  /// Bytes of downloaded audio, counting each file once even when several
+  /// songs point at it.
+  int downloadedBytes() =>
+      _db.select('''
+        SELECT coalesce(sum(bytes), 0) AS total FROM (
+          SELECT path, max(bytes) AS bytes FROM audio_files
+          WHERE pinned = 1
+          GROUP BY path
+        )
+      ''').first['total']
+          as int;
+
   /// Cached (not downloaded) songs in the order the cache limit removes
   /// them: played longest ago first; never played counts from when the
   /// file was stored. Files a downloaded song also uses are left out: they
@@ -1762,6 +1774,27 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   ];
 
   /// How many songs' stored audio is the file at [path].
+  /// How many songs point at each stored file, read once for a whole
+  /// clearing of the cache.
+  Map<String, int> audioPathUseCounts() => {
+    for (final row in _db.select(
+      'SELECT path, count(*) AS n FROM audio_files GROUP BY path',
+    ))
+      row['path'] as String: row['n'] as int,
+  };
+
+  /// Forgets the stored audio of [trackIds], in one transaction.
+  void removeAudioFiles(Iterable<int> trackIds) => _transaction(() {
+    final delete = _db.prepare('DELETE FROM audio_files WHERE track_id = ?');
+    try {
+      for (final id in trackIds) {
+        delete.execute([id]);
+      }
+    } finally {
+      delete.close();
+    }
+  });
+
   int audioPathUsers(String path) =>
       _db.select('SELECT count(*) AS n FROM audio_files WHERE path = ?', [
             path,

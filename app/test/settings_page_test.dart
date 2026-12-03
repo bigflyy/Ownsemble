@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/library/file_print.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/search_index.dart';
 import 'package:ownsemble/library/track.dart';
+import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/ui/catalog_search.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/settings_page.dart';
@@ -143,7 +146,13 @@ void main() {
     store.close();
   });
 
-  Future<void> pumpPage(WidgetTester tester, {bool withAccounts = true}) async {
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    bool withAccounts = true,
+    AudioStorage? storage,
+    Set<int> Function()? inUse,
+    void Function(String folder)? openFolder,
+  }) async {
     // Tall enough for every section without scrolling.
     tester.view.physicalSize = const Size(1000, 3000);
     tester.view.devicePixelRatio = 1;
@@ -158,6 +167,9 @@ void main() {
             accounts: withAccounts ? accounts : null,
             sources: withAccounts ? editor : null,
             catalog: withAccounts ? catalog : null,
+            storage: storage,
+            inUse: inUse,
+            openFolder: openFolder,
           ),
         ),
       ),
@@ -387,5 +399,105 @@ void main() {
     expect(find.byKey(const ValueKey('setting-theme-dark')), findsOneWidget);
     expect(find.byKey(const ValueKey('setting-hear-gpu')), findsOneWidget);
     expect(find.byKey(const ValueKey('setting-merge-likely')), findsNothing);
+  });
+
+  group('Storage (C1)', () {
+    const gb = 1024 * 1024 * 1024;
+    late Directory dir;
+    late AudioStorage storage;
+    late List<Track> tracks;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('ownsemble_settings');
+      storage = AudioStorage(dataDir: dir.path, store: store);
+      tracks = store.loadAll();
+      // Rows only: the sizes are what the store recorded.
+      store.saveAudioFile(
+        tracks[0].id,
+        'cache/a.mp3',
+        gb * 6 ~/ 5,
+        pinned: true,
+      );
+      store.saveAudioFile(tracks[1].id, 'cache/b.mp3', gb * 3 ~/ 2);
+      store.saveAudioFile(tracks[2].id, 'cache/c.mp3', gb ~/ 2);
+      // As loaded now, with their stored files.
+      final loaded = {for (final t in store.loadAll()) t.id: t};
+      tracks = [for (final t in tracks) loaded[t.id]!];
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    testWidgets('the cache shows its use and limit, downloads apart', (
+      tester,
+    ) async {
+      await pumpPage(tester, storage: storage);
+      expect(find.text('2 GB used of 5 GB'), findsOneWidget);
+      expect(find.textContaining('Downloaded songs (1.2 GB)'), findsOneWidget);
+      expect(picked(tester, 'limit-5'), isTrue);
+    });
+
+    testWidgets('a smaller limit trims the cache at once, downloads stay', (
+      tester,
+    ) async {
+      await pumpPage(tester, storage: storage, inUse: () => const {});
+      await tap(tester, 'limit-1');
+      expect(storage.limitBytes, gb);
+      expect(storage.cachedBytes, lessThanOrEqualTo(gb));
+      expect(storage.downloadedBytes, gb * 6 ~/ 5);
+      expect(picked(tester, 'limit-1'), isTrue);
+      expect(find.textContaining('used of 1 GB'), findsOneWidget);
+
+      await tap(tester, 'limit-none');
+      expect(storage.limitBytes, isNull);
+      expect(find.textContaining('no limit'), findsOneWidget);
+    });
+
+    testWidgets('a smaller limit keeps the song playing', (tester) async {
+      await pumpPage(tester, storage: storage, inUse: () => {tracks[1].id});
+      await tap(tester, 'limit-1');
+      expect(storage.stateOf(tracks[1]).path, 'cache/b.mp3');
+    });
+
+    testWidgets('Clear cache asks first; the song playing keeps its file', (
+      tester,
+    ) async {
+      await pumpPage(tester, storage: storage, inUse: () => {tracks[2].id});
+      await tester.tap(find.byKey(const ValueKey('settings-clear-cache')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Downloaded songs stay'), findsOneWidget);
+      // The song in use is not counted among the songs that go.
+      expect(
+        find.textContaining('Removes 1 cached song (1.5 GB)'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(storage.cachedBytes, 2 * gb);
+
+      await tester.tap(find.byKey(const ValueKey('settings-clear-cache')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('clear-cache-confirm')));
+      await tester.pumpAndSettle();
+      expect(storage.stateOf(tracks[1]).path, isNull);
+      expect(storage.stateOf(tracks[2]).path, 'cache/c.mp3');
+      expect(storage.stateOf(tracks[0]).pinned, isTrue);
+      expect(storage.cachedBytes, gb ~/ 2);
+      expect(find.textContaining('1.5 GB freed'), findsOneWidget);
+    });
+
+    testWidgets('the data folder is shown and Open folder opens it', (
+      tester,
+    ) async {
+      final opened = <String>[];
+      await pumpPage(tester, storage: storage, openFolder: opened.add);
+      expect(find.text(dir.path), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('settings-open-folder')));
+      await tester.pump();
+      expect(opened, [dir.path]);
+    });
+
+    testWidgets('without storage there is no Storage section', (tester) async {
+      await pumpPage(tester);
+      expect(find.byKey(const ValueKey('settings-clear-cache')), findsNothing);
+    });
   });
 }

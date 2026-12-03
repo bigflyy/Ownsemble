@@ -506,7 +506,9 @@ void main() {
             playingFirst ||
             catalogPlays ||
             forYouStep != null ||
-            playlistsStep != null
+            playlistsStep != null ||
+            // Settings shows the cache's use (plan 13 C2).
+            view.kind == ViewKind.settings
         ? _ShownPlayer(storage)
         : PlayerService(muted: true, dataDir: '.');
     // A made-up VK: what the search finds and an add that always works.
@@ -1689,7 +1691,7 @@ void main() {
       dark: true,
       rail: true,
       dock: PlayerDock.bottom,
-      size: const Size(1280, 1400),
+      size: const Size(1280, 1800),
       view: const LibraryView(ViewKind.settings),
       twoAccounts: true,
       accountsReady: true,

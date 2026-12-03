@@ -105,6 +105,10 @@ class FitJob {
   final String source;
   FitStage stage;
 
+  /// The song whose stored file the fit reads, once it is asked for; the
+  /// cache keeps that file meanwhile (plan 13).
+  Track? track;
+
   /// Hears every step that shows (a karaoke export's status row).
   void Function(FitStage stage)? onStage;
 }
@@ -451,6 +455,7 @@ class LyricsFitter extends ChangeNotifier {
         path = audioPath;
       } else {
         _set(job, const FitSaving(0));
+        job.track = track;
         path = await audioOf(track, (share) => _move(job, FitSaving(share)));
         audioMs = clock.elapsedMilliseconds - modelMs;
         // Another version chosen meanwhile: the saved file is that

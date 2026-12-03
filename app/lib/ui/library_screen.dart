@@ -1666,6 +1666,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             accounts: widget.account,
                             sources: widget.sources,
                             catalog: widget.catalog,
+                            storage: _storage,
+                            // The song playing and the songs being heard,
+                            // fitted or made into karaoke keep their files
+                            // (plan 13 C1, review).
+                            inUse: () => {
+                              ?widget.player.current?.id,
+                              ?widget.lyricsHearer?.job?.track.id,
+                              ?widget.lyricsFitter?.job?.track?.id,
+                              ?widget.karaoke?.job?.request.track.id,
+                            },
                           )
                         : view.kind == ViewKind.lyricsEdit && _edit != null
                         ? LyricsEditPage(

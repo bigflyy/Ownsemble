@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../library/library_records.dart';
+import '../storage/audio_storage.dart';
 import 'accounts_dialog.dart';
 import 'catalog_search.dart';
 import 'shell_settings.dart';
@@ -30,6 +34,9 @@ class SettingsPage extends StatefulWidget {
     this.accounts,
     this.sources,
     this.catalog,
+    this.storage,
+    this.inUse,
+    this.openFolder,
   });
 
   final ShellSettings settings;
@@ -45,6 +52,16 @@ class SettingsPage extends StatefulWidget {
 
   /// Where + adds a found song; no such row without it.
   final CatalogSearch? catalog;
+
+  /// The stored audio; no Storage section without it.
+  final AudioStorage? storage;
+
+  /// The songs the cache must keep now: the one playing keeps playing, and
+  /// the ones Hear the words, Fit or a karaoke video are reading.
+  final Set<int> Function()? inUse;
+
+  /// Opens a folder in the file manager; the system's own when null.
+  final void Function(String folder)? openFolder;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -68,6 +85,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ?widget.accounts,
       ?widget.sources,
       ?widget.catalog,
+      ?widget.storage,
     ]),
     builder: (context, _) => ListView(
       key: const ValueKey('settings-page'),
@@ -79,7 +97,12 @@ class _SettingsPageState extends State<SettingsPage> {
             constraints: const BoxConstraints(maxWidth: settingsColumnWidth),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [_look(), _lyrics(), ?_library(context)],
+              children: [
+                _look(),
+                _lyrics(),
+                ?_library(context),
+                ?_storage(context),
+              ],
             ),
           ),
         ),
@@ -339,6 +362,178 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
       ],
     );
+  }
+
+  Widget? _storage(BuildContext context) {
+    final storage = widget.storage;
+    if (storage == null) return null;
+    final colors = OwnColors.of(context);
+    final used = storage.cachedBytes;
+    final limit = storage.limitBytes;
+    final keep = widget.inUse ?? () => const <int>{};
+    final shown = [for (final gb in cacheLimitChoices) gb * _gb];
+    return _Section(
+      title: 'Storage',
+      rows: [
+        _SettingRow(
+          label: 'Song cache',
+          hint:
+              'Songs saved while they play. Downloaded songs '
+              '(${sizeText(storage.downloadedBytes)}) never count and are '
+              'never removed.',
+          below: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      key: const ValueKey('settings-cache-bar'),
+                      minHeight: 8,
+                      value: limit == null || limit == 0
+                          ? 0
+                          : (used / limit).clamp(0.0, 1.0),
+                      backgroundColor: colors.raised,
+                      color: colors.accent,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${sizeText(used)} used of '
+                  '${limit == null ? 'no limit' : sizeText(limit)}',
+                  style: TextStyle(fontSize: 12, color: colors.text),
+                ),
+              ],
+            ),
+          ),
+          control: null,
+        ),
+        _SettingRow(
+          label: 'Cache limit',
+          hint: 'The cached songs played longest ago go first when it is full',
+          control: _Choices(
+            label: 'Cache limit',
+            options: [
+              for (final bytes in shown)
+                _Option(
+                  'limit-${bytes ~/ _gb}',
+                  sizeText(bytes),
+                  limit == bytes,
+                  () => storage.setLimit(bytes, keep: keep()),
+                ),
+              // A limit set some other way still shows.
+              if (limit != null && !shown.contains(limit))
+                _Option('limit-other', sizeText(limit), true, () {}),
+              _Option(
+                'limit-none',
+                'No limit',
+                limit == null,
+                () => storage.setLimit(null, keep: keep()),
+              ),
+            ],
+          ),
+        ),
+        _SettingRow(
+          label: 'Clear cache',
+          hint:
+              'Removes cached songs now (asks first). The song playing keeps '
+              'playing.',
+          control: OutlinedButton(
+            key: const ValueKey('settings-clear-cache'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: used == 0
+                ? null
+                : () => _clearCache(context, storage, keep),
+            child: const Text('Clear cache'),
+          ),
+        ),
+        _SettingRow(
+          label: 'Data folder',
+          hint: storage.dataDir,
+          control: OutlinedButton(
+            key: const ValueKey('settings-open-folder'),
+            onPressed: () =>
+                (widget.openFolder ?? openInFileManager)(storage.dataDir),
+            child: const Text('Open folder'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _clearCache(
+    BuildContext context,
+    AudioStorage storage,
+    Set<int> Function() keep,
+  ) async {
+    final (:songs, :bytes) = storage.clearable(keep: keep());
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Clear the cache?'),
+        content: Text(
+          'Removes $songs cached ${songs == 1 ? 'song' : 'songs'} '
+          '(${sizeText(bytes)}) from this computer; they '
+          'stream again when played. Downloaded songs stay, and the song '
+          'playing keeps playing.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            key: const ValueKey('clear-cache-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Clear cache'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true || !context.mounted) return;
+    final cleared = storage.clearCache(keep: keep());
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Cache cleared: ${sizeText(cleared.bytes)} freed.'),
+        ),
+      );
+  }
+}
+
+const _gb = 1024 * 1024 * 1024;
+
+/// The cache limits Settings offers, in GB, besides No limit.
+const cacheLimitChoices = [1, 2, 5, 10, 20];
+
+/// A size as people read it: "350 MB", "1.2 GB", "5 GB".
+String sizeText(int bytes) {
+  const mb = 1024 * 1024;
+  if (bytes < _gb) return '${(bytes / mb).round()} MB';
+  if (bytes % _gb == 0) return '${bytes ~/ _gb} GB';
+  return '${(bytes / _gb).toStringAsFixed(1)} GB';
+}
+
+/// Opens [folder] in the system's file manager; nothing happens when there
+/// is none to start.
+Future<void> openInFileManager(String folder) async {
+  final path = p.absolute(folder);
+  final (command, arguments) = Platform.isWindows
+      ? ('explorer.exe', [path])
+      : Platform.isMacOS
+      ? ('open', [path])
+      : ('xdg-open', [path]);
+  try {
+    await Process.run(command, arguments);
+  } on ProcessException {
+    // No file manager here: the path is on the page to copy.
   }
 }
 

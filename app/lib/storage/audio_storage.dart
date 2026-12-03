@@ -80,9 +80,101 @@ class AudioStorage extends ChangeNotifier {
     _progress.value++;
   }
 
-  /// Cache limit for songs that are not downloaded, in bytes.
-  int get limitBytes =>
-      int.tryParse(_store.readSetting(limitSetting) ?? '') ?? defaultLimitBytes;
+  /// The stored limit's value for No limit (Settings, plan 13).
+  static const noLimit = 'none';
+
+  /// Cache limit for songs that are not downloaded, in bytes; null for no
+  /// limit.
+  int? get limitBytes {
+    final text = _store.readSetting(limitSetting);
+    if (text == noLimit) return null;
+    return int.tryParse(text ?? '') ?? defaultLimitBytes;
+  }
+
+  /// Bytes of cached songs (each file once), the part the limit counts.
+  int get cachedBytes => _store.cachedBytes();
+
+  /// Bytes of downloaded songs (each file once): never counted, never
+  /// removed by the limit or Clear cache.
+  int get downloadedBytes => _store.downloadedBytes();
+
+  /// Sets the cache limit ([bytes] null: no limit) and trims the cache down
+  /// to it at once; [keep] (the song playing) stays. Returns the ids of
+  /// songs removed.
+  List<int> setLimit(int? bytes, {Set<int> keep = const {}}) {
+    _store.writeSetting(limitSetting, bytes == null ? noLimit : '$bytes');
+    final removed = applyLimit(keep: keep);
+    notifyListeners();
+    return removed;
+  }
+
+  /// Removes every cached song except [keep] (the songs in use: the one
+  /// playing keeps playing) and songs being saved or downloaded now.
+  /// Downloaded songs stay. Returns how many songs lost their stored audio
+  /// and the bytes of the files deleted.
+  ({int songs, int bytes}) clearCache({Set<int> keep = const {}}) {
+    final evicted = _evict(keep: keep);
+    return (songs: evicted.ids.length, bytes: evicted.bytes);
+  }
+
+  /// What [clearCache] would remove now: songs and bytes, for its question.
+  ({int songs, int bytes}) clearable({Set<int> keep = const {}}) {
+    final users = _store.audioPathUseCounts();
+    var songs = 0;
+    var bytes = 0;
+    for (final cached in _store.evictionOrder()) {
+      if (_spared(cached.trackId, keep)) continue;
+      songs++;
+      final others = (users[cached.path] ?? 1) - 1;
+      users[cached.path] = others;
+      if (others == 0) bytes += cached.bytes;
+    }
+    return (songs: songs, bytes: bytes);
+  }
+
+  bool _spared(int trackId, Set<int> keep) =>
+      keep.contains(trackId) ||
+      _saving.containsKey(trackId) ||
+      _downloading.contains(trackId);
+
+  /// Takes cached songs' audio away in the limit's order (played longest ago
+  /// first), skipping [_spared] ones, until [enough] (given the bytes gone
+  /// so far) says so. A file goes with its last song; a file that cannot be
+  /// deleted (open elsewhere, on Windows) keeps its song cached, so no file
+  /// is left that nothing counts. One read of the users, one transaction.
+  ({List<int> ids, int bytes}) _evict({
+    required Set<int> keep,
+    bool Function(int gone)? enough,
+  }) {
+    final users = _store.audioPathUseCounts();
+    final ids = <int>[];
+    var gone = 0;
+    for (final cached in _store.evictionOrder()) {
+      if (enough != null && enough(gone)) break;
+      if (_spared(cached.trackId, keep)) continue;
+      final others = (users[cached.path] ?? 1) - 1;
+      if (others == 0) {
+        try {
+          fileAt(cached.path).deleteSync();
+        } on PathNotFoundException {
+          // Already gone: only the row is left to forget.
+        } on FileSystemException {
+          continue;
+        }
+        gone += cached.bytes;
+      }
+      users[cached.path] = others;
+      ids.add(cached.trackId);
+    }
+    if (ids.isNotEmpty) {
+      _store.removeAudioFiles(ids);
+      for (final id in ids) {
+        _changed[id] = (path: null, pinned: false);
+      }
+      notifyListeners();
+    }
+    return (ids: ids, bytes: gone);
+  }
 
   /// Where [track]'s audio is stored, relative to the data folder.
   String relativePathFor(Track track) =>
@@ -133,25 +225,10 @@ class AudioStorage extends ChangeNotifier {
   /// another song still points at. Returns the ids of songs removed.
   List<int> applyLimit({Set<int> keep = const {}}) {
     final limit = limitBytes;
-    final removed = <int>[];
-    if (_store.cachedBytes() <= limit) return removed;
-    for (final cached in _store.evictionOrder()) {
-      if (keep.contains(cached.trackId)) continue;
-      _store.removeAudioFile(cached.trackId);
-      _changed[cached.trackId] = (path: null, pinned: false);
-      removed.add(cached.trackId);
-      if (_store.audioPathUsers(cached.path) == 0) {
-        try {
-          fileAt(cached.path).deleteSync();
-        } on FileSystemException {
-          // Already gone, or open elsewhere: the row is gone either way and
-          // a leftover file is only wasted space.
-        }
-      }
-      if (_store.cachedBytes() <= limit) break;
-    }
-    if (removed.isNotEmpty) notifyListeners();
-    return removed;
+    if (limit == null) return [];
+    final cached = _store.cachedBytes();
+    if (cached <= limit) return [];
+    return _evict(keep: keep, enough: (gone) => cached - gone <= limit).ids;
   }
 
   /// Downloads [track]: keeps its audio until the user removes it. A song

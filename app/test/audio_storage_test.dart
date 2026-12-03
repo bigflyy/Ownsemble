@@ -372,4 +372,117 @@ void main() {
     storage.applyLimit();
     expect(storage.stateOf(songs[0]).path, isNull);
   });
+
+  group('Settings, Storage (plan 13 C1)', () {
+    test('the use is told apart: cached songs and downloaded songs', () {
+      cache(0, 100, pinned: true);
+      cache(1, 50);
+      cache(2, 30);
+      expect(storage.cachedBytes, 80);
+      expect(storage.downloadedBytes, 100);
+    });
+
+    test('a smaller limit trims the cache at once, the oldest first, never '
+        'a downloaded song nor the song playing', () {
+      cache(0, 100, pinned: true);
+      for (var i = 1; i <= 4; i++) {
+        cache(i, 100);
+      }
+      // Played lately: it stays longest.
+      store.addPlay(
+        songs[1].id,
+        atMs: DateTime.now().millisecondsSinceEpoch + 60000,
+      );
+      var heard = 0;
+      storage.addListener(() => heard++);
+
+      // Song 2, stored first, would go first; it plays, so 3 and 4 go.
+      final removed = storage.setLimit(250, keep: {songs[2].id});
+      expect(removed, [songs[3].id, songs[4].id]);
+      expect(storage.limitBytes, 250);
+      expect(store.readSetting(AudioStorage.limitSetting), '250');
+      expect(storage.stateOf(songs[0]).pinned, isTrue);
+      expect(storage.stateOf(songs[1]).path, isNotNull);
+      expect(storage.stateOf(songs[2]).path, isNotNull);
+      expect(storage.cachedBytes, 200);
+      expect(heard, greaterThan(0));
+    });
+
+    test('No limit keeps every cached song and survives a restart', () {
+      storage.setLimit(null);
+      expect(storage.limitBytes, isNull);
+      for (var i = 0; i < 5; i++) {
+        cache(i, 100);
+      }
+      expect(storage.cachedBytes, 500);
+      final again = AudioStorage(dataDir: dir.path, store: store);
+      expect(again.limitBytes, isNull);
+      expect(again.applyLimit(), isEmpty);
+
+      storage.setLimit(AudioStorage.defaultLimitBytes);
+      expect(
+        AudioStorage(dataDir: dir.path, store: store).limitBytes,
+        AudioStorage.defaultLimitBytes,
+      );
+    });
+
+    test('Clear cache removes cached audio only, keeps the song playing and '
+        'says what it freed', () {
+      final pinned = cache(0, 100, pinned: true);
+      final paths = [for (var i = 1; i <= 3; i++) cache(i, 40)];
+
+      final cleared = storage.clearCache(keep: {songs[3].id});
+      expect(cleared, (songs: 2, bytes: 80));
+      expect(storage.fileAt(paths[0]).existsSync(), isFalse);
+      expect(storage.fileAt(paths[1]).existsSync(), isFalse);
+      expect(storage.fileAt(paths[2]).existsSync(), isTrue);
+      expect(storage.stateOf(songs[3]).path, paths[2]);
+      expect(storage.fileAt(pinned).existsSync(), isTrue);
+      expect(storage.stateOf(songs[0]).pinned, isTrue);
+      expect(storage.cachedBytes, 40);
+      expect(storage.downloadedBytes, 100);
+    });
+
+    test('Clear cache keeps a file the playing song shares with another', () {
+      final path = cache(1, 40);
+      // A merged copy pointing at the same file.
+      store.saveAudioFile(songs[2].id, path, 40);
+      final cleared = storage.clearCache(keep: {songs[1].id});
+      expect(cleared.songs, 1);
+      expect(cleared.bytes, 0, reason: 'the file itself stays');
+      expect(storage.fileAt(path).existsSync(), isTrue);
+    });
+
+    test('a file that cannot be deleted keeps its song cached, so no file '
+        'is left that nothing counts (review)', () {
+      final kept = cache(1, 40);
+      final gone = cache(2, 40);
+      // A folder where song 1's file is: deleting it as a file fails, as a
+      // file another program holds open does on Windows.
+      storage.fileAt(kept).deleteSync();
+      Directory(storage.fileAt(kept).path).createSync();
+      final cleared = storage.clearCache();
+      expect(cleared, (songs: 1, bytes: 40));
+      expect(storage.stateOf(songs[1]).path, kept);
+      expect(storage.stateOf(songs[2]).path, isNull);
+      expect(storage.fileAt(gone).existsSync(), isFalse);
+      expect(storage.cachedBytes, 40);
+    });
+
+    test('what Clear cache would remove leaves out the songs in use and '
+        'shared files', () {
+      cache(0, 100, pinned: true);
+      final shared = cache(1, 40);
+      store.saveAudioFile(songs[2].id, shared, 40);
+      cache(3, 30);
+      cache(4, 20);
+      expect(storage.clearable(keep: {songs[4].id}), (songs: 3, bytes: 70));
+      expect(storage.clearable(keep: {songs[1].id}), (songs: 3, bytes: 50));
+    });
+
+    test('Clear cache with nothing cached does nothing', () {
+      cache(0, 100, pinned: true);
+      expect(storage.clearCache(), (songs: 0, bytes: 0));
+    });
+  });
 }
