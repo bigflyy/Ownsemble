@@ -46,7 +46,7 @@ class WordsLiveBench {
   final LyricsController lyrics;
   final LyricsFitter? fitter;
 
-  /// "kind=ownerId_audioId", kind one of heard, lrc, fit.
+  /// "kind=ownerId_audioId", kind one of heard, lrc, fit, mixed, pauses.
   final List<String> keys;
 
   Future<Map<String, Object?>> run() async {
@@ -98,12 +98,20 @@ class WordsLiveBench {
     final asked = Stopwatch()..start();
     while (!(lyrics.state is LyricsShown &&
             !(lyrics.state as LyricsShown).refreshing) &&
+        !(kind == 'pauses' &&
+            (lyrics.state is LyricsMissing || lyrics.state is LyricsFailed)) &&
         asked.elapsed < const Duration(seconds: 40)) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     final state = lyrics.state;
     if (state is! LyricsShown) {
       row['lyrics'] = '${state.runtimeType}';
+      return;
+    }
+    if (kind == 'pauses') {
+      // Plan 10 L: fitted lyrics, the "..." rows the Lyrics place adds.
+      if (!lyrics.isFitted(state.lyrics)) row['fit'] = await _fit(state.lyrics);
+      row['pauses'] = await _pauses(state.lyrics);
       return;
     }
     if (kind == 'fit') {
@@ -356,6 +364,142 @@ class WordsLiveBench {
       'outOfOrder': outOfOrder,
       'outsideTheirLine': outsideLine,
     };
+  }
+
+  /// Plan 10 L: the "..." rows the Lyrics place shows for [source] after its
+  /// fit, and for the intro, the first pause between lines and the end: the
+  /// song moved into the middle of the row, the row lit there in the window.
+  Future<Map<String, Object?>> _pauses(Lyrics source) async {
+    final timed = lyrics.timedOf(source);
+    final shown = lyrics.pausedOf(source);
+    final offset = lyrics.offsetOf(source.source);
+    final facts = <String, Object?>{
+      'fitted': lyrics.isFitted(source),
+      'rowsFitted': timed.lines.length,
+      'rowsShown': shown.lines.length,
+    };
+    // Why rows were added or not: the gap rows the lyrics have already,
+    // the intro, the longest pause after a line with word times, and the
+    // song after the last such line.
+    bool lit(LyricLine line) => !line.label && !line.passed;
+    int? endOf(LyricLine line) =>
+        line.words?.whereType<WordTime>().lastOrNull?.endMs;
+    final firstLit = timed.lines.where(lit).firstOrNull;
+    int? longest;
+    int? lastEnd;
+    var lastTimed = -1;
+    for (var i = 0; i < timed.lines.length; i++) {
+      final line = timed.lines[i];
+      final end = endOf(line);
+      if (!lit(line) || line.isGap || end == null) continue;
+      lastEnd = end;
+      lastTimed = i;
+      final next = timed.lines.skip(i + 1).where(lit).firstOrNull;
+      if (next == null || next.isGap) continue;
+      final pause = next.startMs! - end;
+      if (longest == null || pause > longest) longest = pause;
+    }
+    final songMs = lyrics.track == null
+        ? null
+        : lyrics.track!.durationSec * 1000;
+    facts['why'] = {
+      'gapRowsAlready': timed.lines.where((l) => l.isGap && lit(l)).length,
+      'firstLitStartMs': firstLit?.startMs,
+      'firstLitIsGap': firstLit?.isGap,
+      'linesWithWordTimes': timed.lines.where((l) => endOf(l) != null).length,
+      'longestPauseAfterTimedLineMs': longest,
+      // After the last line with word times: lit rows (lines the fit was
+      // not sure of, or a gap row of the lyrics' own) mean no end row.
+      'litRowsAfterLastTimedLine': lastTimed < 0
+          ? null
+          : timed.lines.skip(lastTimed + 1).where(lit).length,
+      'gapRowAfterLastTimedLine': lastTimed < 0
+          ? null
+          : timed.lines.skip(lastTimed + 1).any((l) => l.isGap && lit(l)),
+      'songAfterLastTimedLineMs': songMs == null || lastEnd == null
+          ? null
+          : songMs - lastEnd,
+    };
+    // The rows the place added: gap rows past the fitted ones, in order.
+    final added = <int>[];
+    var t = 0;
+    for (var i = 0; i < shown.lines.length; i++) {
+      // A header or passed row moved to a row's start is not new.
+      if (t < timed.lines.length &&
+          (identical(shown.lines[i], timed.lines[t]) ||
+              !shown.lines[i].isGap)) {
+        t++;
+      } else {
+        added.add(i);
+      }
+    }
+    String kindOf(int i) => i == 0
+        ? 'intro'
+        : shown.lines.skip(i + 1).every((line) => line.label || line.passed)
+        ? 'end'
+        : 'between';
+    facts['added'] = [
+      for (final i in added)
+        {
+          'row': i,
+          'kind': kindOf(i),
+          'atMs': shown.lines[i].startMs,
+          'lengthMs': shown.lines[i].endMs! - shown.lines[i].startMs!,
+        },
+    ];
+    final checked = <Map<String, Object?>>[];
+    for (final want in ['intro', 'between', 'end']) {
+      final i = added.where((i) => kindOf(i) == want).firstOrNull;
+      if (i == null) continue;
+      final line = shown.lines[i];
+      final middle = (line.startMs! + line.endMs!) ~/ 2;
+      await playback.seek(Duration(milliseconds: middle + offset));
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      final lit = _litRow();
+      checked.add({
+        'kind': want,
+        'row': i,
+        'litRow': lit?.row,
+        'litShowsDots': lit?.dots,
+        'ok': lit?.row == i && lit?.dots == true,
+        'stillPlaying': player.playing.value,
+      });
+    }
+    facts['checked'] = checked;
+    return facts;
+  }
+
+  /// The row the Lyrics place lights now (its index there) and whether it
+  /// shows "..."; null when no row is lit.
+  ({int row, bool dots})? _litRow() {
+    ({int row, bool dots})? found;
+    void visit(Element element) {
+      final widget = element.widget;
+      final child = widget is Semantics ? widget.child : null;
+      final key = child?.key;
+      if (widget is Semantics &&
+          widget.properties.selected == true &&
+          key is ValueKey<String> &&
+          key.value.startsWith('lyrics-line-')) {
+        var dots = false;
+        void text(Element element) {
+          final widget = element.widget;
+          if (widget is Text && widget.data == '...') dots = true;
+          element.visitChildren(text);
+        }
+
+        element.visitChildren(text);
+        found = (
+          row: int.parse(key.value.substring('lyrics-line-'.length)),
+          dots: dots,
+        );
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    WidgetsBinding.instance.rootElement?.visitChildren(visit);
+    return found;
   }
 
   /// How many word-lit lines the window shows now.
