@@ -81,6 +81,10 @@ enum ViewKind {
   /// One recommended list (a VK list, "Similar to", VK Mix), opened from
   /// For you or a song's "Similar songs" (plan 07).
   vkList,
+
+  /// Every choice the app keeps, in one column (plan 13), opened by the
+  /// gear at the bottom of the sidebar.
+  settings,
 }
 
 /// One view: its kind and, for a Stack, an album or a song's versions,
@@ -128,7 +132,7 @@ class LibraryView {
   bool get isLater => false;
 
   /// Whether the view is a page instead of a song list: Artists, an
-  /// artist's page, Playlists, Stats, a year report or For you.
+  /// artist's page, Playlists, Stats, a year report, For you or Settings.
   bool get isPage =>
       isLater ||
       kind == ViewKind.artists ||
@@ -137,6 +141,7 @@ class LibraryView {
       kind == ViewKind.stats ||
       kind == ViewKind.yearReport ||
       kind == ViewKind.forYou ||
+      kind == ViewKind.settings ||
       showsLyrics;
 
   /// Whether the page follows the All / account pills of the song lists
@@ -1548,7 +1553,8 @@ class LibraryController extends ChangeNotifier {
           ViewKind.forYou ||
           ViewKind.lyrics ||
           ViewKind.lyricsChoices ||
-          ViewKind.lyricsEdit:
+          ViewKind.lyricsEdit ||
+          ViewKind.settings:
         _base = const [];
     }
     _filterBaseBySource();

@@ -16,6 +16,7 @@ import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/ui/player_bar.dart';
+import 'package:ownsemble/ui/settings_page.dart';
 import 'package:ownsemble/library/song_filter.dart';
 import 'package:ownsemble/ui/sidebar.dart';
 import 'package:ownsemble/ui/song_filters.dart';
@@ -1084,6 +1085,101 @@ void main() {
     expect(heading(tester), 'Stats');
     expect(find.textContaining('Planned after the MVP'), findsNothing);
     expect(find.text('later'), findsNWidgets(2));
+  });
+
+  group('Settings (plan 13)', () {
+    bool picked(WidgetTester tester, String key) => tester
+        .widget<SettingSegment>(find.byKey(ValueKey('setting-$key')))
+        .selected;
+
+    Future<void> tapKey(WidgetTester tester, String key) async {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the gear at the bottom of the sidebar opens Settings; Back '
+        'leaves it', (tester) async {
+      await pumpShell(tester);
+      await tapKey(tester, 'nav-settings');
+      expect(library.view, const LibraryView(ViewKind.settings));
+      expect(heading(tester), 'Settings');
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(find.text('Changes apply at once'), findsOneWidget);
+      // A page: no song list and no column titles.
+      expect(find.text('6 songs'), findsNothing);
+
+      library.goBack();
+      await tester.pumpAndSettle();
+      expect(library.view, LibraryView.songs);
+      expect(find.byType(SettingsPage), findsNothing);
+    });
+
+    testWidgets('the gear is there with the sidebar as an icon rail too', (
+      tester,
+    ) async {
+      settings.toggleRail();
+      await pumpShell(tester);
+      await tapKey(tester, 'nav-settings');
+      expect(library.view.kind, ViewKind.settings);
+    });
+
+    test('Settings comes back after a restart as Settings', () {
+      final kept = <String, String?>{};
+      LibraryController restart() => LibraryController(
+        store.loadAll(),
+        readSetting: (key) => kept[key],
+        writeSetting: (key, value) => kept[key] = value,
+      );
+      restart().showView(const LibraryView(ViewKind.settings));
+      expect(restart().view, const LibraryView(ViewKind.settings));
+    });
+
+    testWidgets('the quick buttons and Settings stay in step', (tester) async {
+      await pumpShell(tester);
+      await tapKey(tester, 'nav-settings');
+
+      // Theme: the header's sun/moon button and Settings.
+      await tapKey(tester, 'toggle-theme');
+      expect(picked(tester, 'theme-light'), isTrue);
+      await tapKey(tester, 'setting-theme-dark');
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(const ValueKey('toggle-theme')))
+            .tooltip,
+        'Switch to light theme',
+      );
+
+      // Covers: the header's tiles button and Settings.
+      await tapKey(tester, 'toggle-thumbnails');
+      expect(
+        tester
+            .widget<Switch>(find.byKey(const ValueKey('setting-covers')))
+            .value,
+        isFalse,
+      );
+      await tapKey(tester, 'setting-covers');
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(const ValueKey('toggle-thumbnails')))
+            .isSelected,
+        isTrue,
+      );
+
+      // Sidebar: "Collapse sidebar" and Settings.
+      await tapKey(tester, 'toggle-rail');
+      expect(picked(tester, 'sidebar-icons'), isTrue);
+      expect(find.text('Collapse sidebar'), findsNothing);
+      await tapKey(tester, 'setting-sidebar-full');
+      expect(find.text('Collapse sidebar'), findsOneWidget);
+
+      // Player: Settings puts it at the bottom, its own button back.
+      await tapKey(tester, 'setting-player-bottom');
+      expect(find.byType(DockBar), findsOneWidget);
+      expect(find.byType(NowPlayingPanel), findsNothing);
+      await tapKey(tester, 'dock-side');
+      expect(find.byType(NowPlayingPanel), findsOneWidget);
+      expect(picked(tester, 'player-side'), isTrue);
+    });
   });
 
   testWidgets('search works inside the view, repeats included', (tester) async {

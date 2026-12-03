@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import '../library/library_store.dart';
 import '../library/search_index.dart';
 import 'library_controller.dart';
@@ -7,7 +9,10 @@ import 'sync_controller.dart';
 
 /// Changes to the library's sources that the user makes: a name, a color, or
 /// removing an account. Each ends with the sync bar and the lists up to date.
-class SourceEditor {
+///
+/// Tells its listeners when "Also merge likely copies" changes, so the
+/// accounts dialog and Settings show the same value.
+class SourceEditor extends ChangeNotifier {
   SourceEditor({
     required this.store,
     required this.sync,
@@ -52,7 +57,9 @@ class SourceEditor {
   /// prints of the files, with no network, once no sync is writing.
   Future<void> setMergeLikely(bool on) async {
     await sync.idle;
+    if (on == store.mergeLikely) return;
     store.writeSetting(LibraryStore.mergeLikelySetting, on ? 'on' : null);
+    notifyListeners();
     final merge = store.mergeSameSongs();
     _deleteUnused(merge.unusedFiles);
     if (!merge.changed) return;

@@ -107,7 +107,10 @@ void main() {
   });
   tearDown(() => store.close());
 
-  Future<void> openDialog(WidgetTester tester) async {
+  Future<void> openDialog(
+    WidgetTester tester, {
+    VoidCallback? onOpenSettings,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -115,6 +118,7 @@ void main() {
             sync: sync,
             account: accounts,
             sources: editor,
+            onOpenSettings: onOpenSettings,
           ),
         ),
       ),
@@ -256,6 +260,43 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('merge-likely')));
     await tester.pumpAndSettle();
     expect(store.mergeLikely, isFalse);
+  });
+
+  testWidgets('the dialog links to Settings, closing itself (plan 13)', (
+    tester,
+  ) async {
+    var opened = 0;
+    await openDialog(tester, onOpenSettings: () => opened++);
+    await tapKey(tester, 'accounts-settings');
+    expect(opened, 1);
+    expect(find.byKey(const ValueKey('accounts-close')), findsNothing);
+  });
+
+  testWidgets('without a way to Settings the dialog has no link', (
+    tester,
+  ) async {
+    await openDialog(tester);
+    expect(find.byKey(const ValueKey('accounts-settings')), findsNothing);
+  });
+
+  testWidgets('the likely switch follows a change made in Settings', (
+    tester,
+  ) async {
+    await openDialog(tester);
+    expect(
+      tester
+          .widget<CheckboxListTile>(find.byKey(const ValueKey('merge-likely')))
+          .value,
+      isFalse,
+    );
+    await editor.setMergeLikely(true);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CheckboxListTile>(find.byKey(const ValueKey('merge-likely')))
+          .value,
+      isTrue,
+    );
   });
 
   testWidgets('removing asks first', (tester) async {

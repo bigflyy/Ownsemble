@@ -19,9 +19,13 @@ class SyncStatusBar extends StatelessWidget {
     required this.sync,
     this.account,
     this.sources,
+    this.onOpenSettings,
   });
 
   final SyncController sync;
+
+  /// Opens Settings; the accounts dialog links there when given (plan 13).
+  final VoidCallback? onOpenSettings;
 
   /// The VK accounts; without them there is nothing to log in to.
   final VkAccounts? account;
@@ -202,6 +206,7 @@ class SyncStatusBar extends StatelessWidget {
                         accounts: account,
                         sync: sync,
                         sources: this.sources,
+                        onOpenSettings: onOpenSettings,
                       ),
                     ),
                 ],

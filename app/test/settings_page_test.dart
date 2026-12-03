@@ -1,0 +1,391 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/library/file_print.dart';
+import 'package:ownsemble/library/library_store.dart';
+import 'package:ownsemble/library/search_index.dart';
+import 'package:ownsemble/library/track.dart';
+import 'package:ownsemble/ui/catalog_search.dart';
+import 'package:ownsemble/ui/library_controller.dart';
+import 'package:ownsemble/ui/settings_page.dart';
+import 'package:ownsemble/ui/shell_settings.dart';
+import 'package:ownsemble/ui/source_editor.dart';
+import 'package:ownsemble/ui/sync_controller.dart';
+import 'package:ownsemble/ui/theme.dart';
+import 'package:ownsemble/ui/vk_accounts.dart';
+import 'package:ownsemble/vk/vk_client.dart';
+import 'package:ownsemble/vk/vk_login_window.dart';
+import 'package:ownsemble/vk/vk_session.dart';
+
+/// Plan 13 B1: the Settings page shows every choice the app keeps, changes
+/// it at once, and stays in step with the other places that change it.
+
+class _NoWindow implements LoginWindow {
+  @override
+  set onClosed(void Function() listener) {}
+
+  @override
+  Future<void> open() async {}
+
+  @override
+  Future<List<SessionCookie>> cookies() async => const [];
+
+  @override
+  Future<void> close() async {}
+}
+
+class _Sessions implements VkSessionVault {
+  final saved = <String, SavedSession>{};
+
+  @override
+  List<SavedSession> load() => saved.values.toList();
+
+  @override
+  String save(String account, List<SessionCookie> cookies) {
+    saved[account] = SavedSession(account, account, cookies);
+    return account;
+  }
+
+  @override
+  String adopt(SavedSession session, String account) => session.id;
+
+  @override
+  void remove(String id) => saved.remove(id);
+}
+
+NewTrack _song(String key, String title, {int trackId = 0}) => NewTrack(
+  sourceKey: key,
+  artist: 'Земфира',
+  title: title,
+  durationSec: 200,
+  addedAt: 0,
+  vkTrackId: trackId == 0 ? null : trackId,
+);
+
+/// A VK call that is never made in these tests.
+Future<Object?> _noCall(String method, Map<String, String> params) =>
+    throw StateError('no VK in this test');
+
+void main() {
+  late LibraryStore store;
+  late Map<String, String?> saved;
+  late ShellSettings settings;
+  late _Sessions sessions;
+  late VkAccounts accounts;
+  late SyncController sync;
+  late LibraryController library;
+  late SourceEditor editor;
+  late ValueNotifier<List<SourceInfo>> sources;
+  late CatalogSearch catalog;
+  late int first;
+  late int second;
+
+  ShellSettings restart() => ShellSettings(
+    read: (key) => saved[key],
+    write: (key, value) => saved[key] = value,
+    cores: 16,
+  );
+
+  setUp(() {
+    store = LibraryStore.open(':memory:');
+    first = store.ensureSource(TrackSource.vk, account: '1', name: 'Анна');
+    second = store.ensureSource(TrackSource.vk, account: '2', name: 'Борис');
+    store.upsertAll(first, [_song('1_1', 'Общая', trackId: 7)]);
+    store.upsertAll(second, [
+      _song('2_1', 'Общая', trackId: 7),
+      _song('2_2', 'Только вторая'),
+    ]);
+    // VK gives the two accounts' "Общая" two files that play 0.4 s apart:
+    // only the likely rule merges them.
+    final rows = [for (final row in store.printsToRead(nowMs: 1 << 50)) row];
+    store.savePrints({
+      rows.first.trackId: const FilePrint(bytes: 10, sample: 1, seconds: 200),
+      rows.last.trackId: const FilePrint(bytes: 12, sample: 2, seconds: 200.4),
+    });
+    store.mergeSameSongs();
+    saved = {};
+    settings = restart();
+    sessions = _Sessions()
+      ..save('1', const [SessionCookie('remixsid', 'a', '.vk.ru')])
+      ..save('2', const [SessionCookie('remixsid', 'b', '.vk.ru')]);
+    accounts = VkAccounts(
+      vault: sessions,
+      window: _NoWindow(),
+      clientFor: (cookies) => VkClient(cookies),
+    );
+    final tracks = store.loadAll();
+    library = LibraryController(tracks);
+    library.replaceTracks(tracks, SearchIndex(tracks));
+    sync = SyncController(
+      sources: store.sources(),
+      runner: null,
+      onLibraryChanged: (_) {},
+    );
+    editor = SourceEditor(
+      store: store,
+      sync: sync,
+      library: library,
+      dataDir: '.',
+    );
+    sources = ValueNotifier(store.sources());
+    catalog = CatalogSearch(
+      library: library,
+      store: store,
+      sources: sources,
+      apiOfSource: (id) => _noCall,
+      onLibraryChanged: ({required severalAccounts}) {},
+      readSetting: (key) => saved[key],
+      writeSetting: (key, value) => saved[key] = value,
+    );
+  });
+
+  tearDown(() {
+    catalog.dispose();
+    store.close();
+  });
+
+  Future<void> pumpPage(WidgetTester tester, {bool withAccounts = true}) async {
+    // Tall enough for every section without scrolling.
+    tester.view.physicalSize = const Size(1000, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(OwnColors.dark),
+        home: Scaffold(
+          body: SettingsPage(
+            settings: settings,
+            sync: withAccounts ? sync : null,
+            accounts: withAccounts ? accounts : null,
+            sources: withAccounts ? editor : null,
+            catalog: withAccounts ? catalog : null,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  bool picked(WidgetTester tester, String key) => tester
+      .widget<SettingSegment>(find.byKey(ValueKey('setting-$key')))
+      .selected;
+
+  bool switchedOn(WidgetTester tester, String key) =>
+      tester.widget<Switch>(find.byKey(ValueKey('setting-$key'))).value;
+
+  Future<void> tap(WidgetTester tester, String key) async {
+    await tester.tap(find.byKey(ValueKey('setting-$key')));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('with nothing stored every choice shows the default', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+    expect(picked(tester, 'theme-dark'), isTrue);
+    expect(picked(tester, 'theme-light'), isFalse);
+    expect(switchedOn(tester, 'covers'), isTrue);
+    expect(picked(tester, 'sidebar-full'), isTrue);
+    expect(picked(tester, 'player-side'), isTrue);
+    expect(picked(tester, 'calendar-line'), isTrue);
+    expect(picked(tester, 'follow-words'), isTrue);
+    expect(picked(tester, 'hear-gpu'), isTrue);
+    expect(picked(tester, 'threads-auto'), isTrue);
+    expect(switchedOn(tester, 'merge-likely'), isFalse);
+    expect(picked(tester, 'add-to-$first'), isTrue);
+  });
+
+  testWidgets('every choice shows the value stored', (tester) async {
+    saved.addAll({
+      'ui.theme': 'light',
+      'ui.thumbnails': 'off',
+      'ui.rail': 'on',
+      'ui.dock': 'bottom',
+      'ui.calendar_listening': 'color',
+      'lyrics.follow': 'lines',
+      'hear.device': 'cpu',
+      'stt.threads': '4',
+      'catalog.add_to': 'all',
+    });
+    store.writeSetting(LibraryStore.mergeLikelySetting, 'on');
+    settings = restart();
+    catalog.dispose();
+    catalog = CatalogSearch(
+      library: library,
+      store: store,
+      sources: sources,
+      apiOfSource: (id) => _noCall,
+      onLibraryChanged: ({required severalAccounts}) {},
+      readSetting: (key) => saved[key],
+      writeSetting: (key, value) => saved[key] = value,
+    );
+    await pumpPage(tester);
+    expect(picked(tester, 'theme-light'), isTrue);
+    expect(picked(tester, 'theme-dark'), isFalse);
+    expect(switchedOn(tester, 'covers'), isFalse);
+    expect(picked(tester, 'sidebar-icons'), isTrue);
+    expect(picked(tester, 'player-bottom'), isTrue);
+    expect(picked(tester, 'calendar-color'), isTrue);
+    expect(picked(tester, 'follow-lines'), isTrue);
+    expect(picked(tester, 'hear-cpu'), isTrue);
+    expect(picked(tester, 'threads-4'), isTrue);
+    expect(picked(tester, 'threads-auto'), isFalse);
+    expect(switchedOn(tester, 'merge-likely'), isTrue);
+    expect(picked(tester, 'add-to-all'), isTrue);
+    expect(picked(tester, 'add-to-$first'), isFalse);
+  });
+
+  testWidgets('a change applies at once and survives a restart', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+    await tap(tester, 'theme-light');
+    await tap(tester, 'covers');
+    await tap(tester, 'sidebar-icons');
+    await tap(tester, 'player-bottom');
+    await tap(tester, 'calendar-off');
+    await tap(tester, 'follow-lines');
+    await tap(tester, 'hear-cpu');
+    await tap(tester, 'threads-2');
+
+    // At once: the settings the app listens to have changed...
+    expect(settings.dark, isFalse);
+    expect(settings.thumbnails, isFalse);
+    expect(settings.rail, isTrue);
+    expect(settings.dock, PlayerDock.bottom);
+    expect(settings.calendarListening, CalendarListening.off);
+    expect(settings.lyricsByWord, isFalse);
+    expect(settings.hearOnGpu, isFalse);
+    expect(settings.hearThreads, 2);
+    // ...and the page shows them.
+    expect(picked(tester, 'theme-light'), isTrue);
+    expect(switchedOn(tester, 'covers'), isFalse);
+    expect(picked(tester, 'threads-2'), isTrue);
+
+    // After a restart.
+    final again = restart();
+    expect(again.dark, isFalse);
+    expect(again.thumbnails, isFalse);
+    expect(again.rail, isTrue);
+    expect(again.dock, PlayerDock.bottom);
+    expect(again.calendarListening, CalendarListening.off);
+    expect(again.lyricsByWord, isFalse);
+    expect(again.hearOnGpu, isFalse);
+    expect(again.hearThreads, 2);
+
+    // And back to the defaults.
+    await tap(tester, 'theme-dark');
+    await tap(tester, 'covers');
+    await tap(tester, 'sidebar-full');
+    await tap(tester, 'player-side');
+    expect(settings.dark, isTrue);
+    expect(settings.thumbnails, isTrue);
+    expect(settings.rail, isFalse);
+    expect(settings.dock, PlayerDock.side);
+    expect(restart().dark, isTrue);
+  });
+
+  testWidgets('Hear threads: Auto is half the cores, at most 8; a number '
+      'chosen is kept', (tester) async {
+    await pumpPage(tester);
+    // 16 cores: Auto is 8, so no separate 8.
+    expect(settings.autoHearThreads, 8);
+    expect(settings.hearThreads, 8);
+    expect(find.byKey(const ValueKey('setting-threads-8')), findsNothing);
+    expect(find.byKey(const ValueKey('setting-threads-16')), findsOneWidget);
+    expect(find.textContaining('8 on this computer'), findsOneWidget);
+
+    await tap(tester, 'threads-4');
+    expect(settings.hearThreads, 4);
+    expect(saved['stt.threads'], '4');
+    expect(restart().hearThreads, 4);
+
+    await tap(tester, 'threads-auto');
+    expect(settings.hearThreads, 8);
+    expect(picked(tester, 'threads-auto'), isTrue);
+    expect(restart().hearThreads, 8);
+  });
+
+  test('Hear threads offers no more threads than the computer has', () {
+    final small = ShellSettings(read: (_) => null, write: (_, _) {}, cores: 4);
+    expect(small.autoHearThreads, 2);
+    expect(small.hearThreadChoices, [4]);
+  });
+
+  testWidgets('merge likely copies merges at once, and a change in the '
+      'accounts dialog shows here', (tester) async {
+    expect(library.all, hasLength(3));
+    await pumpPage(tester);
+    await tap(tester, 'merge-likely');
+    expect(store.mergeLikely, isTrue);
+    expect(library.all, hasLength(2));
+    expect(switchedOn(tester, 'merge-likely'), isTrue);
+
+    // The accounts dialog's switch goes through the same editor.
+    await editor.setMergeLikely(false);
+    await tester.pumpAndSettle();
+    expect(switchedOn(tester, 'merge-likely'), isFalse);
+    expect(library.all, hasLength(3));
+  });
+
+  testWidgets('+ adds to: one account or both, in step with the ticks on '
+      'the + button', (tester) async {
+    await pumpPage(tester);
+    expect(find.byKey(ValueKey('setting-add-to-$second')), findsOneWidget);
+    expect(find.text('Both'), findsOneWidget);
+
+    await tap(tester, 'add-to-$second');
+    expect(catalog.targets.map((s) => s.id), [second]);
+    expect(picked(tester, 'add-to-$second'), isTrue);
+
+    await tap(tester, 'add-to-all');
+    expect(catalog.allTicked, isTrue);
+
+    // The + button's ticks change it too.
+    catalog.toggleTarget(second);
+    await tester.pumpAndSettle();
+    expect(picked(tester, 'add-to-$first'), isTrue);
+    expect(picked(tester, 'add-to-all'), isFalse);
+  });
+
+  testWidgets('the accounts are listed and Manage accounts opens the '
+      'accounts dialog', (tester) async {
+    await pumpPage(tester);
+    Finder inList(Finder finder) => find.descendant(
+      of: find.byKey(const ValueKey('settings-accounts')),
+      matching: finder,
+    );
+    expect(inList(find.text('Анна')), findsOneWidget);
+    expect(inList(find.text('Борис')), findsOneWidget);
+    expect(inList(find.text('1 song, logged in')), findsOneWidget);
+    expect(inList(find.text('2 songs, logged in')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('settings-manage-accounts')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('accounts-close')), findsOneWidget);
+    // The dialog's own link to Settings is not offered from Settings.
+    expect(find.byKey(const ValueKey('accounts-settings')), findsNothing);
+  });
+
+  testWidgets('with one account merging is greyed out and + adds to is not '
+      'offered', (tester) async {
+    store.removeSource(second);
+    sync.updateSources(store.sources());
+    sources.value = store.sources();
+    await pumpPage(tester);
+    final merge = tester.widget<Switch>(
+      find.byKey(const ValueKey('setting-merge-likely')),
+    );
+    expect(merge.onChanged, isNull);
+    expect(find.textContaining('needs a second account'), findsOneWidget);
+    expect(find.byKey(ValueKey('setting-add-to-$first')), findsNothing);
+  });
+
+  testWidgets('without accounts the page still shows Look and Lyrics', (
+    tester,
+  ) async {
+    await pumpPage(tester, withAccounts: false);
+    expect(find.byKey(const ValueKey('setting-theme-dark')), findsOneWidget);
+    expect(find.byKey(const ValueKey('setting-hear-gpu')), findsOneWidget);
+    expect(find.byKey(const ValueKey('setting-merge-likely')), findsNothing);
+  });
+}

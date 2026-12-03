@@ -168,6 +168,9 @@ void main() {
     bool twoAccounts = false,
     bool filtered = false,
     bool accountsDialog = false,
+    // The accounts and the catalog as the app has them, without opening the
+    // accounts dialog (the Settings page, plan 13).
+    bool accountsReady = false,
     bool secondLoggedOut = false,
     // Opens the album of "Выхода нет": null leaves it closed, false shows it
     // while VK's list is on its way, true with the list in.
@@ -450,7 +453,7 @@ void main() {
     // The accounts dialog reads each account's last sync from the store.
     // A fixed time of day, so the shots do not change from run to run.
     final syncedAt = DateTime(today.year, today.month, today.day, 9, 41);
-    if (accountsDialog) {
+    if (accountsDialog || accountsReady) {
       store.recordSync(vk, atMs: syncedAt.millisecondsSinceEpoch);
       store.recordSync(second!, atMs: syncedAt.millisecondsSinceEpoch);
     }
@@ -466,7 +469,7 @@ void main() {
     SyncController? sync;
     VkAccounts? accounts;
     SourceEditor? editor;
-    if (accountsDialog) {
+    if (accountsDialog || accountsReady) {
       final vault = _MemorySessions()
         ..save('1', const [SessionCookie('remixsid', 'a', '.vk.ru')]);
       if (!secondLoggedOut) {
@@ -510,6 +513,7 @@ void main() {
     // Nothing leaves the test.
     CatalogSearch? catalog;
     if (catalogQuery != null ||
+        accountsReady ||
         albumListed != null ||
         forYouStep != null ||
         playlistsStep != null) {
@@ -1642,6 +1646,53 @@ void main() {
       dock: PlayerDock.bottom,
       size: const Size(480, 440),
       pixelRatio: 2,
+    ),
+  );
+  // Settings (plan 13): the page, its narrow column, the icon rail.
+  testWidgets(
+    'dark, Settings',
+    (t) => shoot(
+      t,
+      'dark-settings',
+      dark: true,
+      view: const LibraryView(ViewKind.settings),
+      twoAccounts: true,
+      accountsReady: true,
+    ),
+  );
+  testWidgets(
+    'light, Settings, one account',
+    (t) => shoot(
+      t,
+      'light-settings',
+      dark: false,
+      view: const LibraryView(ViewKind.settings),
+    ),
+  );
+  testWidgets(
+    'dark, Settings, narrow window',
+    (t) => shoot(
+      t,
+      'dark-settings-narrow',
+      dark: true,
+      size: const Size(760, 900),
+      view: const LibraryView(ViewKind.settings),
+      twoAccounts: true,
+      accountsReady: true,
+    ),
+  );
+  testWidgets(
+    'dark, Settings, icon rail, player at the bottom, tall',
+    (t) => shoot(
+      t,
+      'dark-settings-rail',
+      dark: true,
+      rail: true,
+      dock: PlayerDock.bottom,
+      size: const Size(1280, 1400),
+      view: const LibraryView(ViewKind.settings),
+      twoAccounts: true,
+      accountsReady: true,
     ),
   );
   testWidgets(

@@ -1,4 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+
+import '../lyrics/lyrics_hearer.dart' show sttThreadsFor;
+import '../lyrics/stt_models.dart' show sttThreadsSetting;
 
 /// Where the player sits: the side panel or the bottom bar (the bar is
 /// also used whenever the window is too narrow for the panel).
@@ -9,12 +14,19 @@ enum PlayerDock { side, bottom }
 /// (the user, 2026-11-07: "i like the line and color").
 enum CalendarListening { line, color, off }
 
-/// Look and layout choices of the window, kept between runs.
+/// Look and layout choices of the window, kept between runs, and the
+/// simple choices the Settings page changes (plan 13). Each place that
+/// changes one (a quick button, Settings) goes through here, so all of them
+/// stay in step.
 class ShellSettings extends ChangeNotifier {
+  /// [cores] is the computer's logical core count, for the Hear threads'
+  /// Auto; the computer's own when null.
   ShellSettings({
     required String? Function(String key) read,
     required this._write,
-  }) {
+    int? cores,
+  }) : autoHearThreads = sttThreadsFor(cores ?? Platform.numberOfProcessors),
+       _cores = cores ?? Platform.numberOfProcessors {
     _dark = read(_themeKey) != 'light';
     _thumbnails = read(_thumbsKey) != 'off';
     _rail = read(_railKey) == 'on';
@@ -24,6 +36,8 @@ class ShellSettings extends ChangeNotifier {
         CalendarListening.line;
     _hearOnGpu = read(_hearDeviceKey) != 'cpu';
     _lyricsByWord = read(_lyricsFollowKey) != 'lines';
+    final threads = int.tryParse(read(sttThreadsSetting) ?? '');
+    _hearThreads = threads == null || threads < 1 ? autoHearThreads : threads;
   }
 
   /// Settings that are not stored anywhere (tests).
@@ -45,6 +59,34 @@ class ShellSettings extends ChangeNotifier {
   late CalendarListening _calendar;
   late bool _hearOnGpu;
   late bool _lyricsByWord;
+  late int _hearThreads;
+  final int _cores;
+
+  /// The CPU threads "Hear the words" and the karaoke voice remover use
+  /// with Auto: half the logical cores, at most 8 (I2c).
+  final int autoHearThreads;
+
+  /// The CPU threads "Hear the words" uses on the next run. The heard words
+  /// depend on it a little (I2c), so it changes only when the user picks
+  /// another number.
+  int get hearThreads => _hearThreads;
+
+  /// The numbers Settings offers besides Auto: up to the computer's cores,
+  /// without the one Auto stands for.
+  List<int> get hearThreadChoices => [
+    for (final n in const [2, 4, 8, 16])
+      if (n <= _cores && n != autoHearThreads) n,
+  ];
+
+  /// Sets the Hear threads; null is Auto. Stored as the number, as the
+  /// first start stores Auto's (main.dart), so older data reads the same.
+  void setHearThreads(int? threads) {
+    final value = threads ?? autoHearThreads;
+    if (value == _hearThreads) return;
+    _hearThreads = value;
+    _write(sttThreadsSetting, '$value');
+    notifyListeners();
+  }
 
   /// Lyrics with word times light each word as it is sung (the default,
   /// plan 10 J6), or follow by whole lines like other lyrics.
@@ -88,25 +130,35 @@ class ShellSettings extends ChangeNotifier {
   bool get rail => _rail;
   PlayerDock get dock => _dock;
 
-  void toggleTheme() {
-    _dark = !_dark;
+  void toggleTheme() => setDark(!_dark);
+
+  void setDark(bool value) {
+    if (value == _dark) return;
+    _dark = value;
     _write(_themeKey, _dark ? 'dark' : 'light');
     notifyListeners();
   }
 
-  void toggleThumbnails() {
-    _thumbnails = !_thumbnails;
+  void toggleThumbnails() => setThumbnails(!_thumbnails);
+
+  void setThumbnails(bool value) {
+    if (value == _thumbnails) return;
+    _thumbnails = value;
     _write(_thumbsKey, _thumbnails ? 'on' : 'off');
     notifyListeners();
   }
 
-  void toggleRail() {
-    _rail = !_rail;
+  void toggleRail() => setRail(!_rail);
+
+  void setRail(bool value) {
+    if (value == _rail) return;
+    _rail = value;
     _write(_railKey, _rail ? 'on' : 'off');
     notifyListeners();
   }
 
   void dockTo(PlayerDock dock) {
+    if (dock == _dock) return;
     _dock = dock;
     _write(_dockKey, dock.name);
     notifyListeners();

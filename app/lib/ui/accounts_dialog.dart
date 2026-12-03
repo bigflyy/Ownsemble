@@ -14,15 +14,20 @@ Future<void> showAccountsDialog(
   required VkAccounts accounts,
   required SyncController sync,
   required SourceEditor? sources,
+  VoidCallback? onOpenSettings,
 }) => showDialog<void>(
   context: context,
   builder: (context) => Dialog(
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 480, maxHeight: 520),
       child: ListenableBuilder(
-        listenable: Listenable.merge([accounts, sync]),
-        builder: (context, _) =>
-            _AccountList(accounts: accounts, sync: sync, sources: sources),
+        listenable: Listenable.merge([accounts, sync, ?sources]),
+        builder: (context, _) => _AccountList(
+          accounts: accounts,
+          sync: sync,
+          sources: sources,
+          onOpenSettings: onOpenSettings,
+        ),
       ),
     ),
   ),
@@ -33,11 +38,16 @@ class _AccountList extends StatelessWidget {
     required this.accounts,
     required this.sync,
     required this.sources,
+    required this.onOpenSettings,
   });
 
   final VkAccounts accounts;
   final SyncController sync;
   final SourceEditor? sources;
+
+  /// Closes the dialog and opens Settings; no link when null (the dialog
+  /// opened from Settings itself).
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -111,6 +121,17 @@ class _AccountList extends StatelessWidget {
                 label: 'Add VK account',
               ),
               const Spacer(),
+              // An icon: three buttons with words overflow the dialog.
+              if (onOpenSettings case final open?)
+                IconButton(
+                  key: const ValueKey('accounts-settings'),
+                  tooltip: 'All settings',
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    open();
+                  },
+                  icon: const Icon(Icons.settings_outlined),
+                ),
               TextButton(
                 key: const ValueKey('accounts-close'),
                 onPressed: () => Navigator.of(context).pop(),
@@ -139,16 +160,14 @@ class _MergeLikelySwitch extends StatefulWidget {
 }
 
 class _MergeLikelySwitchState extends State<_MergeLikelySwitch> {
-  late bool _on = widget.sources.mergeLikely;
-  bool _busy = false;
+  /// The value asked for while the merge runs; the editor's value after,
+  /// so a change made in Settings shows here too.
+  bool? _asked;
 
   Future<void> _set(bool on) async {
-    setState(() {
-      _on = on;
-      _busy = true;
-    });
+    setState(() => _asked = on);
     await widget.sources.setMergeLikely(on);
-    if (mounted) setState(() => _busy = false);
+    if (mounted) setState(() => _asked = null);
   }
 
   @override
@@ -159,8 +178,8 @@ class _MergeLikelySwitchState extends State<_MergeLikelySwitch> {
       contentPadding: EdgeInsets.zero,
       controlAffinity: ListTileControlAffinity.leading,
       dense: true,
-      value: _on,
-      onChanged: _busy || !widget.enabled
+      value: _asked ?? widget.sources.mergeLikely,
+      onChanged: _asked != null || !widget.enabled
           ? null
           : (value) => _set(value ?? false),
       title: const Text(

@@ -258,6 +258,13 @@ class Sidebar extends StatelessWidget {
               ],
             ),
           ),
+          // Settings at the bottom, above Collapse sidebar (plan 13, the
+          // user's pick: "a page, one column").
+          item(
+            'Settings',
+            Icons.settings_outlined,
+            const LibraryView(ViewKind.settings),
+          ),
           if (canExpand)
             _NavItem(
               key: const ValueKey('toggle-rail'),

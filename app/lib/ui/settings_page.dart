@@ -1,0 +1,595 @@
+import 'package:flutter/material.dart';
+
+import '../library/library_records.dart';
+import 'accounts_dialog.dart';
+import 'catalog_search.dart';
+import 'shell_settings.dart';
+import 'source_editor.dart';
+import 'sources_scope.dart';
+import 'sync_controller.dart';
+import 'theme.dart';
+import 'vk_accounts.dart';
+
+/// Widest the column of settings grows (the mock-up's 720 px).
+const settingsColumnWidth = 720.0;
+
+/// Below this width a setting's control goes under its name.
+const settingsRowStackWidth = 520.0;
+
+/// Every choice the app keeps, in one scroll (plan 13; the user picked "a
+/// page, one column", mock-up frame 1 with the rows of the Sections frame).
+///
+/// It holds no values of its own: each row reads and changes the object the
+/// rest of the app uses ([ShellSettings], [SourceEditor], [CatalogSearch]),
+/// so a quick button elsewhere and this page always show the same value.
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({
+    super.key,
+    required this.settings,
+    this.sync,
+    this.accounts,
+    this.sources,
+    this.catalog,
+  });
+
+  final ShellSettings settings;
+
+  /// The library's accounts as synced; no Library section without it.
+  final SyncController? sync;
+
+  /// The VK logins, for "logged in" and Manage accounts.
+  final VkAccounts? accounts;
+
+  /// Merges likely copies; no such row without it.
+  final SourceEditor? sources;
+
+  /// Where + adds a found song; no such row without it.
+  final CatalogSearch? catalog;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  /// The merge value asked for while the library merges again.
+  bool? _mergeAsked;
+
+  Future<void> _setMerge(SourceEditor sources, bool on) async {
+    setState(() => _mergeAsked = on);
+    await sources.setMergeLikely(on);
+    if (mounted) setState(() => _mergeAsked = null);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      widget.settings,
+      ?widget.sync,
+      ?widget.accounts,
+      ?widget.sources,
+      ?widget.catalog,
+    ]),
+    builder: (context, _) => ListView(
+      key: const ValueKey('settings-page'),
+      padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
+      children: [
+        Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: settingsColumnWidth),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_look(), _lyrics(), ?_library(context)],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _look() {
+    final s = widget.settings;
+    return _Section(
+      title: 'Look',
+      rows: [
+        _SettingRow(
+          label: 'Theme',
+          control: _Choices(
+            label: 'Theme',
+            options: [
+              _Option('theme-dark', 'Dark', s.dark, () => s.setDark(true)),
+              _Option('theme-light', 'Light', !s.dark, () => s.setDark(false)),
+            ],
+          ),
+        ),
+        _SettingRow(
+          label: 'Song covers in lists',
+          hint: 'Off shows plain rows, a little faster on old computers',
+          control: Switch(
+            key: const ValueKey('setting-covers'),
+            value: s.thumbnails,
+            onChanged: s.setThumbnails,
+          ),
+        ),
+        _SettingRow(
+          label: 'Sidebar',
+          hint: 'A narrow window always shows icons only',
+          control: _Choices(
+            label: 'Sidebar',
+            options: [
+              _Option('sidebar-full', 'Full', !s.rail, () => s.setRail(false)),
+              _Option(
+                'sidebar-icons',
+                'Icons only',
+                s.rail,
+                () => s.setRail(true),
+              ),
+            ],
+          ),
+        ),
+        _SettingRow(
+          label: 'Player',
+          hint: 'A narrow window always puts it at the bottom',
+          control: _Choices(
+            label: 'Player',
+            options: [
+              _Option(
+                'player-side',
+                'At the side',
+                s.dock == PlayerDock.side,
+                () => s.dockTo(PlayerDock.side),
+              ),
+              _Option(
+                'player-bottom',
+                'At the bottom',
+                s.dock == PlayerDock.bottom,
+                () => s.dockTo(PlayerDock.bottom),
+              ),
+            ],
+          ),
+        ),
+        _SettingRow(
+          label: 'Listening in calendars',
+          hint: 'How the period picker marks days you listened',
+          control: _Choices(
+            label: 'Listening in calendars',
+            options: [
+              for (final (mode, text) in const [
+                (CalendarListening.line, 'Line'),
+                (CalendarListening.color, 'Color'),
+                (CalendarListening.off, 'Off'),
+              ])
+                _Option(
+                  'calendar-${mode.name}',
+                  text,
+                  s.calendarListening == mode,
+                  () => s.setCalendarListening(mode),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _lyrics() {
+    final s = widget.settings;
+    final auto = s.hearThreads == s.autoHearThreads;
+    // A number stored earlier that the list no longer offers still shows.
+    final numbers = {...s.hearThreadChoices, if (!auto) s.hearThreads}.toList()
+      ..sort();
+    return _Section(
+      title: 'Lyrics',
+      rows: [
+        _SettingRow(
+          label: 'Follow the singing',
+          hint: 'For lyrics that have word times',
+          control: _Choices(
+            label: 'Follow the singing',
+            options: [
+              _Option(
+                'follow-words',
+                'By word',
+                s.lyricsByWord,
+                () => s.setLyricsByWord(true),
+              ),
+              _Option(
+                'follow-lines',
+                'By line',
+                !s.lyricsByWord,
+                () => s.setLyricsByWord(false),
+              ),
+            ],
+          ),
+        ),
+        _SettingRow(
+          label: 'Hear the words on',
+          control: _Choices(
+            label: 'Hear the words on',
+            options: [
+              _Option(
+                'hear-gpu',
+                'GPU when it works',
+                s.hearOnGpu,
+                () => s.setHearOnGpu(true),
+              ),
+              _Option(
+                'hear-cpu',
+                'CPU only',
+                !s.hearOnGpu,
+                () => s.setHearOnGpu(false),
+              ),
+            ],
+          ),
+        ),
+        _SettingRow(
+          label: 'CPU threads for Hear',
+          hint:
+              'Auto uses ${s.autoHearThreads} on this computer. More is '
+              'faster but slows other apps meanwhile.',
+          control: _Choices(
+            label: 'CPU threads for Hear',
+            options: [
+              _Option(
+                'threads-auto',
+                'Auto',
+                auto,
+                () => s.setHearThreads(null),
+              ),
+              for (final n in numbers)
+                _Option(
+                  'threads-$n',
+                  '$n',
+                  !auto && s.hearThreads == n,
+                  () => s.setHearThreads(n),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget? _library(BuildContext context) {
+    final sync = widget.sync;
+    final accounts = widget.accounts;
+    final sources = widget.sources;
+    final catalog = widget.catalog;
+    if (sync == null && sources == null && catalog == null) return null;
+    final known = sync?.syncedSources ?? const <SourceInfo>[];
+    final colors = OwnColors.of(context);
+    final targets = catalog?.accounts ?? const <SourceInfo>[];
+    final several = known.length > 1;
+    return _Section(
+      title: 'Library and accounts',
+      rows: [
+        if (sync != null)
+          _SettingRow(
+            label: 'VK accounts',
+            below: known.isEmpty
+                ? Text(
+                    'No account yet.',
+                    style: TextStyle(fontSize: 13, color: colors.dim),
+                  )
+                : Column(
+                    key: const ValueKey('settings-accounts'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final source in known)
+                        _AccountLine(
+                          source: source,
+                          loggedIn: accounts?.hasSession(source.account),
+                        ),
+                    ],
+                  ),
+            control: accounts == null
+                ? null
+                : OutlinedButton(
+                    key: const ValueKey('settings-manage-accounts'),
+                    onPressed: () => showAccountsDialog(
+                      context,
+                      accounts: accounts,
+                      sync: sync,
+                      sources: sources,
+                    ),
+                    child: const Text('Manage accounts'),
+                  ),
+          ),
+        if (sources != null)
+          _SettingRow(
+            label: 'Also merge likely copies',
+            hint:
+                'One row for the same song on two accounts even when VK '
+                'lists it as two different uploads.'
+                '${several ? '' : ' This needs a second account.'}',
+            control: Switch(
+              key: const ValueKey('setting-merge-likely'),
+              value: _mergeAsked ?? sources.mergeLikely,
+              onChanged: _mergeAsked != null || !several
+                  ? null
+                  : (on) => _setMerge(sources, on),
+            ),
+          ),
+        if (catalog != null && targets.length > 1)
+          _SettingRow(
+            label: '+ adds a found song to',
+            hint: 'You can still change it on each + button',
+            control: _Choices(
+              label: '+ adds a found song to',
+              options: [
+                for (final source in targets)
+                  _Option(
+                    'add-to-${source.id}',
+                    source.name,
+                    !catalog.allTicked &&
+                        catalog.targets.length == 1 &&
+                        catalog.targets.single.id == source.id,
+                    () => catalog.onlyTarget(source.id),
+                  ),
+                _Option(
+                  'add-to-all',
+                  targets.length == 2 ? 'Both' : 'All',
+                  catalog.allTicked,
+                  () {
+                    if (!catalog.allTicked) catalog.toggleAll();
+                  },
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// One account in the VK accounts row: its color, name and song count.
+class _AccountLine extends StatelessWidget {
+  const _AccountLine({required this.source, required this.loggedIn});
+
+  final SourceInfo source;
+
+  /// Null when the logins are not known (no VK accounts given).
+  final bool? loggedIn;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: colorOfSource(context, source),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              source.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              [
+                source.songCount == 1 ? '1 song' : '${source.songCount} songs',
+                if (loggedIn != null) loggedIn! ? 'logged in' : 'logged out',
+              ].join(', '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: colors.dim),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A titled group of settings.
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.rows});
+
+  final String title;
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 18, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              title.toUpperCase(),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.96,
+                color: colors.dim,
+              ),
+            ),
+          ),
+          ...rows,
+        ],
+      ),
+    );
+  }
+}
+
+/// One setting: its name and hint on the left, its control on the right;
+/// in a narrow column the control goes under them.
+class _SettingRow extends StatelessWidget {
+  const _SettingRow({
+    required this.label,
+    this.hint,
+    this.below,
+    required this.control,
+  });
+
+  final String label;
+  final String? hint;
+
+  /// More under the hint (the accounts' list).
+  final Widget? below;
+  final Widget? control;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        if (hint case final hint?)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              hint,
+              style: TextStyle(fontSize: 12, height: 1.45, color: colors.dim),
+            ),
+          ),
+        ?below,
+      ],
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: colors.line)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final control = this.control;
+          if (control == null) return text;
+          if (box.maxWidth < settingsRowStackWidth) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                text,
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: control,
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: text),
+              const SizedBox(width: 20),
+              control,
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// One option of a [_Choices] row.
+class _Option {
+  const _Option(this.key, this.text, this.selected, this.onTap);
+
+  final String key;
+  final String text;
+  final bool selected;
+  final VoidCallback onTap;
+}
+
+/// Options side by side in one rounded outline; the chosen one is lit.
+class _Choices extends StatelessWidget {
+  const _Choices({required this.label, required this.options});
+
+  /// The setting's name, for screen readers.
+  final String label;
+  final List<_Option> options;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    return Semantics(
+      label: label,
+      container: true,
+      child: Container(
+        height: 34,
+        decoration: ShapeDecoration(
+          shape: StadiumBorder(side: BorderSide(color: colors.line)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (i, option) in options.indexed) ...[
+              if (i > 0) VerticalDivider(width: 1, color: colors.line),
+              SettingSegment(
+                key: ValueKey('setting-${option.key}'),
+                text: option.text,
+                selected: option.selected,
+                onTap: option.onTap,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One option of a setting with a few choices.
+class SettingSegment extends StatelessWidget {
+  const SettingSegment({
+    super.key,
+    required this.text,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String text;
+
+  /// Whether this is the setting's value now.
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? colors.accentBg : Colors.transparent,
+        child: InkWell(
+          onTap: selected ? null : onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                text,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? colors.currentText : colors.text,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

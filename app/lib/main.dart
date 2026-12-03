@@ -611,10 +611,9 @@ Future<void> main(List<String> args) async {
 
   final vocalsDir = Directory(p.join(options.dataDir, 'hear-vocals'));
   // Fixed once per PC: the heard words depend on the thread count (I2c).
-  var sttThreads = int.tryParse(store.readSetting(sttThreadsSetting) ?? '');
-  if (sttThreads == null) {
-    sttThreads = sttThreadsFor(Platform.numberOfProcessors);
-    store.writeSetting(sttThreadsSetting, '$sttThreads');
+  // Settings may change it (plan 13); each run reads it when it starts.
+  if (store.readSetting(sttThreadsSetting) == null) {
+    store.writeSetting(sttThreadsSetting, '${settings.hearThreads}');
   }
   // Each run gets its own scratch folder (the decoded song while it is
   // separated): a window closed mid-run ends the process at once, and the
@@ -649,7 +648,7 @@ Future<void> main(List<String> args) async {
       whisperBundle,
       'ggml-large-v3-turbo-q5_0.bin',
     ).path,
-    threads: sttThreads!,
+    threads: settings.hearThreads,
     bundles:
         '${hearWordsBundle.folderName} ${whisperBundle.folderName}'
         '${hearOnGpuNow() ? ' ${hearGpuBundle.folderName}' : ''}',
@@ -973,7 +972,7 @@ Future<void> main(List<String> args) async {
             remover: onGpu && best ? VoiceRemover.best : VoiceRemover.fast,
             mpvPath: p.join(appDir, 'libmpv-2.dll'),
             tempDir: temp.path,
-            threads: sttThreads!,
+            threads: settings.hearThreads,
             directMlDevice: onGpu ? directMlBestGpu : null,
           ),
           onProgress: onProgress,
@@ -1152,7 +1151,7 @@ Future<void> main(List<String> args) async {
         lyrics: lyrics,
         fitter: fitter,
         hearer: hearer,
-        hearThreads: sttThreads!,
+        hearThreads: settings.hearThreads,
       ),
     );
   });

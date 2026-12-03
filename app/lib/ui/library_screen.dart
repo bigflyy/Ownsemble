@@ -55,6 +55,7 @@ import 'playlist_actions.dart';
 import 'playlists.dart';
 import 'playlists_page.dart';
 import 'shell_settings.dart';
+import 'settings_page.dart';
 import 'shortcuts_help.dart';
 import 'sidebar.dart';
 import 'song_filters.dart';
@@ -1223,6 +1224,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         sync: sync,
                         account: widget.account,
                         sources: widget.sources,
+                        onOpenSettings: () => library.showView(
+                          const LibraryView(ViewKind.settings),
+                        ),
                       ),
                   ],
                 ),
@@ -1479,6 +1483,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             ? _lyricsDetail()
                             : view.kind == ViewKind.lyricsChoices
                             ? _lyricsChoicesDetail()
+                            : view.kind == ViewKind.settings
+                            ? 'Changes apply at once'
                             : _albumDetail(view),
                         actions: [
                           if (view.kind == ViewKind.artists && artists != null)
@@ -1653,7 +1659,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       filters: filters,
                     ),
                   Expanded(
-                    child: view.kind == ViewKind.lyricsEdit && _edit != null
+                    child: view.kind == ViewKind.settings
+                        ? SettingsPage(
+                            settings: _settings,
+                            sync: widget.sync,
+                            accounts: widget.account,
+                            sources: widget.sources,
+                            catalog: widget.catalog,
+                          )
+                        : view.kind == ViewKind.lyricsEdit && _edit != null
                         ? LyricsEditPage(
                             session: _edit!,
                             position: () => widget.player.position,
@@ -2380,6 +2394,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ViewKind.versions =>
       'Versions of ${library.versionsRow?.title ?? 'a song'}',
     ViewKind.forYou => 'For you',
+    ViewKind.settings => 'Settings',
     ViewKind.vkList => switch ((view.album, widget.playlists)) {
       (final ref?, final playlists?) when isPlaylistRef(ref) =>
         playlists.titleOf(ref),
