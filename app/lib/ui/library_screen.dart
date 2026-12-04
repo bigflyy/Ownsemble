@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../backup/library_backup.dart';
 import '../library/listening_stats.dart';
 import '../library/play_stats.dart';
 import '../library/song_filter.dart';
@@ -147,6 +148,7 @@ class LibraryScreen extends StatefulWidget {
     this.lyricsHearer,
     this.karaoke,
     this._settings,
+    this.backup,
   });
 
   final LibraryController library;
@@ -171,6 +173,9 @@ class LibraryScreen extends StatefulWidget {
 
   /// Remove from library and its Undo; no Remove in the menus when null.
   final SongRemover? remover;
+
+  /// The library's backup to GitHub; no Backup section in Settings when null.
+  final LibraryBackup? backup;
 
   /// What VK recommends (plan 07); no For you place when null.
   final ForYou? forYou;
@@ -1667,6 +1672,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             sources: widget.sources,
                             catalog: widget.catalog,
                             storage: _storage,
+                            backup: widget.backup,
                             // The song playing and the songs being heard,
                             // fitted or made into karaoke keep their files
                             // (plan 13 C1, review).

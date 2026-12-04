@@ -6,6 +6,8 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
+import 'backup/backup_remote.dart';
+import 'backup/library_backup.dart';
 import 'bench/speed_bench.dart';
 import 'karaoke/instrumental_job.dart';
 import 'karaoke/karaoke_audio.dart';
@@ -93,12 +95,13 @@ class AppOptions {
     this.mpvOptions = const {},
     this.mpvLog = false,
     this.cacheWhileStreaming = true,
+    this.backupBranch,
   });
 
   /// Parses `--data-dir DIR --vk-session FILE [--vk-session FILE] --vk-login-seed
   /// FILE --muted --metrics FILE
   /// --bench FILE --bench-parts a,b --bench-volume N --mpv name=value ...
-  /// --mpv-log`.
+  /// --mpv-log --backup-branch NAME`.
   factory AppOptions.parse(List<String> args) {
     String? valueOf(String name) {
       final index = args.indexOf(name);
@@ -125,6 +128,7 @@ class AppOptions {
       benchWordsKeys: valueOf('--bench-words-keys')?.split(',') ?? const [],
       mpvLog: args.contains('--mpv-log'),
       cacheWhileStreaming: !args.contains('--no-stream-cache'),
+      backupBranch: valueOf('--backup-branch'),
       mpvOptions: {
         for (var i = 0; i + 1 < args.length; i++)
           if (args[i] == '--mpv' && args[i + 1].contains('='))
@@ -136,6 +140,11 @@ class AppOptions {
 
   /// Folder with library.db, cached audio and perf.log.
   final String dataDir;
+
+  /// For the agent's backup check: back up to this branch of the backup
+  /// repository instead of its main branch, so the user's backups stay
+  /// apart from the test account's.
+  final String? backupBranch;
 
   /// The test accounts' session files (cookies JSON). Without one the sessions
   /// come from the login window and are kept encrypted in the data folder.
@@ -218,6 +227,26 @@ Future<void> main(List<String> args) async {
     read: store.readSetting,
     write: store.writeSetting,
   );
+  // The library's backup to the user's private GitHub repository (plan 13
+  // D2): the first look a few minutes after the start, so it never slows
+  // the start, then every 15 minutes; it runs only when one is due. Not in
+  // the speed gate's runs.
+  final backup = LibraryBackup(
+    store: store,
+    dataDir: options.dataDir,
+    tokens: ProtectedTokenFile(options.dataDir),
+    connect: (token) =>
+        GitHubRemote.connect(token, branch: options.backupBranch),
+  )..sweepLeftovers();
+  if (options.benchFile == null) {
+    Timer(const Duration(minutes: 3), () {
+      unawaited(backup.tick());
+      Timer.periodic(
+        const Duration(minutes: 15),
+        (_) => unawaited(backup.tick()),
+      );
+    });
+  }
 
   final account = VkAccounts(
     vault: options.vkSessions.isNotEmpty
@@ -1174,6 +1203,7 @@ Future<void> main(List<String> args) async {
       lyricsHearer: hearer,
       karaoke: karaoke,
       settings: settings,
+      backup: backup,
     ),
   );
 }
@@ -1421,6 +1451,7 @@ class OwnsembleApp extends StatelessWidget {
     this.lyricsFitter,
     this.lyricsHearer,
     this.karaoke,
+    this.backup,
   });
 
   final CoverStore covers;
@@ -1440,6 +1471,7 @@ class OwnsembleApp extends StatelessWidget {
   final LyricsFitter? lyricsFitter;
   final LyricsHearer? lyricsHearer;
   final KaraokeExports? karaoke;
+  final LibraryBackup? backup;
 
   @override
   Widget build(BuildContext context) {
@@ -1468,6 +1500,7 @@ class OwnsembleApp extends StatelessWidget {
             lyricsHearer: lyricsHearer,
             karaoke: karaoke,
             settings: settings,
+            backup: backup,
           ),
         ),
       ),

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
+import '../backup/backup_remote.dart';
+import '../backup/library_backup.dart';
 import '../library/library_records.dart';
 import '../storage/audio_storage.dart';
 import 'accounts_dialog.dart';
@@ -37,6 +39,9 @@ class SettingsPage extends StatefulWidget {
     this.storage,
     this.inUse,
     this.openFolder,
+    this.backup,
+    this.openLink,
+    this.clock,
   });
 
   final ShellSettings settings;
@@ -63,6 +68,15 @@ class SettingsPage extends StatefulWidget {
   /// Opens a folder in the file manager; the system's own when null.
   final void Function(String folder)? openFolder;
 
+  /// The library's backup to GitHub; no Backup section without it.
+  final LibraryBackup? backup;
+
+  /// Opens a web page in the browser; the system's own when null.
+  final void Function(String url)? openLink;
+
+  /// The time now, for "today" and "yesterday"; the clock's when null.
+  final DateTime Function()? clock;
+
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -86,6 +100,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ?widget.sources,
       ?widget.catalog,
       ?widget.storage,
+      ?widget.backup,
     ]),
     builder: (context, _) => ListView(
       key: const ValueKey('settings-page'),
@@ -102,6 +117,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 _lyrics(),
                 ?_library(context),
                 ?_storage(context),
+                ?_backup(context),
               ],
             ),
           ),
@@ -506,6 +522,160 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       );
   }
+
+  Widget? _backup(BuildContext context) {
+    final backup = widget.backup;
+    if (backup == null) return null;
+    final colors = OwnColors.of(context);
+    final error = Theme.of(context).colorScheme.error;
+    final now = (widget.clock ?? DateTime.now)();
+    final done = backup.lastDone;
+    final failed = backup.error;
+    final next = backup.nextAuto;
+    final expires = backup.tokenExpires;
+    final status = backup.running
+        ? 'Backing up...'
+        : done == null
+        ? 'Not backed up yet'
+        : 'Last backup: ${backupTimeText(done, now)}';
+    final soon =
+        expires != null &&
+        backup.hasToken &&
+        expires.difference(now) < const Duration(days: 14);
+    Widget line(String text, {Color? color}) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          height: 1.45,
+          color: color ?? colors.dim,
+        ),
+      ),
+    );
+    return _Section(
+      title: 'Backup',
+      rows: [
+        _SettingRow(
+          label: 'Back up the library to GitHub',
+          hint:
+              'History, stats, favourites, Stacks and your playlists, to your '
+              'private repository $backupRepoName. Never logins or audio.',
+          control: Switch(
+            key: const ValueKey('setting-backup'),
+            value: backup.on,
+            onChanged: (on) => _setBackupOn(context, backup, on),
+          ),
+        ),
+        _SettingRow(
+          label: 'How often',
+          control: _Choices(
+            label: 'How often',
+            options: [
+              for (final (often, text) in const [
+                (BackupOften.day, 'Every day'),
+                (BackupOften.week, 'Every week'),
+                (BackupOften.hand, 'Only by hand'),
+              ])
+                _Option(
+                  'backup-${often.name}',
+                  text,
+                  backup.often == often,
+                  () => backup.setOften(often),
+                ),
+            ],
+          ),
+        ),
+        _SettingRow(
+          label: status,
+          hint: backup.hasToken
+              ? 'To the private repository ${backup.place ?? backupRepoName}'
+              : 'Needs a GitHub token: press Token... to set one up',
+          below: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (failed != null)
+                line(
+                  next == null || !next.isAfter(now)
+                      ? failed
+                      : '$failed Tries again at ${_laterText(next, now)}.',
+                  color: error,
+                ),
+              if (expires != null && backup.hasToken)
+                soon
+                    ? line(
+                        'The token stops working on '
+                        '${dateText(expires.toLocal())}: '
+                        'make a new one and paste it with Token...',
+                        color: error,
+                      )
+                    : line(
+                        'The token works until '
+                        '${dateText(expires.toLocal())}.',
+                      ),
+            ],
+          ),
+          control: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OutlinedButton(
+                key: const ValueKey('settings-backup-now'),
+                onPressed: !backup.hasToken || backup.running
+                    ? null
+                    : () => _backUpNow(context, backup),
+                child: const Text('Back up now'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                key: const ValueKey('settings-backup-token'),
+                onPressed: () => _askToken(context, backup),
+                child: const Text('Token...'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _setBackupOn(
+    BuildContext context,
+    LibraryBackup backup,
+    bool on,
+  ) async {
+    if (on && !backup.hasToken) {
+      if (!await _askToken(context, backup)) return;
+    }
+    backup.setOn(on);
+  }
+
+  Future<void> _backUpNow(BuildContext context, LibraryBackup backup) async {
+    final outcome = await backup.backUpNow();
+    if (!context.mounted || outcome == BackupOutcome.failed) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            outcome == BackupOutcome.stored
+                ? 'Library backed up.'
+                : 'The backup was already up to date.',
+          ),
+        ),
+      );
+  }
+
+  /// Asks for the token; true when one was checked and kept.
+  Future<bool> _askToken(BuildContext context, LibraryBackup backup) async {
+    final kept = await showDialog<bool>(
+      context: context,
+      builder: (context) => _TokenDialog(
+        backup: backup,
+        openLink: widget.openLink ?? openInBrowser,
+      ),
+    );
+    return kept == true;
+  }
 }
 
 const _gb = 1024 * 1024 * 1024;
@@ -786,5 +956,176 @@ class SettingSegment extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Asks for the GitHub token, says where to make it, and checks it with
+/// GitHub before keeping it.
+class _TokenDialog extends StatefulWidget {
+  const _TokenDialog({required this.backup, required this.openLink});
+
+  final LibraryBackup backup;
+  final void Function(String url) openLink;
+
+  @override
+  State<_TokenDialog> createState() => _TokenDialogState();
+}
+
+class _TokenDialogState extends State<_TokenDialog> {
+  final _field = TextEditingController();
+  String? _error;
+  bool _checking = false;
+
+  /// Cancel pressed while GitHub was checking: keep nothing (review 2).
+  bool _cancelled = false;
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    final why = await widget.backup.setToken(
+      _field.text,
+      stillWanted: () => mounted && !_cancelled,
+    );
+    if (!mounted) return;
+    if (why == null) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _checking = false;
+      _error = why;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    final style = TextStyle(fontSize: 13, height: 1.5, color: colors.text);
+    return AlertDialog(
+      title: const Text('GitHub token'),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '1. On github.com, make a private repository named '
+              '$backupRepoName.',
+              style: style,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '2. Make a fine-grained token for that repository only, with '
+              'the permission Contents: Read and write.',
+              style: style,
+            ),
+            TextButton(
+              key: const ValueKey('backup-token-page'),
+              onPressed: () => widget.openLink(backupTokenPage),
+              child: const Text('Open the token page'),
+            ),
+            Text(
+              '3. Paste the token here. It is kept encrypted on this computer '
+              'and never goes into a backup.',
+              style: style,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const ValueKey('backup-token-field'),
+              controller: _field,
+              obscureText: true,
+              autofocus: true,
+              // Read-only, not disabled, while GitHub checks: the field
+              // keeps the focus, so a refused token can be replaced with a
+              // new paste at once.
+              readOnly: _checking,
+              decoration: InputDecoration(
+                hintText: 'github_pat_...',
+                errorText: _error,
+                errorMaxLines: 3,
+              ),
+              onSubmitted: (_) => _save(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        if (widget.backup.hasToken)
+          TextButton(
+            key: const ValueKey('backup-token-forget'),
+            onPressed: _checking
+                ? null
+                : () {
+                    widget.backup.forgetToken();
+                    Navigator.of(context).pop(false);
+                  },
+            child: const Text('Forget token'),
+          ),
+        TextButton(
+          onPressed: () {
+            _cancelled = true;
+            Navigator.of(context).pop(false);
+          },
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('backup-token-save'),
+          onPressed: _checking ? null : _save,
+          child: Text(_checking ? 'Checking...' : 'Check and save'),
+        ),
+      ],
+    );
+  }
+}
+
+const _months = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+/// "4 Dec 2027".
+String dateText(DateTime t) => '${t.day} ${_months[t.month - 1]} ${t.year}';
+
+/// "today 09:05", "yesterday 23:00" or "20 Nov 2026 08:00", against [now].
+String backupTimeText(DateTime t, DateTime now) {
+  final clock = '${_two(t.hour)}:${_two(t.minute)}';
+  final day = DateTime(t.year, t.month, t.day);
+  final today = DateTime(now.year, now.month, now.day);
+  if (day == today) return 'today $clock';
+  if (day == DateTime(today.year, today.month, today.day - 1)) {
+    return 'yesterday $clock';
+  }
+  return '${dateText(t)} $clock';
+}
+
+/// A later time: "13:30" today, else as [backupTimeText] says it.
+String _laterText(DateTime t, DateTime now) {
+  final text = backupTimeText(t, now);
+  return text.startsWith('today ') ? text.substring(6) : text;
+}
+
+/// Opens [url] in the default browser; nothing happens when none starts.
+Future<void> openInBrowser(String url) async {
+  final (command, arguments) = Platform.isWindows
+      ? ('rundll32', ['url.dll,FileProtocolHandler', url])
+      : Platform.isMacOS
+      ? ('open', [url])
+      : ('xdg-open', [url]);
+  try {
+    await Process.run(command, arguments);
+  } on ProcessException {
+    // No browser to start: the steps name the page.
   }
 }
