@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -2283,6 +2284,26 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
           'ON CONFLICT (key) DO UPDATE SET value = excluded.value',
           [key, value],
         );
+
+  /// Writes a consistent copy of the library to [path] (replacing a file
+  /// there), for a backup: one self-contained file (no WAL beside it).
+  ///
+  /// The whole library goes in one step. In steps, every write by another
+  /// connection (the sync) starts the copy over, so it could run as long as
+  /// a sync does (review 1); one step of a few MB takes a few milliseconds.
+  Future<void> copyTo(String path) async {
+    for (final suffix in const ['', '-wal', '-shm', '-journal']) {
+      final file = File('$path$suffix');
+      if (file.existsSync()) file.deleteSync();
+    }
+    final copy = sqlite3.open(path);
+    try {
+      await _db.backup(copy, nPage: -1).drain<void>();
+      copy.execute('PRAGMA journal_mode = DELETE');
+    } finally {
+      copy.close();
+    }
+  }
 
   void close() => _db.close();
 }
