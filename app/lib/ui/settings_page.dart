@@ -1,11 +1,13 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../backup/backup_remote.dart';
 import '../backup/library_backup.dart';
 import '../library/library_records.dart';
+import '../library/search_text.dart';
 import '../storage/audio_storage.dart';
 import 'accounts_dialog.dart';
 import 'catalog_search.dart';
@@ -42,6 +44,7 @@ class SettingsPage extends StatefulWidget {
     this.backup,
     this.openLink,
     this.clock,
+    this.search,
   });
 
   final ShellSettings settings;
@@ -77,6 +80,11 @@ class SettingsPage extends StatefulWidget {
   /// The time now, for "today" and "yesterday"; the clock's when null.
   final DateTime Function()? clock;
 
+  /// The words typed in the search box at the top while Settings is open:
+  /// only the settings whose name, hint, choices or buttons hold every word
+  /// show (the user, 2026-12-05: "it should be a settings search").
+  final ValueListenable<TextEditingValue>? search;
+
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -101,32 +109,55 @@ class _SettingsPageState extends State<SettingsPage> {
       ?widget.catalog,
       ?widget.storage,
       ?widget.backup,
+      ?widget.search,
     ]),
-    builder: (context, _) => ListView(
-      key: const ValueKey('settings-page'),
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
-      children: [
-        Align(
-          alignment: Alignment.topLeft,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: settingsColumnWidth),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _look(),
-                _lyrics(),
-                ?_library(context),
-                ?_storage(context),
-                ?_backup(context),
-              ],
+    builder: (context, _) {
+      final typed = widget.search?.value.text.trim() ?? '';
+      final words = searchWords(typed);
+      final shown = [
+        for (final section in [
+          _look(),
+          _lyrics(),
+          ?_library(context),
+          ?_storage(context),
+          ?_backup(context),
+        ])
+          ?section.found(words),
+      ];
+      return ListView(
+        key: const ValueKey('settings-page'),
+        padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
+        children: [
+          Align(
+            alignment: Alignment.topLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: settingsColumnWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ...shown,
+                  if (shown.isEmpty)
+                    Padding(
+                      key: const ValueKey('settings-no-match'),
+                      padding: const EdgeInsets.only(top: 24),
+                      child: Text(
+                        'No settings match "$typed"',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: OwnColors.of(context).dim,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
-      ],
-    ),
+        ],
+      );
+    },
   );
 
-  Widget _look() {
+  _Section _look() {
     final s = widget.settings;
     return _Section(
       title: 'Look',
@@ -211,7 +242,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _lyrics() {
+  _Section _lyrics() {
     final s = widget.settings;
     final auto = s.hearThreads == s.autoHearThreads;
     // A number stored earlier that the list no longer offers still shows.
@@ -289,7 +320,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget? _library(BuildContext context) {
+  _Section? _library(BuildContext context) {
     final sync = widget.sync;
     final accounts = widget.accounts;
     final sources = widget.sources;
@@ -305,6 +336,10 @@ class _SettingsPageState extends State<SettingsPage> {
         if (sync != null)
           _SettingRow(
             label: 'VK accounts',
+            words: [
+              for (final source in known) source.name,
+              if (accounts != null) 'Manage accounts',
+            ],
             below: known.isEmpty
                 ? Text(
                     'No account yet.',
@@ -380,7 +415,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget? _storage(BuildContext context) {
+  _Section? _storage(BuildContext context) {
     final storage = widget.storage;
     if (storage == null) return null;
     final colors = OwnColors.of(context);
@@ -472,6 +507,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _SettingRow(
           label: 'Data folder',
           hint: storage.dataDir,
+          words: const ['Open folder'],
           control: OutlinedButton(
             key: const ValueKey('settings-open-folder'),
             onPressed: () =>
@@ -523,7 +559,7 @@ class _SettingsPageState extends State<SettingsPage> {
       );
   }
 
-  Widget? _backup(BuildContext context) {
+  _Section? _backup(BuildContext context) {
     final backup = widget.backup;
     if (backup == null) return null;
     final colors = OwnColors.of(context);
@@ -588,6 +624,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         _SettingRow(
           label: status,
+          words: const ['Back up now', 'Token'],
           hint: backup.hasToken
               ? 'To the private repository ${backup.place ?? backupRepoName}'
               : 'Needs a GitHub token: press Token... to set one up',
@@ -763,7 +800,21 @@ class _Section extends StatelessWidget {
   const _Section({required this.title, required this.rows});
 
   final String title;
-  final List<Widget> rows;
+  final List<_SettingRow> rows;
+
+  /// This section with only the rows that hold every word of [words]; all
+  /// of it when there are none or its title holds them; null when nothing
+  /// is left.
+  _Section? found(List<String> words) {
+    if (words.isEmpty || matchesAllWords(normalizeForSearch(title), words)) {
+      return this;
+    }
+    final kept = [
+      for (final row in rows)
+        if (row.matches(words)) row,
+    ];
+    return kept.isEmpty ? null : _Section(title: title, rows: kept);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -799,11 +850,29 @@ class _SettingRow extends StatelessWidget {
     required this.label,
     this.hint,
     this.below,
+    this.words = const [],
     required this.control,
   });
 
   final String label;
   final String? hint;
+
+  /// More text the settings search finds this row by: its buttons and the
+  /// names it lists. The options of a [_Choices] control count by themselves.
+  final List<String> words;
+
+  /// Whether the row's text holds every word of [words].
+  bool matches(List<String> words) {
+    final control = this.control;
+    final text = [
+      label,
+      ?hint,
+      ...this.words,
+      if (control is _Choices)
+        for (final option in control.options) option.text,
+    ].join(' ');
+    return matchesAllWords(normalizeForSearch(text), words);
+  }
 
   /// More under the hint (the accounts' list).
   final Widget? below;

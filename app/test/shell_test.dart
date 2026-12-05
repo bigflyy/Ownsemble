@@ -1180,6 +1180,51 @@ void main() {
       expect(find.byType(NowPlayingPanel), findsOneWidget);
       expect(picked(tester, 'player-side'), isTrue);
     });
+
+    testWidgets('on Settings the search box searches settings and keeps the '
+        'song search for the songs', (tester) async {
+      await pumpShell(tester);
+      await tester.enterText(find.byType(TextField), 'песня 3');
+      await tester.pump();
+      await tapKey(tester, 'nav-settings');
+
+      // Its own empty box, which says what it searches.
+      final box = find.byKey(const ValueKey('search-box'));
+      expect(
+        tester.widget<TextField>(box).decoration!.hintText,
+        'Search settings',
+      );
+      expect(tester.widget<TextField>(box).controller!.text, isEmpty);
+
+      await tester.enterText(box, 'theme');
+      await tester.pump();
+      expect(find.text('Theme'), findsOneWidget);
+      expect(find.text('Sidebar'), findsNothing);
+      // The songs' search is untouched, and Settings stays open.
+      expect(library.searchText.text, 'песня 3');
+      expect(library.view.kind, ViewKind.settings);
+
+      // Esc empties the settings search.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(tester.widget<TextField>(box).controller!.text, isEmpty);
+      expect(find.text('Sidebar'), findsOneWidget);
+
+      // Back on the songs, the song search is there again; Settings opened
+      // again starts with an empty box.
+      await tester.enterText(box, 'theme');
+      await tester.pump();
+      library.goBack();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(box).controller!.text, 'песня 3');
+      expect(
+        tester.widget<TextField>(box).decoration!.hintText,
+        'Search artist, title or album',
+      );
+      await tapKey(tester, 'nav-settings');
+      expect(tester.widget<TextField>(box).controller!.text, isEmpty);
+      expect(find.text('Sidebar'), findsOneWidget);
+    });
   });
 
   testWidgets('search works inside the view, repeats included', (tester) async {

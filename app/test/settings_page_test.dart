@@ -152,6 +152,7 @@ void main() {
     AudioStorage? storage,
     Set<int> Function()? inUse,
     void Function(String folder)? openFolder,
+    TextEditingController? search,
   }) async {
     // Tall enough for every section without scrolling.
     tester.view.physicalSize = const Size(1000, 3000);
@@ -170,6 +171,7 @@ void main() {
             storage: storage,
             inUse: inUse,
             openFolder: openFolder,
+            search: search,
           ),
         ),
       ),
@@ -495,9 +497,119 @@ void main() {
       expect(opened, [dir.path]);
     });
 
+    testWidgets('a search for "cache" shows only the cache rows', (
+      tester,
+    ) async {
+      final search = TextEditingController();
+      addTearDown(search.dispose);
+      await pumpPage(tester, storage: storage, search: search);
+      search.text = 'cache';
+      await tester.pump();
+      expect(find.text('Song cache'), findsOneWidget);
+      expect(find.text('Cache limit'), findsOneWidget);
+      expect(find.text('Clear cache'), findsWidgets);
+      expect(find.text('Data folder'), findsNothing);
+      expect(find.text('Theme'), findsNothing);
+      expect(find.text('LOOK'), findsNothing);
+      expect(find.text('LYRICS'), findsNothing);
+      expect(find.text('STORAGE'), findsOneWidget);
+    });
+
+    testWidgets('a section name finds all its rows', (tester) async {
+      final search = TextEditingController();
+      addTearDown(search.dispose);
+      await pumpPage(tester, storage: storage, search: search);
+      search.text = 'Storage';
+      await tester.pump();
+      expect(find.text('Song cache'), findsOneWidget);
+      expect(find.text('Data folder'), findsOneWidget);
+      expect(find.text('Theme'), findsNothing);
+    });
+
     testWidgets('without storage there is no Storage section', (tester) async {
       await pumpPage(tester);
       expect(find.byKey(const ValueKey('settings-clear-cache')), findsNothing);
+    });
+  });
+
+  group('Search (settings search)', () {
+    late TextEditingController search;
+
+    setUp(() => search = TextEditingController());
+    tearDown(() => search.dispose());
+
+    Future<void> type(WidgetTester tester, String text) async {
+      search.text = text;
+      await tester.pump();
+    }
+
+    testWidgets('an empty search shows every section', (tester) async {
+      await pumpPage(tester, search: search);
+      for (final title in ['LOOK', 'LYRICS', 'LIBRARY AND ACCOUNTS']) {
+        expect(find.text(title), findsOneWidget);
+      }
+      expect(find.byKey(const ValueKey('settings-no-match')), findsNothing);
+    });
+
+    testWidgets('a setting is found by its name, its hint or its choices, in '
+        'any case and word order', (tester) async {
+      await pumpPage(tester, search: search);
+
+      await type(tester, 'THEME');
+      expect(find.text('Theme'), findsOneWidget);
+      expect(find.text('Sidebar'), findsNothing);
+      expect(find.text('LYRICS'), findsNothing);
+
+      // A word of the hint only.
+      await type(tester, 'old computers');
+      expect(find.text('Song covers in lists'), findsOneWidget);
+      expect(find.text('Theme'), findsNothing);
+
+      // A word on a choice only: "GPU when it works".
+      await type(tester, 'gpu');
+      expect(find.text('Hear the words on'), findsOneWidget);
+      expect(find.text('CPU threads for Hear'), findsNothing);
+      expect(find.text('LOOK'), findsNothing);
+
+      // Every word must match, in any order.
+      await type(tester, 'hear threads');
+      expect(find.text('CPU threads for Hear'), findsOneWidget);
+      expect(find.text('Hear the words on'), findsNothing);
+    });
+
+    testWidgets('a button and an account name find their row; Cyrillic '
+        'matches in any case', (tester) async {
+      await pumpPage(tester, search: search);
+
+      await type(tester, 'manage');
+      expect(find.text('VK accounts'), findsOneWidget);
+      expect(find.text('Also merge likely copies'), findsNothing);
+
+      await type(tester, 'БОРИС');
+      expect(find.text('VK accounts'), findsOneWidget);
+      expect(find.text('Theme'), findsNothing);
+    });
+
+    testWidgets('no match says so, and clearing the search brings every row '
+        'back', (tester) async {
+      await pumpPage(tester, search: search);
+      await type(tester, 'zzzz');
+      expect(find.byKey(const ValueKey('settings-no-match')), findsOneWidget);
+      expect(find.text('No settings match "zzzz"'), findsOneWidget);
+      expect(find.text('Theme'), findsNothing);
+
+      await type(tester, '');
+      expect(find.byKey(const ValueKey('settings-no-match')), findsNothing);
+      expect(find.text('Theme'), findsOneWidget);
+      expect(find.text('Follow the singing'), findsOneWidget);
+    });
+
+    testWidgets('a found setting still changes at once', (tester) async {
+      await pumpPage(tester, search: search);
+      await type(tester, 'theme');
+      await tap(tester, 'theme-light');
+      expect(settings.dark, isFalse);
+      expect(picked(tester, 'theme-light'), isTrue);
     });
   });
 }

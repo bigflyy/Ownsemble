@@ -206,11 +206,23 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   final _searchFocus = FocusNode();
+
+  /// What the search box holds while Settings is open: settings, not songs,
+  /// so the song search waits for the songs (the user, 2026-12-05: "it
+  /// should be a settings search"). Emptied when Settings is left.
+  final _settingsSearch = TextEditingController();
   final _subscriptions = <StreamSubscription<Object?>>[];
   late final ShellSettings _settings =
       widget._settings ?? ShellSettings.inMemory();
 
   LibraryController get library => widget.library;
+
+  /// Whether the search box searches settings now.
+  bool get _searchesSettings => library.view.kind == ViewKind.settings;
+
+  /// The text of the search box now: the settings' or the songs'.
+  TextEditingController get _searchText =>
+      _searchesSettings ? _settingsSearch : library.searchText;
 
   /// The songs of VK's lists the library lacks (For you and the
   /// playlists share them).
@@ -228,6 +240,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     widget.playlists?.addListener(_playlistsChanged);
     // The lyrics editor keeps its song playing while it is open (I2g).
     library.addListener(_editorViewChanged);
+    library.addListener(_leaveSettingsSearch);
     // A playlist lists every entry, so each can be taken out or moved
     // (plan 08, C4).
     if (widget.playlists != null) library.keepsEveryEntry ??= isPlaylistRef;
@@ -258,6 +271,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     FocusManager.instance.addEarlyKeyEventHandler(_onEarlyKey);
     HardwareKeyboard.instance.addHandler(_onPickModifiers);
     _searchFocus.addListener(_endJumpInSearch);
+  }
+
+  /// Settings left: its search starts empty next time.
+  void _leaveSettingsSearch() {
+    if (!_searchesSettings && _settingsSearch.text.isNotEmpty) {
+      _settingsSearch.clear();
+    }
   }
 
   /// Going to the search box ends a jump: typing now filters instead.
@@ -300,18 +320,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
         HardwareKeyboard.instance.isControlPressed &&
         !_covered) {
       _searchFocus.requestFocus();
-      library.searchText.selection = TextSelection(
+      _searchText.selection = TextSelection(
         baseOffset: 0,
-        extentOffset: library.searchText.text.length,
+        extentOffset: _searchText.text.length,
       );
       return true;
     }
     if (_onPlaceKey(event)) return true;
     if (_onPickKey(event)) return true;
     if (key == LogicalKeyboardKey.escape &&
-        library.searchText.text.isNotEmpty &&
+        _searchText.text.isNotEmpty &&
         !_covered) {
-      library.searchText.clear();
+      _searchText.clear();
       return true;
     }
     // Esc in an empty search box leaves it, so the player keys work again.
@@ -594,6 +614,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void dispose() {
     widget.playlists?.removeListener(_playlistsChanged);
     library.removeListener(_editorViewChanged);
+    library.removeListener(_leaveSettingsSearch);
     _edit?.dispose();
     FocusManager.instance.removeEarlyKeyEventHandler(_onEarlyKey);
     HardwareKeyboard.instance.removeHandler(_onPickModifiers);
@@ -603,6 +624,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       subscription.cancel();
     }
     _searchFocus.dispose();
+    _settingsSearch.dispose();
     super.dispose();
   }
 
@@ -1342,12 +1364,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   alignment: Alignment.centerLeft,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 460),
-                    child: _SearchField(
-                      controller: library.searchText,
-                      focusNode: _searchFocus,
-                      onSubmitted: () {
-                        if (library.visible.isNotEmpty) _play(0);
-                      },
+                    // Rebuilt when the place changes: Settings has a box
+                    // of its own.
+                    child: ListenableBuilder(
+                      listenable: library,
+                      builder: (context, _) => _SearchField(
+                        controller: _searchText,
+                        focusNode: _searchFocus,
+                        hint: _searchesSettings
+                            ? 'Search settings'
+                            : 'Search artist, title or album',
+                        onSubmitted: () {
+                          if (_searchesSettings) return;
+                          if (library.visible.isNotEmpty) _play(0);
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -1673,6 +1704,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             catalog: widget.catalog,
                             storage: _storage,
                             backup: widget.backup,
+                            search: _settingsSearch,
                             // The song playing and the songs being heard,
                             // fitted or made into karaoke keep their files
                             // (plan 13 C1, review).
@@ -3586,11 +3618,15 @@ class _SearchField extends StatelessWidget {
   const _SearchField({
     required this.controller,
     required this.focusNode,
+    required this.hint,
     required this.onSubmitted,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
+
+  /// What the box searches, shown while it is empty.
+  final String hint;
   final VoidCallback onSubmitted;
 
   @override
@@ -3601,6 +3637,7 @@ class _SearchField extends StatelessWidget {
       borderSide: BorderSide(color: colors.line),
     );
     return TextField(
+      key: const ValueKey('search-box'),
       controller: controller,
       // Not focused at the start: Space must resume the song, not type.
       focusNode: focusNode,
@@ -3609,7 +3646,7 @@ class _SearchField extends StatelessWidget {
         isDense: true,
         filled: true,
         fillColor: colors.surface,
-        hintText: 'Search artist, title or album',
+        hintText: hint,
         hintStyle: TextStyle(color: colors.dim2),
         prefixIcon: Icon(Icons.search, color: colors.dim2, size: 20),
         suffixIcon: ListenableBuilder(
