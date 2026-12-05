@@ -36,6 +36,7 @@ class ShellSettings extends ChangeNotifier {
         CalendarListening.line;
     _hearOnGpu = read(_hearDeviceKey) != 'cpu';
     _lyricsByWord = read(_lyricsFollowKey) != 'lines';
+    _closeToTray = read(_closeKey) == 'tray';
     final threads = int.tryParse(read(sttThreadsSetting) ?? '');
     _hearThreads = threads == null || threads < 1 ? autoHearThreads : threads;
   }
@@ -50,6 +51,7 @@ class ShellSettings extends ChangeNotifier {
   static const _calendarKey = 'ui.calendar_listening';
   static const _hearDeviceKey = 'hear.device';
   static const _lyricsFollowKey = 'lyrics.follow';
+  static const _closeKey = 'ui.close_button';
 
   final void Function(String key, String? value) _write;
   late bool _dark;
@@ -59,6 +61,7 @@ class ShellSettings extends ChangeNotifier {
   late CalendarListening _calendar;
   late bool _hearOnGpu;
   late bool _lyricsByWord;
+  late bool _closeToTray;
   late int _hearThreads;
   final int _cores;
 
@@ -85,6 +88,17 @@ class ShellSettings extends ChangeNotifier {
     if (value == _hearThreads) return;
     _hearThreads = value;
     _write(sttThreadsSetting, '$value');
+    notifyListeners();
+  }
+
+  /// The close button hides the window and the app keeps playing in the
+  /// tray, or quits the app (the default; plan 13 D4).
+  bool get closeToTray => _closeToTray;
+
+  void setCloseToTray(bool value) {
+    if (value == _closeToTray) return;
+    _closeToTray = value;
+    _write(_closeKey, value ? 'tray' : 'quit');
     notifyListeners();
   }
 

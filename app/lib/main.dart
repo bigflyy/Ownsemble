@@ -37,6 +37,8 @@ import 'lyrics/lyrics_fitter.dart';
 import 'lyrics/lyrics_sources.dart';
 import 'lyrics/recording_fit.dart';
 import 'playback/playback_controller.dart';
+import 'platform/app_tray.dart';
+import 'platform/auto_start.dart';
 import 'platform/end_process.dart';
 import 'platform/free_space.dart';
 import 'platform/device_names.dart';
@@ -96,12 +98,13 @@ class AppOptions {
     this.mpvLog = false,
     this.cacheWhileStreaming = true,
     this.backupBranch,
+    this.startedByWindows = false,
   });
 
   /// Parses `--data-dir DIR --vk-session FILE [--vk-session FILE] --vk-login-seed
   /// FILE --muted --metrics FILE
   /// --bench FILE --bench-parts a,b --bench-volume N --mpv name=value ...
-  /// --mpv-log --backup-branch NAME`.
+  /// --mpv-log --backup-branch NAME --autostart`.
   factory AppOptions.parse(List<String> args) {
     String? valueOf(String name) {
       final index = args.indexOf(name);
@@ -129,6 +132,7 @@ class AppOptions {
       mpvLog: args.contains('--mpv-log'),
       cacheWhileStreaming: !args.contains('--no-stream-cache'),
       backupBranch: valueOf('--backup-branch'),
+      startedByWindows: args.contains('--autostart'),
       mpvOptions: {
         for (var i = 0; i + 1 < args.length; i++)
           if (args[i] == '--mpv' && args[i + 1].contains('='))
@@ -145,6 +149,10 @@ class AppOptions {
   /// repository instead of its main branch, so the user's backups stay
   /// apart from the test account's.
   final String? backupBranch;
+
+  /// Started by Windows at sign-in (the start-up entry's --autostart): the
+  /// window starts minimized, or hidden in the tray when that is chosen.
+  final bool startedByWindows;
 
   /// The test accounts' session files (cookies JSON). Without one the sessions
   /// come from the login window and are kept encrypted in the data folder.
@@ -328,12 +336,35 @@ Future<void> main(List<String> args) async {
   // The periodic save is up to 5 s old: a normal close saves the exact place,
   // then ends the process, because the engine's own shutdown crashes or hangs
   // with mpv running (see endProcessNow).
+  void quit() {
+    playback
+      ..saveSession()
+      ..closePlay();
+    endProcessNow();
+  }
+
+  // The close button and the tray icon (plan 13 D4): with "Keeps playing in
+  // the tray" the close button hides the window and the song plays on.
+  final tray = Platform.isWindows
+      ? AppTray(
+          settings: settings,
+          window: ChannelTrayWindow(),
+          playing: player.playing,
+          current: player.currentStream,
+          initial: player.current,
+          playOrPause: playback.playOrPause,
+          next: () async => playback.next(),
+          quit: quit,
+          startedByWindows: options.startedByWindows,
+        )
+      : null;
+  final autoStart = Platform.isWindows
+      ? RunKeyAutoStart(exePath: Platform.resolvedExecutable)
+      : null;
   AppLifecycleListener(
     onExitRequested: () async {
-      playback
-        ..saveSession()
-        ..closePlay();
-      endProcessNow();
+      if (tray?.closeRequested() ?? false) return AppExitResponse.cancel;
+      quit();
       return AppExitResponse.exit;
     },
   );
@@ -1204,6 +1235,7 @@ Future<void> main(List<String> args) async {
       karaoke: karaoke,
       settings: settings,
       backup: backup,
+      autoStart: autoStart,
     ),
   );
 }
@@ -1452,6 +1484,7 @@ class OwnsembleApp extends StatelessWidget {
     this.lyricsHearer,
     this.karaoke,
     this.backup,
+    this.autoStart,
   });
 
   final CoverStore covers;
@@ -1472,6 +1505,9 @@ class OwnsembleApp extends StatelessWidget {
   final LyricsHearer? lyricsHearer;
   final KaraokeExports? karaoke;
   final LibraryBackup? backup;
+
+  /// Start with Windows; no Windows section in Settings when null.
+  final AutoStart? autoStart;
 
   @override
   Widget build(BuildContext context) {
@@ -1501,6 +1537,7 @@ class OwnsembleApp extends StatelessWidget {
             karaoke: karaoke,
             settings: settings,
             backup: backup,
+            autoStart: autoStart,
           ),
         ),
       ),

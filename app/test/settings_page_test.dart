@@ -6,6 +6,7 @@ import 'package:ownsemble/library/file_print.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/search_index.dart';
 import 'package:ownsemble/library/track.dart';
+import 'package:ownsemble/platform/auto_start.dart';
 import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/ui/catalog_search.dart';
 import 'package:ownsemble/ui/library_controller.dart';
@@ -63,6 +64,26 @@ NewTrack _song(String key, String title, {int trackId = 0}) => NewTrack(
   addedAt: 0,
   vkTrackId: trackId == 0 ? null : trackId,
 );
+
+/// The Run key entry, kept in memory.
+class _FakeAutoStart implements AutoStart {
+  _FakeAutoStart({this.works = true});
+
+  /// Whether a change can be written.
+  final bool works;
+  bool _on = false;
+  final asked = <bool>[];
+
+  @override
+  bool get on => _on;
+
+  @override
+  bool setOn(bool on) {
+    asked.add(on);
+    if (works) _on = on;
+    return works;
+  }
+}
 
 /// A VK call that is never made in these tests.
 Future<Object?> _noCall(String method, Map<String, String> params) =>
@@ -153,6 +174,7 @@ void main() {
     Set<int> Function()? inUse,
     void Function(String folder)? openFolder,
     TextEditingController? search,
+    AutoStart? autoStart,
   }) async {
     // Tall enough for every section without scrolling.
     tester.view.physicalSize = const Size(1000, 3000);
@@ -172,6 +194,7 @@ void main() {
             inUse: inUse,
             openFolder: openFolder,
             search: search,
+            autoStart: autoStart,
           ),
         ),
       ),
@@ -610,6 +633,72 @@ void main() {
       await tap(tester, 'theme-light');
       expect(settings.dark, isFalse);
       expect(picked(tester, 'theme-light'), isTrue);
+    });
+  });
+
+  group('Windows (D4)', () {
+    testWidgets('without a way to start with Windows there is no Windows '
+        'section', (tester) async {
+      await pumpPage(tester);
+      expect(find.text('WINDOWS'), findsNothing);
+      expect(find.byKey(const ValueKey('setting-close-tray')), findsNothing);
+    });
+
+    testWidgets('the close button quits by default; Keeps playing in the '
+        'tray changes it at once', (tester) async {
+      await pumpPage(tester, autoStart: _FakeAutoStart());
+      expect(find.text('WINDOWS'), findsOneWidget);
+      expect(find.text('The close button'), findsOneWidget);
+      expect(picked(tester, 'close-quit'), isTrue);
+      await tap(tester, 'close-tray');
+      expect(settings.closeToTray, isTrue);
+      expect(picked(tester, 'close-tray'), isTrue);
+      expect(restart().closeToTray, isTrue);
+      await tap(tester, 'close-quit');
+      expect(settings.closeToTray, isFalse);
+    });
+
+    testWidgets('Start with Windows shows the entry and switches it', (
+      tester,
+    ) async {
+      final start = _FakeAutoStart();
+      await pumpPage(tester, autoStart: start);
+      expect(switchedOn(tester, 'startup'), isFalse);
+      await tap(tester, 'startup');
+      expect(start.asked, [true]);
+      expect(switchedOn(tester, 'startup'), isTrue);
+      await tap(tester, 'startup');
+      expect(start.asked, [true, false]);
+      expect(switchedOn(tester, 'startup'), isFalse);
+    });
+
+    testWidgets('a change Windows refuses says so and the switch stays', (
+      tester,
+    ) async {
+      final start = _FakeAutoStart(works: false);
+      await pumpPage(tester, autoStart: start);
+      await tap(tester, 'startup');
+      expect(switchedOn(tester, 'startup'), isFalse);
+      expect(
+        find.text('Windows did not let Ownsemble change its start-up entry.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the settings search finds them by tray and Windows', (
+      tester,
+    ) async {
+      final search = TextEditingController();
+      addTearDown(search.dispose);
+      await pumpPage(tester, autoStart: _FakeAutoStart(), search: search);
+      search.text = 'tray';
+      await tester.pump();
+      expect(find.text('The close button'), findsOneWidget);
+      expect(find.text('Start with Windows'), findsNothing);
+      search.text = 'login';
+      await tester.pump();
+      expect(find.text('Start with Windows'), findsOneWidget);
+      expect(find.text('Theme'), findsNothing);
     });
   });
 }

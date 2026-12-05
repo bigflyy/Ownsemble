@@ -8,6 +8,7 @@ import '../backup/backup_remote.dart';
 import '../backup/library_backup.dart';
 import '../library/library_records.dart';
 import '../library/search_text.dart';
+import '../platform/auto_start.dart';
 import '../storage/audio_storage.dart';
 import 'accounts_dialog.dart';
 import 'catalog_search.dart';
@@ -45,6 +46,7 @@ class SettingsPage extends StatefulWidget {
     this.openLink,
     this.clock,
     this.search,
+    this.autoStart,
   });
 
   final ShellSettings settings;
@@ -85,6 +87,9 @@ class SettingsPage extends StatefulWidget {
   /// show (the user, 2026-12-05: "it should be a settings search").
   final ValueListenable<TextEditingValue>? search;
 
+  /// Start with Windows; no Windows section without it (other systems).
+  final AutoStart? autoStart;
+
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -121,6 +126,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ?_library(context),
           ?_storage(context),
           ?_backup(context),
+          ?_windows(context),
         ])
           ?section.found(words),
       ];
@@ -673,6 +679,68 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ],
     );
+  }
+
+  _Section? _windows(BuildContext context) {
+    final autoStart = widget.autoStart;
+    if (autoStart == null) return null;
+    final s = widget.settings;
+    final starts = _startsWithWindows ??= autoStart.on;
+    return _Section(
+      title: 'Windows',
+      rows: [
+        _SettingRow(
+          label: 'The close button',
+          hint:
+              'In the tray: the icon by the clock plays, pauses, skips and '
+              'quits',
+          control: _Choices(
+            label: 'The close button',
+            options: [
+              _Option(
+                'close-quit',
+                'Quits the app',
+                !s.closeToTray,
+                () => s.setCloseToTray(false),
+              ),
+              _Option(
+                'close-tray',
+                'Keeps playing in the tray',
+                s.closeToTray,
+                () => s.setCloseToTray(true),
+              ),
+            ],
+          ),
+        ),
+        _SettingRow(
+          label: 'Start with Windows',
+          hint: 'Opens minimized, so nothing pops up at login',
+          control: Switch(
+            key: const ValueKey('setting-startup'),
+            value: starts,
+            onChanged: (on) => _setStartup(context, autoStart, on),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Whether the start-up entry is there, as last read from Windows.
+  bool? _startsWithWindows;
+
+  void _setStartup(BuildContext context, AutoStart autoStart, bool on) {
+    final done = autoStart.setOn(on);
+    setState(() => _startsWithWindows = autoStart.on);
+    if (done) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Windows did not let Ownsemble change its start-up entry.',
+          ),
+        ),
+      );
   }
 
   Future<void> _setBackupOn(

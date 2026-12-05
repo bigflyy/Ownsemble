@@ -207,7 +207,10 @@ bool Win32Window::Show() {
                          WS_EX_NOACTIVATE);
     SetWindowPos(window_handle_, HWND_BOTTOM, -20000, -20000, 0, 0,
                  SWP_NOSIZE | SWP_NOACTIVATE);
-    return ShowWindow(window_handle_, SW_SHOWNA);
+    // A minimized start (the start by Windows) stays minimized here too, so
+    // the check sees what the user gets.
+    return ShowWindow(window_handle_,
+                      start_minimized_ ? SW_SHOWMINNOACTIVE : SW_SHOWNA);
   }
   // A minimized start stays in the taskbar and leaves the focus where it is;
   // a maximized window still comes back maximized.

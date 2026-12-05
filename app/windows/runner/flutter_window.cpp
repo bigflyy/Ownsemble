@@ -29,10 +29,21 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   vk_login_window_ = std::make_unique<VkLoginWindow>(
       flutter_controller_->engine()->messenger(), GetHandle());
+  app_tray_ = std::make_unique<AppTray>(
+      flutter_controller_->engine()->messenger(), GetHandle());
+  if (instance_id_ != 0) {
+    SetPropW(GetHandle(), kInstanceProperty,
+             reinterpret_cast<HANDLE>(instance_id_));
+  }
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
+    // Shown first in any case: an agent check's window is moved off-screen
+    // there. The start by Windows with the tray chosen then hides it.
     this->Show();
+    if (app_tray_ && app_tray_->TakeEarlyHide()) {
+      ShowWindow(GetHandle(), SW_HIDE);
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -45,6 +56,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   vk_login_window_ = nullptr;
+  app_tray_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -58,8 +70,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               LPARAM const lparam) noexcept {
   // Here and not at WM_DESTROY: Flutter handles the close, and the app ends
   // the process from there without destroying this window.
-  if (message == WM_CLOSE) {
+  if (message == WM_CLOSE || AppTray::IsQuit(message, wparam)) {
     SaveWindowPlacement(hwnd, placement_path_);
+  }
+  if (message == WM_DESTROY) {
+    RemovePropW(hwnd, kInstanceProperty);
+  }
+
+  // The tray icon's clicks and menu, and a second start of the app.
+  if (app_tray_) {
+    if (const auto result = app_tray_->HandleMessage(message, wparam, lparam)) {
+      return *result;
+    }
   }
 
   // Give Flutter, including plugins, an opportunity to handle window messages.

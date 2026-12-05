@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 
+#include "app_tray.h"
 #include "vk_login_window.h"
 #include "win32_window.h"
 
@@ -18,6 +19,13 @@ class FlutterWindow : public Win32Window {
   FlutterWindow(const flutter::DartProject& project,
                 const std::wstring& placement_path);
   virtual ~FlutterWindow();
+
+  // The window property a second start of the app finds this one by: the
+  // same data folder gives the same |id| (see main.cpp). Call before Create.
+  void SetInstanceId(size_t id) { instance_id_ = id; }
+
+  // The name of that property.
+  static constexpr wchar_t kInstanceProperty[] = L"OwnsembleInstance";
 
  protected:
   // Win32Window:
@@ -38,6 +46,12 @@ class FlutterWindow : public Win32Window {
 
   // The VK login window; it goes before the engine it talks to.
   std::unique_ptr<VkLoginWindow> vk_login_window_;
+
+  // The tray icon; it goes before the engine it talks to, too.
+  std::unique_ptr<AppTray> app_tray_;
+
+  // See SetInstanceId; 0 for none.
+  size_t instance_id_ = 0;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

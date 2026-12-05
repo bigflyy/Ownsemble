@@ -18,6 +18,7 @@ import '../lyrics/heard_lyrics.dart' show heardSource;
 import '../lyrics/lyrics_fitter.dart';
 import '../lyrics/lyrics_hearer.dart';
 import '../lyrics/lyrics_sources.dart' show lyricsSourceLabel;
+import '../platform/auto_start.dart';
 import '../playback/playback_controller.dart';
 import '../playback/play_queue.dart';
 import '../playback/version_book.dart';
@@ -149,6 +150,7 @@ class LibraryScreen extends StatefulWidget {
     this.karaoke,
     this._settings,
     this.backup,
+    this.autoStart,
   });
 
   final LibraryController library;
@@ -176,6 +178,9 @@ class LibraryScreen extends StatefulWidget {
 
   /// The library's backup to GitHub; no Backup section in Settings when null.
   final LibraryBackup? backup;
+
+  /// Start with Windows; no Windows section in Settings when null.
+  final AutoStart? autoStart;
 
   /// What VK recommends (plan 07); no For you place when null.
   final ForYou? forYou;
@@ -1705,6 +1710,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             storage: _storage,
                             backup: widget.backup,
                             search: _settingsSearch,
+                            autoStart: widget.autoStart,
                             // The song playing and the songs being heard,
                             // fitted or made into karaoke keep their files
                             // (plan 13 C1, review).
