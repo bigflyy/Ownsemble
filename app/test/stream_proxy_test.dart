@@ -4,7 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/playback/mp3_length.dart' show FileFacts;
 import 'package:ownsemble/playback/stream_proxy.dart';
-import 'package:ownsemble/storage/audio_storage.dart' show audioServerRefused;
+import 'package:ownsemble/storage/audio_storage.dart'
+    show audioServerBrokeTls, audioServerRefused;
 
 import 'mp3_samples.dart';
 
@@ -300,6 +301,50 @@ void main() {
     final (response, _) = await get(stream.localUri);
     expect(response.statusCode, HttpStatus.badGateway);
     expect(await stream.upstreamFailure, audioServerRefused);
+  });
+
+  test('a server that breaks off the secure connection fails as such after '
+      'two tries (session 84: one VK song for days, while the line and the '
+      'other songs worked)', () async {
+    // Takes the connection, then ends it before any TLS answer.
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    var connections = 0;
+    server.listen((socket) {
+      connections++;
+      socket.destroy();
+    });
+    addTearDown(server.close);
+    final logs = <ProxyRequestLog>[];
+    final subscription = proxy.requests.listen(logs.add);
+    addTearDown(subscription.cancel);
+    final stream = proxy.add(Uri.parse('https://127.0.0.1:${server.port}/a'));
+    final (response, _) = await get(stream.localUri);
+    expect(response.statusCode, HttpStatus.badGateway);
+    expect(await stream.upstreamFailure, audioServerBrokeTls);
+    expect(connections, 2, reason: 'a third try would only add 5 s');
+    await pumpEventQueue();
+    expect(logs.single.tries.join(' '), contains('TLS broken off'));
+  });
+
+  test('only a handshake the server broke off counts as such, not a '
+      'certificate the PC refused (a wrong clock, an HTTPS-inspecting proxy, '
+      'a login page: the line, not VK; review finding)', () {
+    expect(
+      StreamProxy.tryKind(
+        const HandshakeException('Connection terminated during handshake'),
+      ),
+      'TLS broken off',
+    );
+    expect(
+      StreamProxy.tryKind(
+        const HandshakeException(
+          'Handshake error in client',
+          OSError('CERTIFICATE_VERIFY_FAILED: certificate has expired'),
+        ),
+      ),
+      'HandshakeException',
+    );
+    expect(StreamProxy.tryKind(TimeoutException('t')), 'timeout');
   });
 
   test('each request is logged with its range, tries and timing', () async {

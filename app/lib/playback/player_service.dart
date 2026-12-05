@@ -88,6 +88,13 @@ String describePlayError(Object error) => switch (error) {
   AudioServerException(status: audioServerRefused) =>
     "VK's audio server for this song refuses connections right now. Try "
         'again later',
+  AudioServerException(status: audioServerBrokeTls) =>
+    "VK's audio server for this song breaks off the connection right now. "
+        'Try again later',
+  // Raw: VK's API asked for the link, a download, or a certificate the PC
+  // refused; which server it was is not known here.
+  HandshakeException() =>
+    'The secure connection to VK failed. Check your connection',
   AudioServerException() =>
     "VK's server is not delivering this song right now. Try again later",
   TimeoutException() => "VK's audio server did not answer in time",

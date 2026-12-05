@@ -355,6 +355,12 @@ class AudioStorage extends ChangeNotifier {
 /// one song failed so on every acceptance run).
 const audioServerRefused = -1;
 
+/// [AudioServerException.status] when the audio server took the connection
+/// but broke off the secure (TLS) handshake on every try: VK's server for
+/// that file, not the line (session 84: TCP connected in 2 ms and TLS ended
+/// at 5 s on every try for one song, for days, while the others played).
+const audioServerBrokeTls = -2;
+
 /// Whether [error] is a connection the other side refused (Windows
 /// ERROR_CONNECTION_REFUSED and WSAECONNREFUSED, Linux and Android
 /// ECONNREFUSED, macOS ECONNREFUSED).
@@ -363,7 +369,8 @@ bool isConnectionRefused(Object error) =>
     const {1225, 10061, 111, 61}.contains(error.osError?.errorCode);
 
 /// The audio server answered with an error instead of audio, or not at all
-/// ([status] 0), or refused the connection ([audioServerRefused]).
+/// ([status] 0), refused the connection ([audioServerRefused]) or broke off
+/// the secure handshake ([audioServerBrokeTls]).
 class AudioServerException extends HttpException {
   AudioServerException(this.status) : super('audio server answered $status');
 

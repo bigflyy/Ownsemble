@@ -32,6 +32,26 @@ void main() {
       expect(text, isNot(contains('Check your connection')));
     });
 
+    test('an audio server that breaks off the secure connection blames VK, '
+        'not the line (session 84: TCP connected in 2 ms, TLS ended at 5 s '
+        'on every try, other songs played)', () {
+      final text = describePlayError(AudioServerException(audioServerBrokeTls));
+      expect(text, contains("VK's audio server for this song"));
+      expect(text, contains('Try again later'));
+      expect(text, isNot(contains('Check your connection')));
+    });
+
+    test('a raw failed handshake does not blame the audio server: it may be '
+        "VK's API asked for the link, or a certificate the PC refused "
+        '(review finding)', () {
+      final text = describePlayError(
+        const HandshakeException('Connection terminated during handshake'),
+      );
+      expect(text, contains('secure connection to VK failed'));
+      expect(text, isNot(contains('audio server')));
+      expect(text, isNot(contains('Handshake')));
+    });
+
     test('a stalled VK request says VK is not answering', () {
       final text = describePlayError(
         VkException('VK server error 504', transient: true),

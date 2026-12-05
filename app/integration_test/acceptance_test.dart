@@ -777,6 +777,14 @@ void main() {
           // takes 3 s to report a refusal, the app tries twice).
           serverErrors++;
           notPlayed.add('VK audio server refused: ${songName(track)}');
+        } else if (timing.error!.contains('breaks off the connection') &&
+            timing.toSoundMs < 13000) {
+          // VK's audio server for this one file took the connection and
+          // ended the TLS handshake at 5 s, on every try (sessions 82-84:
+          // one song for days, also outside the app, while the rest
+          // played; it played again on 2026-12-05). The app tries twice.
+          serverErrors++;
+          notPlayed.add('VK audio server broke off TLS: ${songName(track)}');
         } else {
           problems.add('${songName(track)}: ${timing.error}');
         }

@@ -4,7 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../storage/audio_storage.dart'
-    show audioServerRefused, isConnectionRefused;
+    show audioServerBrokeTls, audioServerRefused, isConnectionRefused;
 import 'mp3_length.dart';
 
 /// One upstream stream made reachable for mpv through [StreamProxy].
@@ -283,7 +283,8 @@ class StreamProxy {
     List<String> tries,
   ) async {
     final clock = Stopwatch()..start();
-    var refused = 0;
+    // Refusals, or broken-off handshakes, in a row.
+    var serverSaidNo = 0;
     for (var attempt = 1; attempt <= 4; attempt++) {
       final left = _upstreamBudget - clock.elapsed;
       if (left <= Duration.zero) break;
@@ -303,23 +304,44 @@ class StreamProxy {
         tries.add('${clock.elapsedMilliseconds - tryStartedMs} ms ok');
         return answer;
       } catch (error) {
-        // The error's type only: messages may carry the server's address.
-        final kind = error is TimeoutException
-            ? 'timeout'
-            : isConnectionRefused(error)
-            ? 'refused'
-            : error.runtimeType.toString();
+        final kind = tryKind(error);
         tries.add('${clock.elapsedMilliseconds - tryStartedMs} ms $kind');
         outgoing?.abort();
         // A refused connection is the server's answer (Windows already
-        // tries 3 s before it reports one): a second refusal ends it.
-        refused = kind == 'refused' ? refused + 1 : 0;
-        if (refused >= 2) break;
+        // tries 3 s before it reports one): a second refusal ends it. So
+        // does a second broken-off handshake (5 s each from VK's server).
+        final previous = tries.length >= 2 ? tries[tries.length - 2] : '';
+        final sameAgain = previous.endsWith(' $kind');
+        serverSaidNo = _serverSaysNo(kind)
+            ? (sameAgain ? serverSaidNo + 1 : 1)
+            : 0;
+        if (serverSaidNo >= 2) break;
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
     }
     return null;
   }
+
+  /// Try kinds that are the server's own answer, not the line's.
+  static bool _serverSaysNo(String kind) =>
+      kind == 'refused' || kind == _handshake;
+
+  /// The try kind of a handshake the server broke off.
+  static const _handshake = 'TLS broken off';
+
+  /// What one failed try was, for perf.log and the counting above: the
+  /// error's type only, since messages may carry the server's address. A
+  /// handshake the server ended counts on its own; a certificate the PC
+  /// refused (wrong clock, a proxy that inspects HTTPS, a login page) stays
+  /// a plain HandshakeException, the line's problem, not VK's.
+  static String tryKind(Object error) => error is TimeoutException
+      ? 'timeout'
+      : isConnectionRefused(error)
+      ? 'refused'
+      : error is HandshakeException &&
+            error.message.contains('terminated during handshake')
+      ? _handshake
+      : error.runtimeType.toString();
 
   /// How many times a song without another link is asked for again.
   static const _sameLinkRetries = 2;
@@ -514,12 +536,18 @@ class StreamProxy {
     }
     if (upstream == null) {
       // Refused only when the tries ended on two refusals in a row, not
-      // on one after timeouts (review finding).
+      // on one after timeouts (review finding); the same for handshakes.
       final tries = trace.tries;
-      final refused =
+      bool endedOn(String kind) =>
           tries.length >= 2 &&
-          tries.reversed.take(2).every((t) => t.endsWith(' refused'));
-      stream._fail(refused ? audioServerRefused : 0);
+          tries.reversed.take(2).every((t) => t.endsWith(' $kind'));
+      stream._fail(
+        endedOn('refused')
+            ? audioServerRefused
+            : endedOn(_handshake)
+            ? audioServerBrokeTls
+            : 0,
+      );
       response.statusCode = HttpStatus.badGateway;
       await response.close();
       _report(trace, 'no answer');
