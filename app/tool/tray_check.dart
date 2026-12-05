@@ -6,7 +6,16 @@
 // mouse or keyboard.
 //
 //   dart run tool/tray_check.dart --data-dir <a copy's folder> \
-//       [--exe build/windows/x64/runner/Release/ownsemble.exe]
+//       [--exe build/windows/x64/runner/Release/ownsemble.exe] \
+//       [--settings-kept]
+//
+// --settings-kept (plan 13 E1, between the two runs of
+// integration_test/settings_restart_live_test.dart): only starts the
+// release build once on the folder; with the tray chosen there, its close
+// button must hide the window and keep the app running (the release build
+// read that setting); then quits it and checks that it changed none of the
+// stored settings and left the start-up entry as it was. Changes nothing
+// itself.
 //
 // The data folder is the test library's copy; this check sets its close
 // button choice. Prints one line per step and "tray check ok" at the end;
@@ -111,6 +120,11 @@ Future<void> main(List<String> args) async {
 
   final base = ['--data-dir', dataDir, '--muted'];
 
+  if (args.contains('--settings-kept')) {
+    await settingsKept(exe, base, dataDir);
+    return;
+  }
+
   // ---- Started by Windows with the tray chosen: hidden in the tray ----
   setClose('tray');
   final first = await Process.start(exe, [...base, '--autostart']);
@@ -191,4 +205,94 @@ Future<void> main(List<String> args) async {
   );
   step(closeExit != -1, 'and the close button quits it');
   print('tray check ok');
+}
+
+/// The stored user settings (the rows Settings changes; window place aside:
+/// every start may move it, and one-time markers such as
+/// stored_check_done are not settings).
+Map<String, String> storedSettings(String dataDir) {
+  final db = sqlite3.open(
+    p.join(dataDir, 'library.db'),
+    mode: OpenMode.readOnly,
+  );
+  try {
+    return {
+      for (final row in db.select(
+        "SELECT key, value FROM settings WHERE (key LIKE 'ui.%' "
+        "OR key LIKE 'stt.%' OR key LIKE 'hear.%' OR key LIKE 'lyrics.%' "
+        "OR key LIKE 'files.%' OR key LIKE 'backup.%' "
+        "OR key = 'cache_limit_bytes') AND key NOT LIKE 'ui.window%' "
+        'ORDER BY key',
+      ))
+        row['key'] as String: row['value'] as String,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/// The start-up entry's text, or null when there is none.
+Future<String?> runEntry() async {
+  final result = await Process.run('reg', [
+    'query',
+    r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
+    '/v',
+    'Ownsemble',
+  ]);
+  return result.exitCode == 0 ? (result.stdout as String).trim() : null;
+}
+
+Future<void> settingsKept(String exe, List<String> base, String dataDir) async {
+  final before = storedSettings(dataDir);
+  final entryBefore = await runEntry();
+  final tray = before['ui.close_button'] == 'tray';
+  final app = await Process.start(exe, base);
+  var window = 0;
+  step(
+    await waitFor(() => (window = windowOf(app.pid)) != 0),
+    'the release build started on the changed settings',
+  );
+  step(
+    await waitFor(() => _isVisible(window) != 0),
+    'its window shows (off-screen)',
+  );
+  // Past the first frames, the library and the restored page.
+  await Future<void>.delayed(const Duration(seconds: 5));
+  step(_foreground() != window, 'not in front: this is an agent check');
+  if (tray) {
+    _postMessage(window, _wmClose, 0, 0);
+    step(
+      await waitFor(() => _isVisible(window) == 0),
+      'the tray is chosen: close hides the window',
+    );
+    final alive = await app.exitCode
+        .then((_) => false)
+        .timeout(const Duration(seconds: 2), onTimeout: () => true);
+    step(alive, 'and the app goes on');
+  }
+  _postMessage(window, tray ? _wmCommand : _wmClose, tray ? _menuQuit : 0, 0);
+  final exitCode = await app.exitCode.timeout(
+    const Duration(seconds: 15),
+    onTimeout: () {
+      app.kill();
+      return -1;
+    },
+  );
+  step(exitCode != -1, 'it quit by ${tray ? "the tray's Quit" : 'close'}');
+  final after = storedSettings(dataDir);
+  final changed = [
+    for (final key in {...before.keys, ...after.keys})
+      if (before[key] != after[key]) key,
+  ];
+  step(
+    changed.isEmpty,
+    'the release build kept all ${before.length} stored settings'
+    '${changed.isEmpty ? '' : '; changed: ${changed.join(', ')}'}',
+  );
+  step(
+    await runEntry() == entryBefore,
+    'and left the start-up entry as it was '
+    '(${entryBefore == null ? 'none' : 'one'})',
+  );
+  print('settings kept ok');
 }
