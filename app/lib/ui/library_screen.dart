@@ -24,6 +24,7 @@ import '../playback/play_queue.dart';
 import '../playback/version_book.dart';
 import '../playback/player_service.dart';
 import '../storage/audio_storage.dart';
+import '../storage/readable_files.dart';
 import 'add_song_button.dart';
 import 'album_link.dart';
 import 'artist_links.dart';
@@ -150,6 +151,7 @@ class LibraryScreen extends StatefulWidget {
     this.karaoke,
     this._settings,
     this.backup,
+    this.readable,
     this.autoStart,
   });
 
@@ -178,6 +180,9 @@ class LibraryScreen extends StatefulWidget {
 
   /// The library's backup to GitHub; no Backup section in Settings when null.
   final LibraryBackup? backup;
+
+  /// Readable copies of downloaded songs, for Settings.
+  final ReadableFiles? readable;
 
   /// Start with Windows; no Windows section in Settings when null.
   final AutoStart? autoStart;
@@ -1709,6 +1714,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             catalog: widget.catalog,
                             storage: _storage,
                             backup: widget.backup,
+                            readable: widget.readable,
                             search: _settingsSearch,
                             autoStart: widget.autoStart,
                             // The song playing and the songs being heard,

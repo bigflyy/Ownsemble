@@ -47,6 +47,7 @@ import 'playback/player_service.dart';
 import 'playback/version_book.dart';
 import 'storage/audio_storage.dart';
 import 'storage/cover_store.dart';
+import 'storage/readable_files.dart';
 import 'storage/stored_check.dart';
 import 'sync/background_sync.dart';
 import 'sync/file_check.dart';
@@ -230,6 +231,19 @@ Future<void> main(List<String> args) async {
   final storage = AudioStorage(dataDir: options.dataDir, store: store);
   final covers = CoverStore(dataDir: options.dataDir);
   unawaited(covers.load());
+  // Readable copies of downloaded songs (plan 13 D3), off unless chosen.
+  // A full pass a little after the start, so a copy the user deleted or a
+  // download made by another build comes back; no pass in speed-gate runs.
+  final readable = ReadableFiles(
+    store: store,
+    storage: storage,
+    cover: (track) => readableCover(covers, track),
+  );
+  if (options.benchFile == null) {
+    Timer(const Duration(seconds: 30), () {
+      if (readable.on) unawaited(readable.sync(full: true));
+    });
+  }
   final collections = CollectionsController(store);
   final settings = ShellSettings(
     read: store.readSetting,
@@ -1134,6 +1148,8 @@ Future<void> main(List<String> args) async {
     if (identical(outcome, lastOutcome)) return;
     lastOutcome = outcome;
     if (outcome != null) unawaited(playlists.refresh());
+    // A sync may rename downloaded songs: their readable copies follow.
+    if (outcome != null) readable.songsChanged();
   });
   // VK Mix never ends: near the end of its songs the next ones are asked.
   player.currentStream.listen((track) async {
@@ -1235,6 +1251,7 @@ Future<void> main(List<String> args) async {
       karaoke: karaoke,
       settings: settings,
       backup: backup,
+      readable: readable,
       autoStart: autoStart,
     ),
   );
@@ -1484,6 +1501,7 @@ class OwnsembleApp extends StatelessWidget {
     this.lyricsHearer,
     this.karaoke,
     this.backup,
+    this.readable,
     this.autoStart,
   });
 
@@ -1505,6 +1523,10 @@ class OwnsembleApp extends StatelessWidget {
   final LyricsHearer? lyricsHearer;
   final KaraokeExports? karaoke;
   final LibraryBackup? backup;
+
+  /// Readable copies of downloaded songs; no such rows in Settings when
+  /// null.
+  final ReadableFiles? readable;
 
   /// Start with Windows; no Windows section in Settings when null.
   final AutoStart? autoStart;
@@ -1537,6 +1559,7 @@ class OwnsembleApp extends StatelessWidget {
             karaoke: karaoke,
             settings: settings,
             backup: backup,
+            readable: readable,
             autoStart: autoStart,
           ),
         ),

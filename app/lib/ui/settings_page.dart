@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -10,6 +11,7 @@ import '../library/library_records.dart';
 import '../library/search_text.dart';
 import '../platform/auto_start.dart';
 import '../storage/audio_storage.dart';
+import '../storage/readable_files.dart';
 import 'accounts_dialog.dart';
 import 'catalog_search.dart';
 import 'shell_settings.dart';
@@ -40,6 +42,8 @@ class SettingsPage extends StatefulWidget {
     this.sources,
     this.catalog,
     this.storage,
+    this.readable,
+    this.pickFolder,
     this.inUse,
     this.openFolder,
     this.backup,
@@ -65,6 +69,13 @@ class SettingsPage extends StatefulWidget {
 
   /// The stored audio; no Storage section without it.
   final AudioStorage? storage;
+
+  /// Readable copies of downloaded songs; no such rows without it.
+  final ReadableFiles? readable;
+
+  /// Asks the user for a folder, starting at the one given; null when
+  /// canceled. The system's folder dialog when null.
+  final Future<String?> Function(String initial)? pickFolder;
 
   /// The songs the cache must keep now: the one playing keeps playing, and
   /// the ones Hear the words, Fit or a karaoke video are reading.
@@ -113,6 +124,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ?widget.sources,
       ?widget.catalog,
       ?widget.storage,
+      ?widget.readable,
       ?widget.backup,
       ?widget.search,
     ]),
@@ -521,8 +533,97 @@ class _SettingsPageState extends State<SettingsPage> {
             child: const Text('Open folder'),
           ),
         ),
+        ...?_readable(context),
       ],
     );
+  }
+
+  /// The readable song files rows: the switch, and while on the folder
+  /// with how far the copies are.
+  List<_SettingRow>? _readable(BuildContext context) {
+    final readable = widget.readable;
+    if (readable == null) return null;
+    final colors = OwnColors.of(context);
+    final on = readable.on;
+    final error = readable.error;
+    final written = readable.written;
+    final status = readable.running
+        ? 'Writing ${readable.done + 1} of ${readable.total}...'
+        : '${written.songs} ${written.songs == 1 ? 'song' : 'songs'}, '
+              '${sizeText(written.bytes)}';
+    return [
+      _SettingRow(
+        label: 'Readable song files',
+        hint:
+            'Also keep downloaded songs as "Artist - Title.mp3" with tags and '
+            'cover in a folder, for other players and phones',
+        control: Switch(
+          key: const ValueKey('setting-readable'),
+          value: on,
+          onChanged: readable.setOn,
+        ),
+      ),
+      if (on)
+        _SettingRow(
+          key: const ValueKey('settings-readable-folder'),
+          label: 'Song files folder',
+          hint: readable.folder,
+          words: const ['Open folder', 'Change'],
+          below: Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  status,
+                  style: TextStyle(fontSize: 12, color: colors.text),
+                ),
+                if (error != null)
+                  Text(
+                    error,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          control: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OutlinedButton(
+                key: const ValueKey('settings-readable-open'),
+                onPressed: () => _openReadableFolder(readable),
+                child: const Text('Open folder'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                key: const ValueKey('settings-readable-change'),
+                onPressed: () => _changeReadableFolder(readable),
+                child: const Text('Change...'),
+              ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  void _openReadableFolder(ReadableFiles readable) {
+    final folder = readable.folder;
+    try {
+      Directory(folder).createSync(recursive: true);
+    } on FileSystemException {
+      // The file manager says what is wrong with it.
+    }
+    (widget.openFolder ?? openInFileManager)(folder);
+  }
+
+  Future<void> _changeReadableFolder(ReadableFiles readable) async {
+    final pick = widget.pickFolder ?? pickFolderWithDialog;
+    final folder = await pick(readable.folder);
+    if (folder == null || folder == readable.folder) return;
+    readable.setFolder(folder);
   }
 
   Future<void> _clearCache(
@@ -812,6 +913,19 @@ Future<void> openInFileManager(String folder) async {
   }
 }
 
+/// Asks for a folder in the system's folder dialog, starting at [initial]
+/// (or its nearest parent that exists); null when canceled.
+Future<String?> pickFolderWithDialog(String initial) {
+  var start = initial;
+  while (!Directory(start).existsSync() && p.dirname(start) != start) {
+    start = p.dirname(start);
+  }
+  return getDirectoryPath(
+    initialDirectory: start,
+    confirmButtonText: 'Use this folder',
+  );
+}
+
 /// One account in the VK accounts row: its color, name and song count.
 class _AccountLine extends StatelessWidget {
   const _AccountLine({required this.source, required this.loggedIn});
@@ -915,6 +1029,7 @@ class _Section extends StatelessWidget {
 /// in a narrow column the control goes under them.
 class _SettingRow extends StatelessWidget {
   const _SettingRow({
+    super.key,
     required this.label,
     this.hint,
     this.below,

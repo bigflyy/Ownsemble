@@ -1774,7 +1774,70 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       ),
   ];
 
-  /// How many songs' stored audio is the file at [path].
+  /// The downloaded songs (stored audio kept for good), newest first, each
+  /// with its stored file's size in bytes.
+  List<({Track track, int bytes})> downloadedSongs() {
+    final bytes = {
+      for (final row in _db.select(
+        'SELECT track_id, bytes FROM audio_files WHERE pinned = 1',
+      ))
+        row['track_id'] as int: row['bytes'] as int,
+    };
+    if (bytes.isEmpty) return const [];
+    return [
+      for (final track in _loadTracks('a.pinned = 1'))
+        (track: track, bytes: bytes[track.id] ?? 0),
+    ];
+  }
+
+  // Readable song files (plan 13, D3).
+
+  /// Every readable song file the app wrote and still knows of.
+  List<ReadableFileRecord> readableFiles() => [
+    for (final row in _db.select(
+      'SELECT track_id, own_id, folder, name, audio_path, audio_bytes, bytes '
+      'FROM readable_files ORDER BY track_id',
+    ))
+      ReadableFileRecord(
+        trackId: row['track_id'] as int,
+        ownId: row['own_id'] as String,
+        folder: row['folder'] as String,
+        name: row['name'] as String,
+        audioPath: row['audio_path'] as String,
+        audioBytes: row['audio_bytes'] as int,
+        bytes: row['bytes'] as int,
+      ),
+  ];
+
+  /// Records (or replaces) the readable file of [record]'s song.
+  void saveReadableFile(ReadableFileRecord record) => _db.execute(
+    '''
+    INSERT INTO readable_files
+      (track_id, own_id, folder, name, audio_path, audio_bytes, bytes)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (track_id) DO UPDATE SET
+      own_id = excluded.own_id,
+      folder = excluded.folder,
+      name = excluded.name,
+      audio_path = excluded.audio_path,
+      audio_bytes = excluded.audio_bytes,
+      bytes = excluded.bytes
+    ''',
+    [
+      record.trackId,
+      record.ownId,
+      record.folder,
+      record.name,
+      record.audioPath,
+      record.audioBytes,
+      record.bytes,
+    ],
+  );
+
+  /// Forgets the readable file of [trackId]; the caller deletes the file.
+  void removeReadableFile(int trackId) =>
+      _db.execute('DELETE FROM readable_files WHERE track_id = ?', [trackId]);
+
   /// How many songs point at each stored file, read once for a whole
   /// clearing of the cache.
   Map<String, int> audioPathUseCounts() => {
@@ -1796,6 +1859,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     }
   });
 
+  /// How many songs' stored audio is the file at [path].
   int audioPathUsers(String path) =>
       _db.select('SELECT count(*) AS n FROM audio_files WHERE path = ?', [
             path,
@@ -2357,4 +2421,27 @@ class _ArtistCreditWriter {
     _clear.close();
     _insert.close();
   }
+}
+
+/// One readable song file the app wrote: [name] in [folder], [bytes] long,
+/// made from the stored audio at [audioPath] when it was [audioBytes] long;
+/// its tag carries [ownId].
+class ReadableFileRecord {
+  const ReadableFileRecord({
+    required this.trackId,
+    required this.ownId,
+    required this.folder,
+    required this.name,
+    required this.audioPath,
+    required this.audioBytes,
+    required this.bytes,
+  });
+
+  final int trackId;
+  final String ownId;
+  final String folder;
+  final String name;
+  final String audioPath;
+  final int audioBytes;
+  final int bytes;
 }

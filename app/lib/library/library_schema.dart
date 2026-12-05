@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// Schema version this build reads and writes (`PRAGMA user_version`).
 ///
 /// 0 is the speed-gate build's single `tracks` table (or an empty file).
-const librarySchemaVersion = 27;
+const librarySchemaVersion = 28;
 
 /// How many colors sources can have; the theme has one per slot, from 1.
 const sourceColorCount = 6;
@@ -67,6 +67,7 @@ void migrateLibrary(Database db, {String? dataDir}) {
     if (version < 25) _addHearLanguages(db);
     if (version < 26) _addWordTimes(db);
     if (version < 27) _addFitPlacedRows(db);
+    if (version < 28) _addReadableFiles(db);
     db.execute('PRAGMA user_version = $librarySchemaVersion');
     db.execute('COMMIT');
   } catch (_) {
@@ -666,4 +667,25 @@ void _addFitPlacedRows(Database db) {
   if (!columns.any((column) => column['name'] == 'placed')) {
     db.execute('ALTER TABLE lyrics_fits ADD COLUMN placed TEXT');
   }
+}
+
+/// Version 28 (plan 13, D3): `readable_files` records each readable song
+/// file the app wrote ("Artist - Title.mp3" in the folder the user picked):
+/// where, under which name, and from which stored audio, so a removed
+/// download, a new name or new audio changes that file and no other.
+/// `own_id` is the id written into the file's tag, so only a file that
+/// still carries it is ever deleted. No link to `tracks`: a song row that
+/// goes still leaves the record, so its file is removed, not forgotten.
+void _addReadableFiles(Database db) {
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS readable_files (
+      track_id INTEGER PRIMARY KEY,
+      own_id TEXT NOT NULL,
+      folder TEXT NOT NULL,
+      name TEXT NOT NULL,
+      audio_path TEXT NOT NULL,
+      audio_bytes INTEGER NOT NULL,
+      bytes INTEGER NOT NULL
+    )
+  ''');
 }
