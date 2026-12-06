@@ -33,8 +33,9 @@ abstract interface class LoginWindow {
   set onClosed(void Function() listener);
 }
 
-/// The native window (windows/runner/vk_login_window.h): WebView2 in private
-/// mode with VK's own login page.
+/// The native window with VK's own login page: WebView2 in private mode on
+/// Windows (windows/runner/vk_login_window.h), a WebView that keeps nothing
+/// on Android (android/.../VkLoginWindow.kt).
 class NativeLoginWindow implements LoginWindow {
   NativeLoginWindow({required this.userDataDir, this.seedFile}) {
     _channel.setMethodCallHandler((call) async {
@@ -67,6 +68,8 @@ class NativeLoginWindow implements LoginWindow {
       await _channel.invokeMethod<bool>('open', {
         'url': vkLoginUrl,
         'userDataDir': userDataDir,
+        // Android only; WebView2 on Windows is this browser already.
+        'userAgent': vkUserAgent,
         if (seedCookies != null)
           'cookies': [
             for (final cookie in seedCookies)
@@ -82,6 +85,9 @@ class NativeLoginWindow implements LoginWindow {
         'closed' => 'the login window was closed',
         'webview_missing' =>
           'Windows has no WebView2 Runtime; install it from Microsoft',
+        'no_webview' =>
+          'Android System WebView is missing or turned off; turn it on in '
+              "the phone's Settings, Apps",
         _ => 'could not open the login window',
       });
     } on MissingPluginException {

@@ -5,7 +5,10 @@ import 'dart:io';
 /// VK's own public web-client id and API version, as observed on vk.ru.
 const webClientId = '6287487';
 const apiVersion = '5.289';
-const _userAgent =
+
+/// The browser the app's VK requests claim to be; the Android login page
+/// claims the same, so its session is made for this client.
+const vkUserAgent =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0';
 
@@ -118,7 +121,7 @@ class VkClient {
     this.requestTimeout = const Duration(seconds: 15),
     this.silenceTimeout = const Duration(seconds: 15),
   }) : _http = HttpClient()
-         ..userAgent = _userAgent
+         ..userAgent = vkUserAgent
          ..connectionTimeout = const Duration(seconds: 10);
 
   /// Longest wait for one VK request; without it a stalled request would

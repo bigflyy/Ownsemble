@@ -14,10 +14,20 @@ import javax.crypto.spec.GCMParameterSpec
 
 /// The app's one activity. The channel "ownsemble/android" answers what the
 /// Dart side cannot do by itself (lib/platform/platform_features.dart,
-/// lib/vk/sealed_session_folder.dart).
+/// lib/vk/sealed_session_folder.dart); "ownsemble/vk_login" is the login
+/// page (VkLoginWindow.kt).
 class MainActivity : FlutterActivity() {
+    private var loginWindow: VkLoginWindow? = null
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        loginWindow?.dispose()
+        loginWindow = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        loginWindow = VkLoginWindow(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ownsemble/android")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
