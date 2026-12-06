@@ -1,5 +1,6 @@
 package dev.ownsemble.ownsemble
 
+import android.content.pm.ApplicationInfo
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import io.flutter.embedding.android.FlutterActivity
@@ -18,6 +19,19 @@ import javax.crypto.spec.GCMParameterSpec
 /// page (VkLoginWindow.kt).
 class MainActivity : FlutterActivity() {
     private var loginWindow: VkLoginWindow? = null
+
+    /// The arguments main() gets (lib/main.dart AppOptions: --muted,
+    /// --data-dir, --vk-session, --mpv ...) come from the starting intent's
+    /// "dart_entrypoint_args" extra, which any other app can set, since this
+    /// activity is exported. Only a debug build (agent checks:
+    /// adb shell am start ... --esal dart_entrypoint_args --muted) takes
+    /// them. Read as a string list: Flutter's own reading casts the extra and
+    /// crashes the app when it is another type (seen with --esa).
+    override fun getDartEntrypointArgs(): List<String>? {
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debuggable) return null
+        return intent?.getStringArrayListExtra("dart_entrypoint_args")
+    }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         loginWindow?.dispose()
