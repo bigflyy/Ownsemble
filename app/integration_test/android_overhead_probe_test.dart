@@ -13,6 +13,9 @@
 // bytes came and when mpv got its first bytes (the difference is the time
 // held back), bytes held, and how many requests mpv made.
 //
+// Session 93 (plan 14 D2b): each request is marked "here" when the proxy
+// answered it from bytes it had, "net" when it went to the audio server.
+//
 // Prints row ids, times and byte counts only: no titles, links or cookies.
 // Run with --no-uninstall (uninstalling deletes the kept session's key).
 import 'dart:async';
@@ -54,6 +57,10 @@ String spread(List<int> values) => values.isEmpty
     : 'median ${median(values).round()}, min ${values.reduce(min)}, '
           'max ${values.reduce(max)} (n=${values.length})';
 
+/// Whether the proxy answered [log] from bytes it had (plan 14 D2b).
+bool answeredHere(ProxyRequestLog log) =>
+    log.tries.isNotEmpty && log.tries.first.startsWith('from ');
+
 /// Whether the position still moves a second after the sound started.
 Future<bool> keepsPlaying(PlayerService player) async {
   final before = player.position;
@@ -70,6 +77,14 @@ class Setup {
   final firstChunk = <int>[];
   final held = <int>[];
   final requests = <int>[];
+
+  /// Overhead of plays where mpv asked more than once (plan 14 D2b: its
+  /// later requests should be answered by the proxy, "here").
+  final multiOverhead = <int>[];
+
+  /// Of those later requests: answered here, and sent to the audio server.
+  var laterHere = 0;
+  var laterNet = 0;
 }
 
 void main() {
@@ -165,7 +180,7 @@ void main() {
         '${timing.resolveMs} ms, first chunk ${timing.networkFirstChunkMs} ms, '
         'to sound ${timing.toSoundMs} ms, overhead ${timing.appOverheadMs} '
         'ms, held $heldMs ms, requests ${logs.length}: '
-        '${logs.map((l) => '[${l.fromByte ?? 'whole'} hdr ${l.headersMs} '
+        '${logs.map((l) => '[${l.fromByte ?? 'whole'} ${answeredHere(l) ? 'here' : 'net'} hdr ${l.headersMs} '
             'first ${l.firstByteMs} ${l.bytes} B ${l.totalMs} ms ${l.end}]').join(' ')}'
         '${timing.error == null ? '' : ', error: ${timing.error}'}',
       );
@@ -175,6 +190,17 @@ void main() {
         setup.firstChunk.add(timing.networkFirstChunkMs!);
         if (heldMs != null) setup.held.add(heldMs);
         setup.requests.add(logs.length);
+        if (logs.length > 1) {
+          setup.multiOverhead.add(timing.appOverheadMs!);
+          // The first request mpv made always goes to the audio server.
+          for (final log in logs.skip(1)) {
+            if (answeredHere(log)) {
+              setup.laterHere++;
+            } else {
+              setup.laterNet++;
+            }
+          }
+        }
       }
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
@@ -184,6 +210,11 @@ void main() {
       say('${setup.name}: first chunk ${spread(setup.firstChunk)} ms');
       say('${setup.name}: held before mpv ${spread(setup.held)} ms');
       say('${setup.name}: requests per play ${spread(setup.requests)}');
+      say(
+        '${setup.name}: overhead when mpv asked more than once '
+        '${spread(setup.multiOverhead)} ms; later requests answered here '
+        '${setup.laterHere}, from the audio server ${setup.laterNet}',
+      );
     }
     expect(checked.overhead.length, perSetup);
     expect(bare.overhead.length, perSetup);
