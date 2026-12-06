@@ -56,8 +56,37 @@ class ProxiedStream {
   /// Set once [otherRecording] completed, to read without waiting.
   FileFacts? otherRecordingFacts;
 
-  /// Ends mpv's held request of a file that is another recording.
-  void Function()? _releaseHeld;
+  /// Completes when the stream is let go ([StreamProxy.letGo], the song
+  /// changed, the app closing): requests held back because the file is
+  /// another recording end then, with no audio.
+  final _letGo = Completer<void>();
+
+  /// The whole size, type and range support the audio server named for the
+  /// first whole-file request: for requests answered from bytes the proxy
+  /// already has (plan 14 D2b). The size is negative until then.
+  int _size = -1;
+  String? _contentType;
+  String? _ranges;
+
+  /// How long the first whole-file request waited for the audio server's
+  /// answer: a new connection costs about this much on this line.
+  int? _firstHeadersMs;
+
+  /// Whether bytes may reach mpv from here: the file needs no length check,
+  /// or the check has passed (a file that could not be measured flows on,
+  /// as in [StreamProxy._checked]).
+  bool get _checkPassed =>
+      _expectSeconds == null ||
+      (_measured.isCompleted && otherRecordingFacts == null);
+
+  /// The running save's bytes, so a request of mpv that starts inside them
+  /// needs no new connection; null when no save runs or it was lost.
+  _SaveBuffer? _buffer;
+
+  /// The file's last bytes, asked for beside the first whole-file request
+  /// (mpv reads a song's last 128 bytes before it plays, when the song has
+  /// no tag at its start); null before that request.
+  Future<_EndBytes?>? _end;
 
   final _firstChunk = Completer<int>();
   final _failure = Completer<int>();
@@ -443,7 +472,7 @@ class StreamProxy {
   /// A request held back as another recording ends here too.
   void _stop(ProxiedStream stream, String reason) {
     _kept.remove(stream);
-    stream._releaseHeld?.call();
+    if (!stream._letGo.isCompleted) stream._letGo.complete();
     stream.cancelCaching(reason);
     final done = stream._teeDone;
     if (done != null && !done.isCompleted) done.complete(false);
@@ -519,6 +548,30 @@ class StreamProxy {
               RegExp(r'bytes=(\d+)-').firstMatch(range)?.group(1) ?? '',
             ),
     );
+    // Another recording reaches mpv through no request (Stage K): a later
+    // one waits with the first until the stream is let go.
+    if (stream.otherRecordingFacts != null) {
+      await stream._letGo.future;
+      response
+        ..statusCode = HttpStatus.badGateway
+        ..persistentConnection = false;
+      try {
+        await response.close();
+      } catch (_) {
+        // mpv hung up meanwhile.
+      }
+      _report(trace, 'held back: another recording');
+      return;
+    }
+    // mpv's second and third requests (plan 14 D2b): the first whole-file
+    // request always goes to the audio server, since it starts the save.
+    final from = _openStart(range);
+    if (from != null &&
+        (!wholeFile || stream._teeStarted) &&
+        await _answerHere(stream, from, range != null, response, trace)) {
+      return;
+    }
+    if (wholeFile && stream._end == null) stream._end = _fetchEnd(stream);
     // A seek leaves a running save alone: the two share the line, and the
     // song is kept for its next play (user's pick, 2026-11-04).
     final clock = Stopwatch()..start();
@@ -597,6 +650,13 @@ class StreamProxy {
     final total = contentRange == null
         ? upstream.contentLength
         : int.tryParse(contentRange.split('/').last) ?? -1;
+    if (wholeFile && total > 0 && stream._size < 0) {
+      stream
+        .._firstHeadersMs = trace.headersMs
+        .._size = total
+        .._contentType = upstream.headers.value(HttpHeaders.contentTypeHeader)
+        .._ranges = trace.ranges;
+    }
     void noteFirstChunk() {
       if (!stream._firstChunk.isCompleted) {
         stream._firstChunk.complete(clock.elapsedMilliseconds);
@@ -698,13 +758,12 @@ class StreamProxy {
           if (facts != null && facts.differsFrom(stream._expectSeconds!)) {
             stream.otherRecordingFacts = facts;
             stream.cancelCaching('another recording ($facts)');
-            stream._releaseHeld = () {
-              stream._releaseHeld = null;
+            stream._letGo.future.then((_) {
               if (!controller.isClosed) {
                 controller.addError(const HttpException('another recording'));
                 unawaited(controller.close());
               }
-            };
+            });
             unawaited(subscription?.cancel());
             heldChunks.clear();
             if (!stream._other.isCompleted) stream._other.complete(facts);
@@ -737,6 +796,227 @@ class StreamProxy {
     return controller.stream;
   }
 
+  /// Bytes of the file's end asked for beside the first request: mpv reads
+  /// the last 128. Kept small: it shares the line with the song's start.
+  static const _endBytes = 4096;
+
+  /// A save keeps its bytes in memory for requests that follow it only for
+  /// files up to this size (a song is 3-15 MB; an hour-long mix is not).
+  static const _bufferLimit = 32 * 1024 * 1024;
+
+  /// A save's bytes are dropped from memory once mpv's first request has
+  /// hung up and no request has followed the save for this long: mpv's
+  /// second and third requests come within a second or two, and a skipped
+  /// song saving on in the background needs none (review finding, session
+  /// 93: up to three saves at once). Settable for checks.
+  Duration followGrace = const Duration(seconds: 5);
+
+  /// Where an open request starts: 0 for the whole file or "bytes=0-", N for
+  /// "bytes=N-"; null for any other range, which goes to the audio server.
+  static int? _openStart(String? range) {
+    if (range == null) return 0;
+    final match = RegExp(r'^bytes=(\d+)-$').firstMatch(range.trim());
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
+
+  /// Answers a request of [stream] from [from] to the end with bytes the
+  /// proxy already has (plan 14 D2b): the running or finished save when it
+  /// has reached [from], else the file's last bytes when they cover it.
+  /// False when neither does; the request then goes to the audio server.
+  Future<bool> _answerHere(
+    ProxiedStream stream,
+    int from,
+    bool ranged,
+    HttpResponse response,
+    _Trace trace,
+  ) async {
+    final size = stream._size;
+    // While the length check runs, nothing goes to mpv from here.
+    if (size <= 0 || from >= size || !stream._checkPassed) return false;
+    final buffer = stream._buffer;
+    final Stream<List<int>> body;
+    String? ranges;
+    if (buffer != null &&
+        (buffer.savedTo != null ||
+            (!buffer.ended &&
+                !buffer.retired &&
+                !stream._cachingCanceled &&
+                from <= buffer.length))) {
+      trace.tries.add(
+        buffer.savedTo != null ? 'from the saved file' : 'from the save',
+      );
+      buffer.join();
+      body = _follow(stream, buffer, from, trace);
+      ranges = stream._ranges;
+    } else {
+      final pending = stream._end;
+      if (pending == null || from < size - _endBytes) return false;
+      // Asked for when the first request came, so usually in by now. Not
+      // waited for longer than a new connection took for the first request
+      // (review finding: a stalled fetch must not hold mpv for seconds).
+      final waitMs = (stream._firstHeadersMs ?? 3000).clamp(300, 3000);
+      final end = await pending.timeout(
+        Duration(milliseconds: waitMs),
+        onTimeout: () => null,
+      );
+      if (end == null || end.size != size || from < end.start) return false;
+      trace.tries.add("from the file's end");
+      body = Stream.value(Uint8List.sublistView(end.bytes, from - end.start));
+      ranges = end.ranges;
+    }
+    trace
+      ..headersMs = trace.clock.elapsedMilliseconds
+      ..status = ranged ? HttpStatus.partialContent : HttpStatus.ok
+      ..ranges = ranges;
+    response
+      ..statusCode = trace.status
+      ..contentLength = size - from
+      ..bufferOutput = false;
+    response.headers
+      ..set(HttpHeaders.contentTypeHeader, stream._contentType ?? 'audio/mpeg')
+      ..set(HttpHeaders.acceptRangesHeader, 'bytes');
+    if (ranged) {
+      response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes $from-${size - 1}/$size',
+      );
+    }
+    try {
+      await response.addStream(
+        body.map((chunk) {
+          trace.firstByteMs ??= trace.clock.elapsedMilliseconds;
+          trace.bytes += chunk.length;
+          return chunk;
+        }),
+      );
+      await response.close();
+      _report(trace, trace.bytes < size - from ? 'mpv hung up' : 'done');
+    } on _FollowFailed catch (failed) {
+      _report(trace, failed.end);
+    } catch (_) {
+      _report(trace, 'mpv hung up');
+    }
+    return true;
+  }
+
+  /// The bytes of [stream] from [from] on, as the save of [buffer] gets
+  /// them: from memory while it runs, from the saved file once it is in,
+  /// and from the audio server for the rest when the save was lost.
+  Stream<List<int>> _follow(
+    ProxiedStream stream,
+    _SaveBuffer buffer,
+    int from,
+    _Trace trace,
+  ) async* {
+    // [_answerHere] counted this request in already ([_SaveBuffer.join]).
+    try {
+      var at = from;
+      final size = buffer.size;
+      while (at < size) {
+        final savedTo = buffer.savedTo;
+        if (savedTo != null) {
+          if (at > from) trace.tries.add('then the saved file');
+          try {
+            await for (final chunk in File(savedTo).openRead(at)) {
+              at += chunk.length;
+              yield chunk;
+            }
+          } on FileSystemException {
+            trace.tries.add('saved file gone');
+          }
+          if (at < size) yield* _resume(stream, at, size, trace);
+          return;
+        }
+        if (buffer.ended || buffer.retired) {
+          yield* _resume(stream, at, size, trace);
+          return;
+        }
+        if (at < buffer.length) {
+          final chunk = buffer.read(at);
+          at += chunk.length;
+          yield chunk;
+          continue;
+        }
+        await buffer.changed;
+      }
+    } finally {
+      buffer.leave();
+    }
+  }
+
+  /// The rest of [stream] from [at] on, from the audio server, after the
+  /// save a request followed was lost. Another recording gets nothing.
+  Stream<List<int>> _resume(
+    ProxiedStream stream,
+    int at,
+    int size,
+    _Trace trace,
+  ) async* {
+    if (!stream._checkPassed) {
+      throw const _FollowFailed('held back: another recording');
+    }
+    final answer = await _connectUpstream(
+      stream._upstream,
+      'bytes=$at-',
+      trace.tries,
+    );
+    if (answer == null) throw const _FollowFailed('no answer');
+    if (answer.statusCode != HttpStatus.partialContent ||
+        answer.headers.value(HttpHeaders.contentRangeHeader) !=
+            'bytes $at-${size - 1}/$size') {
+      trace.tries.add('resumed with status ${answer.statusCode}');
+      try {
+        (await answer.detachSocket()).destroy();
+      } catch (_) {
+        // Already gone.
+      }
+      throw const _FollowFailed('upstream error');
+    }
+    yield* answer;
+  }
+
+  /// Asks for the file's last [_endBytes] ("bytes=-N", which VK's audio
+  /// server answers with the whole size: probe_tail_range.dart), one try.
+  /// Null when the answer is anything else; a server that sends the whole
+  /// file instead is hung up on at once.
+  Future<_EndBytes?> _fetchEnd(ProxiedStream stream) async {
+    HttpClientRequest? outgoing;
+    try {
+      outgoing = await _http
+          .getUrl(stream._upstream)
+          .timeout(const Duration(seconds: 8));
+      outgoing.headers.set(HttpHeaders.rangeHeader, 'bytes=-$_endBytes');
+      final answer = await outgoing.close().timeout(const Duration(seconds: 8));
+      final match = RegExp(
+        r'^bytes (\d+)-(\d+)/(\d+)$',
+      ).firstMatch(answer.headers.value(HttpHeaders.contentRangeHeader) ?? '');
+      final start = int.tryParse(match?.group(1) ?? '') ?? -1;
+      final last = int.tryParse(match?.group(2) ?? '') ?? -1;
+      final size = int.tryParse(match?.group(3) ?? '') ?? -1;
+      if (answer.statusCode != HttpStatus.partialContent ||
+          start < 0 ||
+          last != size - 1 ||
+          size - start > _endBytes) {
+        (await answer.detachSocket()).destroy();
+        return null;
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in answer.timeout(const Duration(seconds: 8))) {
+        bytes.add(chunk);
+      }
+      if (bytes.length != size - start) return null;
+      return _EndBytes(
+        start,
+        size,
+        bytes.takeBytes(),
+        answer.headers.value(HttpHeaders.acceptRangesHeader) ?? 'content-range',
+      );
+    } catch (_) {
+      outgoing?.abort();
+      return null;
+    }
+  }
+
   void _report(_Trace trace, String end) {
     if (!_requests.isClosed) _requests.add(trace.finish(end));
   }
@@ -754,6 +1034,10 @@ class StreamProxy {
     _Trace trace,
   ) async {
     stream._total = total;
+    final buffer = total > 0 && total <= _bufferLimit
+        ? _SaveBuffer(total, followGrace)
+        : null;
+    stream._buffer = buffer;
     final part = File('${cacheTo.path}.part');
     IOSink? file;
     try {
@@ -764,12 +1048,19 @@ class StreamProxy {
     }
     var written = 0;
     var mpvGone = false;
-    response.done.then(
-      (_) {},
-      onError: (Object _) {
-        mpvGone = true;
-      },
-    );
+    // Set just before the proxy closes the response itself.
+    var closing = false;
+    // A hang-up of mpv ends the response quietly (no error) a write or two
+    // later, and later writes still succeed (checked session 93): a
+    // response done before the proxy closed it means mpv is gone.
+    void gone() {
+      mpvGone = true;
+      buffer?.firstGone();
+    }
+
+    response.done.then((_) {
+      if (!closing) gone();
+    }, onError: (Object _) => gone());
     _caching.add(stream);
     final done = stream._teeDone = Completer<bool>();
     // For [saveRateLimit]: time since the first byte, and the pending resume.
@@ -781,6 +1072,7 @@ class StreamProxy {
         noteFirstChunk();
         trace.firstByteMs ??= trace.clock.elapsedMilliseconds;
         file?.add(chunk);
+        buffer?.add(chunk);
         written += chunk.length;
         stream._written = written;
         if (file != null && !stream._cachingCanceled) {
@@ -791,7 +1083,7 @@ class StreamProxy {
             response.add(chunk);
             trace.bytes += chunk.length;
           } catch (_) {
-            mpvGone = true;
+            gone();
           }
         }
         // Canceled: go on only while mpv still listens.
@@ -855,6 +1147,10 @@ class StreamProxy {
         }
       }
     }
+    // Requests following the save go on from the saved file, or from the
+    // audio server when it was lost.
+    buffer?.end(saved ? cacheTo.path : null);
+    if (!saved && identical(stream._buffer, buffer)) stream._buffer = null;
     stream._finishStored(
       saved ? written : null,
       file == null
@@ -873,6 +1169,7 @@ class StreamProxy {
     // end only as it plays, minutes later, and the save must not wait that
     // long (found on real VK, 2026-11-05: an 8.8 MB file stayed a .part).
     if (!mpvGone) {
+      closing = true;
       try {
         await response.close();
       } catch (_) {
@@ -902,7 +1199,7 @@ class StreamProxy {
     _kept.clear();
     cancelCachingExcept(null, 'app closed');
     for (final stream in _streams.values) {
-      stream._releaseHeld?.call();
+      if (!stream._letGo.isCompleted) stream._letGo.complete();
     }
     // Lets the stopped saves report themselves before the log stream ends.
     await Future.wait(running)
@@ -942,4 +1239,137 @@ class _Trace {
     totalMs: clock.elapsedMilliseconds,
     end: end,
   );
+}
+
+/// The bytes a running save has received, kept in memory for requests that
+/// follow it (plan 14 D2b), until the save ends.
+class _SaveBuffer {
+  _SaveBuffer(this.size, this.grace);
+
+  /// The whole file's size.
+  final int size;
+
+  /// See [StreamProxy.followGrace].
+  final Duration grace;
+
+  /// Requests following the save now.
+  int _followers = 0;
+
+  /// Whether mpv's first request (the one the save serves) hung up.
+  bool _firstGone = false;
+
+  /// Whether the bytes were dropped early because nothing followed the
+  /// save; requests no longer join it then (the saved file still serves
+  /// them once it is in).
+  bool retired = false;
+
+  Timer? _retireLater;
+
+  void firstGone() {
+    _firstGone = true;
+    _scheduleRetire();
+  }
+
+  void join() {
+    _followers++;
+    _retireLater?.cancel();
+  }
+
+  void leave() {
+    _followers--;
+    if (_followers <= 0 && _firstGone) _scheduleRetire();
+  }
+
+  void _scheduleRetire() {
+    _retireLater?.cancel();
+    if (_followers > 0 || ended || retired) return;
+    _retireLater = Timer(grace, () {
+      if (_followers > 0 || ended) return;
+      retired = true;
+      _chunks.clear();
+      _ends.clear();
+      _wake();
+    });
+  }
+
+  final _chunks = <List<int>>[];
+
+  /// Where each chunk ends in the file.
+  final _ends = <int>[];
+
+  /// Bytes received so far.
+  int length = 0;
+
+  /// Whether the save has ended; its bytes are dropped then.
+  bool ended = false;
+
+  /// The saved file, once the save ended whole.
+  String? savedTo;
+
+  Completer<void>? _next;
+
+  /// Completes when bytes come or the save ends.
+  Future<void> get changed => (_next ??= Completer<void>()).future;
+
+  void _wake() {
+    final next = _next;
+    _next = null;
+    next?.complete();
+  }
+
+  void add(List<int> chunk) {
+    if (ended || retired || chunk.isEmpty) return;
+    _chunks.add(chunk);
+    length += chunk.length;
+    _ends.add(length);
+    _wake();
+  }
+
+  /// Ends the save, saved whole to [savedTo] or (null) lost.
+  void end(String? savedTo) {
+    _retireLater?.cancel();
+    ended = true;
+    this.savedTo = savedTo;
+    _chunks.clear();
+    _ends.clear();
+    _wake();
+  }
+
+  /// The received bytes from [from] (below [length]) to the end of the
+  /// chunk that holds it.
+  List<int> read(int from) {
+    var low = 0;
+    var high = _ends.length - 1;
+    while (low < high) {
+      final mid = (low + high) >> 1;
+      if (_ends[mid] > from) {
+        high = mid;
+      } else {
+        low = mid + 1;
+      }
+    }
+    final chunk = _chunks[low];
+    final offset = from - (_ends[low] - chunk.length);
+    if (offset == 0) return chunk;
+    return chunk is Uint8List
+        ? Uint8List.sublistView(chunk, offset)
+        : chunk.sublist(offset);
+  }
+}
+
+/// The file's last bytes: where they start, the whole size, the bytes and
+/// what the audio server said about ranges.
+class _EndBytes {
+  const _EndBytes(this.start, this.size, this.bytes, this.ranges);
+  final int start;
+  final int size;
+  final Uint8List bytes;
+  final String ranges;
+}
+
+/// A request following a save could not be finished; [end] says how, for
+/// perf.log.
+class _FollowFailed implements Exception {
+  const _FollowFailed(this.end);
+  final String end;
 }

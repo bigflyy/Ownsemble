@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/playback/mp3_length.dart' show FileFacts;
@@ -12,7 +13,12 @@ import 'mp3_samples.dart';
 void main() {
   late HttpServer upstream;
   late StreamProxy proxy;
-  final audio = List<int>.generate(100000, (i) => i % 251);
+  // Bytes that never repeat in a pattern, so an answer that starts at the
+  // wrong byte cannot pass (review finding, session 93: i % 251 could).
+  final audio = () {
+    final random = Random(93);
+    return List<int>.generate(100000, (_) => random.nextInt(256));
+  }();
   final client = HttpClient();
   // How many more requests to /flaky drop their connection.
   var flakyDrops = 0;
@@ -20,11 +26,37 @@ void main() {
   // /stub a reply of a kilobyte or two.
   var blips = 0;
   var stubs = 0;
+  // Every request the audio server got: its path and range ("whole" when
+  // none), so a test can tell which requests needed a new connection.
+  final asked = <String>[];
 
   setUp(() async {
+    asked.clear();
     // Stand-in for the CDN: serves [audio] with Range support.
     upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     upstream.listen((request) async {
+      final asks = request.headers.value(HttpHeaders.rangeHeader);
+      asked.add('${request.uri.path} ${asks ?? 'whole'}');
+      // The file's last bytes ("bytes=-N"), as VK's audio server answers
+      // them (probe_tail_range.dart, session 93: 206 with the whole size).
+      final suffix = RegExp(r'^bytes=-(\d+)$').firstMatch(asks ?? '');
+      if (suffix != null &&
+          request.uri.path != '/broken' &&
+          request.uri.path != '/long-playlist') {
+        final count = int.parse(suffix.group(1)!).clamp(1, audio.length);
+        final start = audio.length - count;
+        request.response
+          ..statusCode = HttpStatus.partialContent
+          ..headers.contentType = ContentType('audio', 'mpeg')
+          ..headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $start-${audio.length - 1}/${audio.length}',
+          )
+          ..contentLength = count
+          ..add(audio.sublist(start));
+        await request.response.close();
+        return;
+      }
       if (request.uri.path == '/slow' &&
           request.headers.value(HttpHeaders.rangeHeader) == null) {
         // Sends the audio in ten parts, 30 ms apart (ranges: answered at
@@ -321,9 +353,12 @@ void main() {
     final (response, _) = await get(stream.localUri);
     expect(response.statusCode, HttpStatus.badGateway);
     expect(await stream.upstreamFailure, audioServerBrokeTls);
-    expect(connections, 2, reason: 'a third try would only add 5 s');
     await pumpEventQueue();
+    expect(logs.single.tries, hasLength(2));
     expect(logs.single.tries.join(' '), contains('TLS broken off'));
+    // Two tries, and the ask for the file's last bytes beside them
+    // (plan 14 D2b), which adds no time.
+    expect(connections, 3, reason: 'a third try would only add 5 s');
   });
 
   test('only a handshake the server broke off counts as such, not a '
@@ -574,6 +609,320 @@ void main() {
     });
   });
 
+  // Plan 14 D2b. mpv often asks for a song three times: the whole file, its
+  // last 128 bytes (an ID3v1 tag), then the start again. Each new connection
+  // costs 200-430 ms on the emulator and more on mobile data, so the second
+  // and third are answered from bytes the proxy already has.
+  group('answering from bytes already here (plan 14 D2b)', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('ownsemble_here'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    File target() => File('${dir.path}/vk_1_2.mp3');
+    Uri at(String path) => Uri.parse('http://127.0.0.1:${upstream.port}$path');
+
+    /// Opens a whole-file request, reads at least [bytes] bytes of the
+    /// reply and hangs up, as mpv does before it jumps.
+    Future<void> readAndHangUp(Uri uri, int bytes) async {
+      final socket = await Socket.connect(uri.host, uri.port);
+      socket.write('GET ${uri.path} HTTP/1.1\r\nHost: ${uri.host}\r\n\r\n');
+      var received = 0;
+      final enough = Completer<void>();
+      socket.listen((data) {
+        received += data.length;
+        if (received >= bytes && !enough.isCompleted) enough.complete();
+      }, onError: (_) {});
+      await enough.future;
+      socket.destroy();
+    }
+
+    /// Requests that reached the audio server for [path] other than the
+    /// first whole one and the fetch of the file's last bytes.
+    List<String> extra(String path) => [
+      for (final line in asked)
+        if (line.startsWith('$path ') &&
+            line != '$path whole' &&
+            line != '$path bytes=-4096')
+          line,
+    ];
+
+    test(
+      "the file's last bytes are fetched beside the first request",
+      () async {
+        final stream = proxy.add(at('/a'));
+        final (_, body) = await get(stream.localUri);
+        expect(body, audio);
+        final (response, end) = await get(
+          stream.localUri,
+          range: 'bytes=99872-',
+        );
+        expect(response.statusCode, HttpStatus.partialContent);
+        expect(
+          response.headers.value(HttpHeaders.contentRangeHeader),
+          'bytes 99872-99999/100000',
+        );
+        expect(response.contentLength, 128);
+        expect(end, audio.sublist(99872));
+        expect(asked, contains('/a bytes=-4096'));
+        expect(extra('/a'), isEmpty, reason: 'the jump needed no connection');
+      },
+    );
+
+    test(
+      'a range inside the bytes the running save has comes from them',
+      () async {
+        final stream = proxy.add(at('/crawl'), cacheTo: target());
+        await readAndHangUp(stream.localUri, 12000);
+        final (response, body) = await get(
+          stream.localUri,
+          range: 'bytes=7277-',
+        );
+        expect(response.statusCode, HttpStatus.partialContent);
+        expect(
+          response.headers.value(HttpHeaders.contentRangeHeader),
+          'bytes 7277-99999/100000',
+        );
+        expect(response.contentLength, 100000 - 7277);
+        expect(response.headers.contentType?.mimeType, 'audio/mpeg');
+        expect(body, audio.sublist(7277));
+        expect(extra('/crawl'), isEmpty);
+        expect(await stream.stored, audio.length);
+        expect(target().readAsBytesSync(), audio);
+      },
+    );
+
+    test('asking for the whole file again follows the running save', () async {
+      final answered = proxy.requests
+          .where((log) => log.tries.first.startsWith('from the save'))
+          .take(2)
+          .toList();
+      final stream = proxy.add(at('/crawl'), cacheTo: target());
+      await readAndHangUp(stream.localUri, 100);
+      final (ranged, again) = await get(stream.localUri, range: 'bytes=0-');
+      expect(ranged.statusCode, HttpStatus.partialContent);
+      expect(
+        ranged.headers.value(HttpHeaders.contentRangeHeader),
+        'bytes 0-99999/100000',
+      );
+      expect(again, audio);
+      expect(await stream.stored, audio.length);
+      final (plain, third) = await get(stream.localUri);
+      expect(plain.statusCode, HttpStatus.ok);
+      expect(plain.contentLength, audio.length);
+      expect(third, audio);
+      expect(extra('/crawl'), isEmpty);
+      expect(asked.where((line) => line == '/crawl whole'), hasLength(1));
+      // The third came from the saved file, closed when done.
+      final logs = await answered;
+      expect(logs.map((log) => log.tries.single), [
+        'from the save',
+        'from the saved file',
+      ]);
+      expect(logs.map((log) => log.end), ['done', 'done']);
+    });
+
+    test(
+      'a range past the saved bytes still goes to the audio server',
+      () async {
+        final stream = proxy.add(at('/crawl'), cacheTo: target());
+        await readAndHangUp(stream.localUri, 100);
+        final (_, body) = await get(stream.localUri, range: 'bytes=60000-');
+        expect(body, audio.sublist(60000));
+        expect(extra('/crawl'), ['/crawl bytes=60000-']);
+        expect(await stream.stored, audio.length);
+      },
+    );
+
+    test('a request that follows the save carries on from the audio server '
+        'when the save stops', () async {
+      final stream = proxy.add(at('/crawl'), cacheTo: target());
+      await readAndHangUp(stream.localUri, 100);
+      final following = get(stream.localUri, range: 'bytes=0-');
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      proxy.cancelCachingExcept(null);
+      final (_, body) = await following;
+      expect(body, audio);
+      expect(await stream.stored, isNull);
+      final resumed = extra('/crawl');
+      expect(resumed, hasLength(1));
+      expect(resumed.single, matches(RegExp(r'^/crawl bytes=[1-9]\d*-$')));
+    });
+
+    test('after the save, a range comes from the saved file', () async {
+      final stream = proxy.add(at('/a'), cacheTo: target());
+      await get(stream.localUri);
+      expect(await stream.stored, audio.length);
+      final answered = proxy.requests.firstWhere((log) => log.fromByte == 500);
+      final (response, body) = await get(stream.localUri, range: 'bytes=500-');
+      expect(response.statusCode, HttpStatus.partialContent);
+      expect(body, audio.sublist(500));
+      expect(extra('/a'), isEmpty);
+      expect((await answered).tries, ['from the saved file']);
+    });
+
+    test('without a save, asking again goes to the audio server', () async {
+      final stream = proxy.add(at('/a'));
+      await get(stream.localUri);
+      final (_, body) = await get(stream.localUri, range: 'bytes=0-');
+      expect(body, audio);
+      expect(extra('/a'), ['/a bytes=0-']);
+    });
+
+    test('an answer from here is logged as such', () async {
+      final logs = <ProxyRequestLog>[];
+      final subscription = proxy.requests.listen(logs.add);
+      final stream = proxy.add(at('/crawl'), cacheTo: target());
+      await readAndHangUp(stream.localUri, 12000);
+      await get(stream.localUri, range: 'bytes=99872-');
+      await get(stream.localUri, range: 'bytes=7277-');
+      await stream.stored;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await subscription.cancel();
+      final fromSave = logs.firstWhere((log) => log.fromByte == 7277);
+      expect(fromSave.tries, ['from the save']);
+      expect(fromSave.bytes, 100000 - 7277);
+      expect(fromSave.end, 'done');
+      final fromEnd = logs.firstWhere((log) => log.fromByte == 99872);
+      expect(fromEnd.tries, ["from the file's end"]);
+      expect(fromEnd.bytes, 128);
+    });
+
+    test('a request that lags behind goes on from the saved file', () async {
+      // 8 MB, so mpv's paused request fills the socket and waits in the
+      // proxy while the save ends.
+      final big = () {
+        final random = Random(7);
+        return List<int>.generate(8 << 20, (_) => random.nextInt(256));
+      }();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        if (range != null) {
+          // Only the end-bytes fetch asks with a range here.
+          request.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+          await request.response.close();
+          return;
+        }
+        request.response
+          ..headers.contentType = ContentType('audio', 'mpeg')
+          ..contentLength = big.length;
+        for (var at = 0; at < big.length; at += 1 << 16) {
+          request.response.add(big.sublist(at, at + (1 << 16)));
+          await request.response.flush();
+        }
+        await request.response.close();
+      });
+      final answered = proxy.requests.firstWhere((log) => log.fromByte == 3000);
+      final stream = proxy.add(
+        Uri.parse('http://127.0.0.1:${server.port}/big'),
+        cacheTo: target(),
+      );
+      await readAndHangUp(stream.localUri, 70000);
+      final uri = stream.localUri;
+      final socket = await Socket.connect(uri.host, uri.port);
+      socket.write(
+        'GET ${uri.path} HTTP/1.1\r\nHost: ${uri.host}\r\n'
+        'Range: bytes=3000-\r\n\r\n',
+      );
+      final received = <int>[];
+      final first = Completer<void>();
+      final ended = Completer<void>();
+      late final StreamSubscription<List<int>> reading;
+      reading = socket.listen(
+        (data) {
+          received.addAll(data);
+          if (!first.isCompleted) {
+            first.complete();
+            reading.pause();
+          }
+        },
+        onDone: () {
+          if (!ended.isCompleted) ended.complete();
+        },
+        onError: (_) {
+          if (!ended.isCompleted) ended.complete();
+        },
+      );
+      await first.future;
+      expect(await stream.stored, big.length);
+      reading.resume();
+      final log = await answered.timeout(const Duration(seconds: 20));
+      // The proxy is done writing; the last bytes may still be on the way.
+      for (var wait = 0; wait < 100; wait++) {
+        if (received.length >= big.length - 3000) {
+          final tail = received.length - (big.length - 3000);
+          if (tail > 0 &&
+              String.fromCharCodes(received.take(tail)).contains('\r\n\r\n')) {
+            break;
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      socket.destroy();
+      expect(log.tries, ['from the save', 'then the saved file']);
+      expect(log.end, 'done');
+      final text = received;
+      var bodyAt = 0;
+      for (var i = 0; i + 3 < text.length; i++) {
+        if (text[i] == 13 &&
+            text[i + 1] == 10 &&
+            text[i + 2] == 13 &&
+            text[i + 3] == 10) {
+          bodyAt = i + 4;
+          break;
+        }
+      }
+      final body = text.sublist(bodyAt);
+      expect(body.length, big.length - 3000);
+      expect(body, big.sublist(3000));
+    });
+
+    test('a save nothing follows drops its bytes from memory; a later '
+        'request goes to the audio server', () async {
+      proxy.followGrace = const Duration(milliseconds: 100);
+      final stream = proxy.add(at('/crawl'), cacheTo: target());
+      await readAndHangUp(stream.localUri, 100);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      final (_, body) = await get(stream.localUri, range: 'bytes=0-');
+      expect(body, audio);
+      expect(extra('/crawl'), ['/crawl bytes=0-']);
+      expect(await stream.stored, audio.length);
+      expect(target().readAsBytesSync(), audio);
+    });
+
+    test('an audio server that ignores the range for the last bytes is let '
+        'go, and a jump there is asked as before', () async {
+      final whole = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final seen = <String>[];
+      whole.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        seen.add(range ?? 'whole');
+        final start = range == null || range.startsWith('bytes=-')
+            ? 0
+            : int.parse(RegExp(r'bytes=(\d+)-').firstMatch(range)!.group(1)!);
+        request.response
+          ..statusCode = start == 0 ? HttpStatus.ok : HttpStatus.partialContent
+          ..headers.contentType = ContentType('audio', 'mpeg')
+          ..contentLength = audio.length - start;
+        if (start > 0) {
+          request.response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $start-99999/100000',
+          );
+        }
+        request.response.add(audio.sublist(start));
+        await request.response.close();
+      });
+      final stream = proxy.add(Uri.parse('http://127.0.0.1:${whole.port}/a'));
+      await get(stream.localUri);
+      final (_, end) = await get(stream.localUri, range: 'bytes=99872-');
+      expect(end, audio.sublist(99872));
+      expect(seen, containsAll(['whole', 'bytes=-4096', 'bytes=99872-']));
+      await whole.close(force: true);
+    });
+  });
+
   group('when the song changes', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('ownsemble_skip'));
@@ -693,6 +1042,9 @@ void main() {
       226.5,
       tag: id3Tag('Операция Пластилин', padding: 200000),
     );
+    // The listed length, behind a long tag and sent slowly: the length
+    // check takes about half a second.
+    final slowListed = songOf(219.2, tag: id3Tag('Ты и я', padding: 200000));
     late HttpServer songs;
     late Directory dir;
 
@@ -700,7 +1052,12 @@ void main() {
       dir = Directory.systemTemp.createTempSync('ownsemble_check');
       songs = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       songs.listen((request) async {
-        final song = request.uri.path == '/swapped' ? swapped : listed;
+        final slow = request.uri.path == '/slow-listed';
+        final song = request.uri.path == '/swapped'
+            ? swapped
+            : slow
+            ? slowListed
+            : listed;
         request.response
           ..headers.contentType = ContentType('audio', 'mpeg')
           ..contentLength = song.length;
@@ -710,6 +1067,9 @@ void main() {
             song.sublist(at, (at + 20000).clamp(0, song.length)),
           );
           await request.response.flush();
+          if (slow) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
         }
         await request.response.close();
       });
@@ -782,6 +1142,88 @@ void main() {
       expect(target.existsSync(), isFalse);
       expect(File('${target.path}.part').existsSync(), isFalse);
       expect(lost.single.reason, startsWith('another recording'));
+    });
+
+    test('a second request for another recording gets none of it', () async {
+      // Plan 14 D2b answers mpv's second request from the running save; a
+      // file held back as another recording must not leak that way, nor
+      // from the audio server.
+      final target = File('${dir.path}/vk_1_8.mp3');
+      final stream = proxy.add(
+        at('/swapped'),
+        cacheTo: target,
+        expectSeconds: 219,
+      );
+      final uri = stream.localUri;
+      Future<(List<int>, Future<void>, Socket)> open(String? range) async {
+        final socket = await Socket.connect(uri.host, uri.port);
+        socket.write(
+          'GET ${uri.path} HTTP/1.1\r\nHost: ${uri.host}\r\n'
+          '${range == null ? '' : 'Range: $range\r\n'}\r\n',
+        );
+        final received = <int>[];
+        final ended = Completer<void>();
+        socket.listen(
+          received.addAll,
+          onError: (_) {
+            if (!ended.isCompleted) ended.complete();
+          },
+          onDone: () {
+            if (!ended.isCompleted) ended.complete();
+          },
+        );
+        return (received, ended.future, socket);
+      }
+
+      String body(List<int> received) {
+        final text = String.fromCharCodes(received);
+        final at = text.indexOf('\r\n\r\n');
+        return at < 0 ? '' : text.substring(at + 4);
+      }
+
+      final (first, firstEnded, firstSocket) = await open(null);
+      final (early, earlyEnded, earlySocket) = await open('bytes=0-');
+      await stream.otherRecording;
+      final (late, lateEnded, lateSocket) = await open('bytes=0-');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(body(first), isEmpty);
+      expect(body(early), isEmpty);
+      expect(body(late), isEmpty);
+      proxy.songChanged(stream, heard: Duration.zero);
+      await Future.wait([firstEnded, earlyEnded, lateEnded])
+          .timeout(const Duration(seconds: 5));
+      for (final socket in [firstSocket, earlySocket, lateSocket]) {
+        socket.destroy();
+      }
+      expect(body(first), isEmpty);
+      expect(body(early), isEmpty);
+      expect(body(late), isEmpty);
+    });
+
+    test('while the length is checked, nothing reaches mpv from the save '
+        '(review finding, session 93)', () async {
+      final logs = <ProxyRequestLog>[];
+      final subscription = proxy.requests.listen(logs.add);
+      addTearDown(subscription.cancel);
+      final target = File('${dir.path}/vk_1_9.mp3');
+      final stream = proxy.add(
+        at('/slow-listed'),
+        cacheTo: target,
+        expectSeconds: 219,
+      );
+      final uri = stream.localUri;
+      final socket = await Socket.connect(uri.host, uri.port);
+      socket.write('GET ${uri.path} HTTP/1.1\r\nHost: ${uri.host}\r\n\r\n');
+      socket.listen((_) {}, onError: (_) {});
+      // Inside the check: the save has started, mpv has nothing yet.
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      final (_, body) = await get(stream.localUri, range: 'bytes=0-');
+      expect(body, slowListed);
+      expect(await stream.stored, slowListed.length);
+      socket.destroy();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final second = logs.firstWhere((log) => log.asked == 'bytes=0-');
+      expect(second.tries.first, endsWith('ms ok'));
     });
 
     test('a checked file is saved whole after mpv hangs up', () async {
