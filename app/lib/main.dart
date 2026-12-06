@@ -41,6 +41,7 @@ import 'platform/app_tray.dart';
 import 'platform/auto_start.dart';
 import 'platform/end_process.dart';
 import 'platform/free_space.dart';
+import 'platform/platform_features.dart';
 import 'platform/device_names.dart';
 import 'platform/work_rates.dart';
 import 'playback/player_service.dart';
@@ -71,6 +72,7 @@ import 'ui/sync_controller.dart';
 import 'ui/theme.dart';
 import 'ui/vk_accounts.dart';
 import 'vk/vk_client.dart';
+import 'vk/sealed_session_folder.dart';
 import 'vk/vk_login_window.dart';
 import 'vk/vk_session.dart';
 
@@ -105,17 +107,16 @@ class AppOptions {
   /// Parses `--data-dir DIR --vk-session FILE [--vk-session FILE] --vk-login-seed
   /// FILE --muted --metrics FILE
   /// --bench FILE --bench-parts a,b --bench-volume N --mpv name=value ...
-  /// --mpv-log --backup-branch NAME --autostart`.
-  factory AppOptions.parse(List<String> args) {
+  /// --mpv-log --backup-branch NAME --autostart`. Without `--data-dir` the
+  /// data folder is [defaultDataDir] (see platform_features.dart).
+  factory AppOptions.parse(List<String> args, {String? defaultDataDir}) {
     String? valueOf(String name) {
       final index = args.indexOf(name);
       return index >= 0 && index + 1 < args.length ? args[index + 1] : null;
     }
 
     return AppOptions(
-      dataDir:
-          valueOf('--data-dir') ??
-          p.join(Platform.environment['APPDATA'] ?? '.', 'Ownsemble', 'v2'),
+      dataDir: valueOf('--data-dir') ?? defaultDataDir ?? '.',
       vkSessions: [
         for (var i = 0; i + 1 < args.length; i++)
           if (args[i] == '--vk-session') args[i + 1],
@@ -206,7 +207,16 @@ Future<void> main(List<String> args) async {
   final mainStartedAt = DateTime.now();
   // First: the login window's channel below needs the binding.
   WidgetsFlutterBinding.ensureInitialized();
-  final options = AppOptions.parse(args);
+  // What this platform offers (plan 14 B1): Windows-only parts are built
+  // and shown only where it says so.
+  final features = PlatformFeatures.current;
+  final options = AppOptions.parse(
+    args,
+    // Asked only when no folder is given (the Android side answers it).
+    defaultDataDir: _hasValue(args, '--data-dir')
+        ? null
+        : await defaultDataDir(),
+  );
   Directory(options.dataDir).createSync(recursive: true);
 
   // The library is read before the first frame so that frame already shows
@@ -234,12 +244,14 @@ Future<void> main(List<String> args) async {
   // Readable copies of downloaded songs (plan 13 D3), off unless chosen.
   // A full pass a little after the start, so a copy the user deleted or a
   // download made by another build comes back; no pass in speed-gate runs.
-  final readable = ReadableFiles(
-    store: store,
-    storage: storage,
-    cover: (track) => readableCover(covers, track),
-  );
-  if (options.benchFile == null) {
+  final readable = features.readableFiles
+      ? ReadableFiles(
+          store: store,
+          storage: storage,
+          cover: (track) => readableCover(covers, track),
+        )
+      : null;
+  if (readable != null && options.benchFile == null) {
     Timer(const Duration(seconds: 30), () {
       if (readable.on) unawaited(readable.sync(full: true));
     });
@@ -253,14 +265,16 @@ Future<void> main(List<String> args) async {
   // D2): the first look a few minutes after the start, so it never slows
   // the start, then every 15 minutes; it runs only when one is due. Not in
   // the speed gate's runs.
-  final backup = LibraryBackup(
-    store: store,
-    dataDir: options.dataDir,
-    tokens: ProtectedTokenFile(options.dataDir),
-    connect: (token) =>
-        GitHubRemote.connect(token, branch: options.backupBranch),
-  )..sweepLeftovers();
-  if (options.benchFile == null) {
+  final backup = features.backup
+      ? (LibraryBackup(
+          store: store,
+          dataDir: options.dataDir,
+          tokens: ProtectedTokenFile(options.dataDir),
+          connect: (token) =>
+              GitHubRemote.connect(token, branch: options.backupBranch),
+        )..sweepLeftovers())
+      : null;
+  if (backup != null && options.benchFile == null) {
     Timer(const Duration(minutes: 3), () {
       unawaited(backup.tick());
       Timer.periodic(
@@ -270,10 +284,30 @@ Future<void> main(List<String> args) async {
     });
   }
 
+  // One line to perf.log: times and counts only, no titles, keys or links.
+  void logPerf(String line) => File(p.join(options.dataDir, 'perf.log'))
+      .writeAsStringSync(
+        '${DateTime.now().toIso8601String()} $line\n',
+        mode: FileMode.append,
+      );
+
   final account = VkAccounts(
     vault: options.vkSessions.isNotEmpty
         ? PlainSessionFiles([for (final path in options.vkSessions) File(path)])
-        : ProtectedSessionFolder(options.dataDir),
+        : switch (features.sessions) {
+            SessionKeeping.windowsDpapi => ProtectedSessionFolder(
+              options.dataDir,
+            ),
+            // Opened before the accounts start: the Keystore answers only
+            // asynchronously (sealed_session_folder.dart).
+            SessionKeeping.androidKeystore => await SealedSessionFolder.open(
+              options.dataDir,
+              const AndroidKeystoreCipher(),
+              log: logPerf,
+            ),
+            // A login lasts until the app closes.
+            SessionKeeping.thisRunOnly => PlainSessionFiles(const []),
+          },
     window: NativeLoginWindow(
       userDataDir: p.join(options.dataDir, 'webview'),
       seedFile: options.vkLoginSeed == null ? null : File(options.vkLoginSeed!),
@@ -289,13 +323,6 @@ Future<void> main(List<String> args) async {
     if (source == null || source.kind != TrackSource.vk) return null;
     return account.clientFor(source.account);
   }
-
-  // One line to perf.log: times and counts only, no titles, keys or links.
-  void logPerf(String line) => File(p.join(options.dataDir, 'perf.log'))
-      .writeAsStringSync(
-        '${DateTime.now().toIso8601String()} $line\n',
-        mode: FileMode.append,
-      );
 
   final versions = VersionBook.vk(
     store,
@@ -359,7 +386,7 @@ Future<void> main(List<String> args) async {
 
   // The close button and the tray icon (plan 13 D4): with "Keeps playing in
   // the tray" the close button hides the window and the song plays on.
-  final tray = Platform.isWindows
+  final tray = features.tray
       ? AppTray(
           settings: settings,
           window: ChannelTrayWindow(),
@@ -372,7 +399,7 @@ Future<void> main(List<String> args) async {
           startedByWindows: options.startedByWindows,
         )
       : null;
-  final autoStart = Platform.isWindows
+  final autoStart = features.startWithSystem
       ? RunKeyAutoStart(exePath: Platform.resolvedExecutable)
       : null;
   AppLifecycleListener(
@@ -657,12 +684,12 @@ Future<void> main(List<String> args) async {
   final hearInAppForChecks =
       Platform.environment['OWNSEMBLE_HEAR_IN_APP'] == '1';
   final hearInHelper =
-      Platform.isWindows &&
+      features.lyricsTools &&
       !hearInAppForChecks &&
       File(hearHelperPath).existsSync();
   if (hearInAppForChecks) {
     logPerf('hear words: OWNSEMBLE_HEAR_IN_APP=1, hearing in the app');
-  } else if (!hearInHelper) {
+  } else if (features.lyricsTools && !hearInHelper) {
     logPerf('hear words: no $hearHelperName, hearing in the app, CPU only');
   }
   bool hearOnGpuNow() =>
@@ -1149,7 +1176,7 @@ Future<void> main(List<String> args) async {
     lastOutcome = outcome;
     if (outcome != null) unawaited(playlists.refresh());
     // A sync may rename downloaded songs: their readable copies follow.
-    if (outcome != null) readable.songsChanged();
+    if (outcome != null) readable?.songsChanged();
   });
   // VK Mix never ends: near the end of its songs the next ones are asked.
   player.currentStream.listen((track) async {
@@ -1246,15 +1273,23 @@ Future<void> main(List<String> args) async {
       playlists: playlists,
       artists: artists,
       lyrics: lyrics,
-      lyricsFitter: fitter,
-      lyricsHearer: hearer,
-      karaoke: karaoke,
+      // Hear the words, Fit and karaoke only where their tools run.
+      lyricsFitter: features.lyricsTools ? fitter : null,
+      lyricsHearer: features.lyricsTools ? hearer : null,
+      karaoke: features.karaoke ? karaoke : null,
       settings: settings,
       backup: backup,
       readable: readable,
       autoStart: autoStart,
     ),
   );
+}
+
+/// Whether [name] is in [args] with a value after it, as [AppOptions.parse]
+/// reads it.
+bool _hasValue(List<String> args, String name) {
+  final index = args.indexOf(name);
+  return index >= 0 && index + 1 < args.length;
 }
 
 /// Startup work that must not delay the first frame: metrics, the player,

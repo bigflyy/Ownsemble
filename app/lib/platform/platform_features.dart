@@ -1,0 +1,152 @@
+/// What this platform offers (plan 14 B1): the one place that says which
+/// Windows-only parts of the app may be reached, and where the data folder
+/// is. main.dart asks here instead of testing the platform itself, so a
+/// part missing on Android is never built, started or shown there.
+library;
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+
+/// The platforms the app tells apart.
+enum AppPlatform { windows, android, other }
+
+/// The platform this process runs on.
+AppPlatform get currentPlatform => Platform.isWindows
+    ? AppPlatform.windows
+    : Platform.isAndroid
+    ? AppPlatform.android
+    : AppPlatform.other;
+
+/// How VK sessions are kept between runs.
+enum SessionKeeping {
+  /// Encrypted by Windows for this Windows user (DPAPI, vk_session.dart).
+  windowsDpapi,
+
+  /// Sealed by a key in Android's Keystore (sealed_session_folder.dart).
+  androidKeystore,
+
+  /// Not kept: a login lasts until the app closes.
+  thisRunOnly,
+}
+
+/// Which of the app's platform-bound parts this platform has.
+class PlatformFeatures {
+  const PlatformFeatures({
+    required this.platform,
+    required this.tray,
+    required this.startWithSystem,
+    required this.sessions,
+    required this.lyricsTools,
+    required this.karaoke,
+    required this.readableFiles,
+    required this.backup,
+    required this.openFolders,
+  });
+
+  /// What [platform] offers.
+  factory PlatformFeatures.of(AppPlatform platform) => switch (platform) {
+    AppPlatform.windows => const PlatformFeatures(
+      platform: AppPlatform.windows,
+      tray: true,
+      startWithSystem: true,
+      sessions: SessionKeeping.windowsDpapi,
+      lyricsTools: true,
+      karaoke: true,
+      readableFiles: true,
+      backup: true,
+      openFolders: true,
+    ),
+    // Plan 14, first version: library and playback only.
+    AppPlatform.android => const PlatformFeatures(
+      platform: AppPlatform.android,
+      tray: false,
+      startWithSystem: false,
+      sessions: SessionKeeping.androidKeystore,
+      lyricsTools: false,
+      karaoke: false,
+      readableFiles: false,
+      backup: false,
+      openFolders: false,
+    ),
+    AppPlatform.other => const PlatformFeatures(
+      platform: AppPlatform.other,
+      tray: false,
+      startWithSystem: false,
+      sessions: SessionKeeping.thisRunOnly,
+      lyricsTools: false,
+      karaoke: false,
+      readableFiles: false,
+      backup: false,
+      openFolders: true,
+    ),
+  };
+
+  /// What the platform this process runs on offers.
+  static final PlatformFeatures current = PlatformFeatures.of(currentPlatform);
+
+  final AppPlatform platform;
+
+  /// The tray icon, and the close button hiding the window into it
+  /// (lib/platform/app_tray.dart, the Windows runner's tray channel).
+  final bool tray;
+
+  /// Start with Windows (the Run key, lib/platform/auto_start.dart).
+  final bool startWithSystem;
+
+  /// How VK sessions from the login window are kept between runs.
+  final SessionKeeping sessions;
+
+  /// Hear the words and Fit to this recording: onnxruntime.dll,
+  /// libmpv-2.dll and the hear helper beside the app.
+  final bool lyricsTools;
+
+  /// Karaoke videos (ffmpeg, the voice remover in the hear helper).
+  final bool karaoke;
+
+  /// Readable song files in a folder the user picks (plan 13 D3).
+  final bool readableFiles;
+
+  /// Backup to GitHub, its token kept with DPAPI (plan 13 D2).
+  final bool backup;
+
+  /// Opening a folder in the system's file manager.
+  final bool openFolders;
+}
+
+/// The channel to the Android side of the app (MainActivity.kt).
+const androidChannel = MethodChannel('ownsemble/android');
+
+/// The app's own files folder on Android, from the Android side.
+Future<String?> androidFilesDir() =>
+    androidChannel.invokeMethod<String>('filesDir');
+
+/// The data folder when no `--data-dir` is given: library.db, the audio
+/// cache, perf.log. On Android it is the app's own files folder, which no
+/// other app reads and which goes when the app is removed.
+Future<String> defaultDataDir({
+  AppPlatform? platform,
+  Map<String, String>? environment,
+  Future<String?> Function() androidFilesDir = androidFilesDir,
+}) async {
+  final env = environment ?? Platform.environment;
+  switch (platform ?? currentPlatform) {
+    case AppPlatform.windows:
+      return p.join(env['APPDATA'] ?? '.', 'Ownsemble', 'v2');
+    case AppPlatform.android:
+      final files = await androidFilesDir();
+      // The working folder of an Android app is "/", where nothing may be
+      // written: no answer is an error, never a guess.
+      if (files == null || files.isEmpty) {
+        throw StateError('Android did not say where the app keeps files');
+      }
+      return p.join(files, 'v2');
+    case AppPlatform.other:
+      final xdg = env['XDG_DATA_HOME'];
+      final base = xdg != null && xdg.isNotEmpty
+          ? xdg
+          : p.join(env['HOME'] ?? '.', '.local', 'share');
+      return p.join(base, 'Ownsemble', 'v2');
+  }
+}
