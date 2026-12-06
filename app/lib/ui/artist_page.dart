@@ -100,6 +100,7 @@ class ArtistPage extends StatefulWidget {
     required this.songRow,
     this.outside,
     this.pills,
+    this.backButton = true,
   });
 
   /// LibraryView.artist of the page.
@@ -108,6 +109,9 @@ class ArtistPage extends StatefulWidget {
   /// The All / account pills of the song lists (plan 12): the page draws
   /// its own heading, so they sit in a row above it. Null with one account.
   final Widget? pills;
+
+  /// The page's own Back button; the phone's top bar has one instead.
+  final bool backButton;
   final LibraryArtists artists;
   final LibraryController library;
   final PlaybackController playback;
@@ -344,7 +348,7 @@ class _ArtistPageState extends State<ArtistPage> {
                     ),
                   ].join('. '),
                   narrow: narrow,
-                  onBack: widget.library.goBack,
+                  onBack: widget.backButton ? widget.library.goBack : null,
                   buttons: artist == null || artist.songs.isEmpty
                       ? null
                       : _PlayButtons(
@@ -669,7 +673,9 @@ class _Header extends StatelessWidget {
   final StoredArtistPhoto? photo;
   final String detail;
   final bool narrow;
-  final VoidCallback onBack;
+
+  /// Goes back; null on the phone, whose top bar has the Back arrow.
+  final VoidCallback? onBack;
 
   /// Play and Shuffle; null when the library has none of the artist's songs.
   final Widget? buttons;
@@ -683,13 +689,15 @@ class _Header extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          IconButton(
-            key: const ValueKey('album-back'),
-            tooltip: 'Back (Alt+Left)',
-            onPressed: onBack,
-            icon: const Icon(Icons.arrow_back),
-          ),
-          const SizedBox(width: 8),
+          if (onBack != null) ...[
+            IconButton(
+              key: const ValueKey('album-back'),
+              tooltip: 'Back (Alt+Left)',
+              onPressed: onBack,
+              icon: const Icon(Icons.arrow_back),
+            ),
+            const SizedBox(width: 8),
+          ],
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: ArtistPhoto(

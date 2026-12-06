@@ -14,6 +14,7 @@ import 'package:ownsemble/library/search_index.dart';
 import 'package:ownsemble/library/similar_seeds.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/lyrics/lyrics_controller.dart';
+import 'package:ownsemble/platform/platform_features.dart';
 import 'package:ownsemble/playback/playback_controller.dart';
 import 'package:ownsemble/ui/catalog_search.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
@@ -625,6 +626,86 @@ void main() {
         find.text('One of your favorites, not heard in a while'),
         findsOneWidget,
       );
+    });
+  });
+  group('on the phone (plan 14 C1)', () {
+    Future<void> openPhoneForYou(WidgetTester tester) async {
+      tester.view.devicePixelRatio = 2.625;
+      tester.view.physicalSize = const Size(412 * 2.625, 915 * 2.625);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        SourcesScope(
+          sources: sources,
+          child: MaterialApp(
+            home: LibraryScreen(
+              library: library,
+              playback: playback,
+              catalog: catalog,
+              forYou: forYou,
+              settings: ShellSettings.inMemory(),
+              features: PlatformFeatures.of(AppPlatform.android),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('tab-forYou')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the For you tab shows VK Mix and the lists, with the gear', (
+      tester,
+    ) async {
+      await openPhoneForYou(tester);
+      expect(library.view.kind, ViewKind.forYou);
+      expect(find.byKey(const ValueKey('vk-mix-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-settings')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('phone-title')),
+          matching: find.text('For you'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a card opens its list under the For you tab; Back returns', (
+      tester,
+    ) async {
+      await openPhoneForYou(tester);
+      await tester.tap(find.byKey(const ValueKey('list-card-For you')));
+      await tester.pumpAndSettle();
+      expect(library.view.kind, ViewKind.vkList);
+      final bar = tester.widget<NavigationBar>(
+        find.byKey(const ValueKey('phone-tabs')),
+      );
+      expect(bar.selectedIndex, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(library.view.kind, ViewKind.forYou);
+    });
+
+    testWidgets("Similar in the full player opens the song's similar list "
+        'and closes the player', (tester) async {
+      await openPhoneForYou(tester);
+      await tapCardPlay(
+        tester,
+        find.byKey(const ValueKey('list-play-For you')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('mini-player')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const ValueKey('full-similar')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const ValueKey('full-player')), findsNothing);
+      expect(library.view.kind, ViewKind.vkList);
+      expect(library.view.album?.title, 'Similar to Закрой за мной дверь');
+      player.playing.value = false;
+      await tester.pump(const Duration(seconds: 5));
     });
   });
 }

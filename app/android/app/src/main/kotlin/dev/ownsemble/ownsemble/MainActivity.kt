@@ -33,6 +33,16 @@ class MainActivity : FlutterActivity() {
         return intent?.getStringArrayListExtra("dart_entrypoint_args")
     }
 
+    /// Back with no place left in the app (lib/ui/library_screen_phone.dart
+    /// lets SystemNavigator.pop through) puts the app away, as Android does
+    /// for a launcher's first screen, instead of Flutter's default of
+    /// finishing the activity: that ended the engine and the music with it
+    /// (plan 14 C2, seen on the emulator: the process died in libmpv).
+    override fun popSystemNavigator(): Boolean {
+        moveTaskToBack(true)
+        return true
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         loginWindow?.dispose()
         loginWindow = null

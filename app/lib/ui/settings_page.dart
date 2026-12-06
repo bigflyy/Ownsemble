@@ -10,6 +10,7 @@ import '../backup/library_backup.dart';
 import '../library/library_records.dart';
 import '../library/search_text.dart';
 import '../platform/auto_start.dart';
+import '../platform/platform_features.dart';
 import '../storage/audio_storage.dart';
 import '../storage/readable_files.dart';
 import 'accounts_dialog.dart';
@@ -51,6 +52,7 @@ class SettingsPage extends StatefulWidget {
     this.clock,
     this.search,
     this.autoStart,
+    this.features,
   });
 
   final ShellSettings settings;
@@ -100,6 +102,12 @@ class SettingsPage extends StatefulWidget {
 
   /// Start with Windows; no Windows section without it (other systems).
   final AutoStart? autoStart;
+
+  /// What the platform offers; null for the one this process runs on. Rows
+  /// for parts it lacks are left out (plan 14 C2).
+  final PlatformFeatures? features;
+
+  PlatformFeatures get _offered => features ?? PlatformFeatures.current;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -154,6 +162,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   ...shown,
+                  if (widget._offered.phoneLayout && typed.isEmpty)
+                    Padding(
+                      key: const ValueKey('settings-phone-note'),
+                      padding: const EdgeInsets.only(top: 24),
+                      child: Text(
+                        'Not on the phone in the first version: Hear the '
+                        'words, karaoke videos, readable song files, Backup, '
+                        'the tray and Start with Windows.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: OwnColors.of(context).dim,
+                        ),
+                      ),
+                    ),
                   if (shown.isEmpty)
                     Padding(
                       key: const ValueKey('settings-no-match'),
@@ -199,43 +221,51 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: s.setThumbnails,
           ),
         ),
-        _SettingRow(
-          label: 'Sidebar',
-          hint: 'A narrow window always shows icons only',
-          control: _Choices(
+        // The phone has tabs and its own player, not these (plan 14 C2).
+        if (!widget._offered.phoneLayout) ...[
+          _SettingRow(
             label: 'Sidebar',
-            options: [
-              _Option('sidebar-full', 'Full', !s.rail, () => s.setRail(false)),
-              _Option(
-                'sidebar-icons',
-                'Icons only',
-                s.rail,
-                () => s.setRail(true),
-              ),
-            ],
+            hint: 'A narrow window always shows icons only',
+            control: _Choices(
+              label: 'Sidebar',
+              options: [
+                _Option(
+                  'sidebar-full',
+                  'Full',
+                  !s.rail,
+                  () => s.setRail(false),
+                ),
+                _Option(
+                  'sidebar-icons',
+                  'Icons only',
+                  s.rail,
+                  () => s.setRail(true),
+                ),
+              ],
+            ),
           ),
-        ),
-        _SettingRow(
-          label: 'Player',
-          hint: 'A narrow window always puts it at the bottom',
-          control: _Choices(
+          _SettingRow(
             label: 'Player',
-            options: [
-              _Option(
-                'player-side',
-                'At the side',
-                s.dock == PlayerDock.side,
-                () => s.dockTo(PlayerDock.side),
-              ),
-              _Option(
-                'player-bottom',
-                'At the bottom',
-                s.dock == PlayerDock.bottom,
-                () => s.dockTo(PlayerDock.bottom),
-              ),
-            ],
+            hint: 'A narrow window always puts it at the bottom',
+            control: _Choices(
+              label: 'Player',
+              options: [
+                _Option(
+                  'player-side',
+                  'At the side',
+                  s.dock == PlayerDock.side,
+                  () => s.dockTo(PlayerDock.side),
+                ),
+                _Option(
+                  'player-bottom',
+                  'At the bottom',
+                  s.dock == PlayerDock.bottom,
+                  () => s.dockTo(PlayerDock.bottom),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
         _SettingRow(
           label: 'Listening in calendars',
           hint: 'How the period picker marks days you listened',
@@ -290,50 +320,53 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
-        _SettingRow(
-          label: 'Hear the words on',
-          control: _Choices(
+        // Hear the words needs its tools beside the app (Windows only).
+        if (widget._offered.lyricsTools) ...[
+          _SettingRow(
             label: 'Hear the words on',
-            options: [
-              _Option(
-                'hear-gpu',
-                'GPU when it works',
-                s.hearOnGpu,
-                () => s.setHearOnGpu(true),
-              ),
-              _Option(
-                'hear-cpu',
-                'CPU only',
-                !s.hearOnGpu,
-                () => s.setHearOnGpu(false),
-              ),
-            ],
-          ),
-        ),
-        _SettingRow(
-          label: 'CPU threads for Hear',
-          hint:
-              'Auto uses ${s.autoHearThreads} on this computer. More is '
-              'faster but slows other apps meanwhile.',
-          control: _Choices(
-            label: 'CPU threads for Hear',
-            options: [
-              _Option(
-                'threads-auto',
-                'Auto',
-                auto,
-                () => s.setHearThreads(null),
-              ),
-              for (final n in numbers)
+            control: _Choices(
+              label: 'Hear the words on',
+              options: [
                 _Option(
-                  'threads-$n',
-                  '$n',
-                  !auto && s.hearThreads == n,
-                  () => s.setHearThreads(n),
+                  'hear-gpu',
+                  'GPU when it works',
+                  s.hearOnGpu,
+                  () => s.setHearOnGpu(true),
                 ),
-            ],
+                _Option(
+                  'hear-cpu',
+                  'CPU only',
+                  !s.hearOnGpu,
+                  () => s.setHearOnGpu(false),
+                ),
+              ],
+            ),
           ),
-        ),
+          _SettingRow(
+            label: 'CPU threads for Hear',
+            hint:
+                'Auto uses ${s.autoHearThreads} on this computer. More is '
+                'faster but slows other apps meanwhile.',
+            control: _Choices(
+              label: 'CPU threads for Hear',
+              options: [
+                _Option(
+                  'threads-auto',
+                  'Auto',
+                  auto,
+                  () => s.setHearThreads(null),
+                ),
+                for (final n in numbers)
+                  _Option(
+                    'threads-$n',
+                    '$n',
+                    !auto && s.hearThreads == n,
+                    () => s.setHearThreads(n),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -522,17 +555,18 @@ class _SettingsPageState extends State<SettingsPage> {
             child: const Text('Clear cache'),
           ),
         ),
-        _SettingRow(
-          label: 'Data folder',
-          hint: storage.dataDir,
-          words: const ['Open folder'],
-          control: OutlinedButton(
-            key: const ValueKey('settings-open-folder'),
-            onPressed: () =>
-                (widget.openFolder ?? openInFileManager)(storage.dataDir),
-            child: const Text('Open folder'),
+        if (widget._offered.openFolders)
+          _SettingRow(
+            label: 'Data folder',
+            hint: storage.dataDir,
+            words: const ['Open folder'],
+            control: OutlinedButton(
+              key: const ValueKey('settings-open-folder'),
+              onPressed: () =>
+                  (widget.openFolder ?? openInFileManager)(storage.dataDir),
+              child: const Text('Open folder'),
+            ),
           ),
-        ),
         ...?_readable(context),
       ],
     );

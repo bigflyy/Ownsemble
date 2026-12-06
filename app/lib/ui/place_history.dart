@@ -50,6 +50,9 @@ class PlaceHistory {
     if (_back.length > limit) _back.removeAt(0);
   }
 
+  /// Whether there is a place to go back to.
+  bool get canGoBack => _back.isNotEmpty;
+
   /// The place before [here], which then lies ahead; null at the oldest.
   Place? back(Place here) => _step(from: _back, to: _forward, here: here);
 

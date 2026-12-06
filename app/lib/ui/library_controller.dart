@@ -85,6 +85,10 @@ enum ViewKind {
   /// Every choice the app keeps, in one column (plan 13), opened by the
   /// gear at the bottom of the sidebar.
   settings,
+
+  /// Every Stack as a list, the phone's Stacks chip (plan 14 C2); the
+  /// desktop lists them in the sidebar instead.
+  stacks,
 }
 
 /// One view: its kind and, for a Stack, an album or a song's versions,
@@ -142,6 +146,7 @@ class LibraryView {
       kind == ViewKind.yearReport ||
       kind == ViewKind.forYou ||
       kind == ViewKind.settings ||
+      kind == ViewKind.stacks ||
       showsLyrics;
 
   /// Whether the page follows the All / account pills of the song lists
@@ -1298,6 +1303,23 @@ class LibraryController extends ChangeNotifier {
     }
   }
 
+  /// Whether [goBack] has somewhere to go: a place before this one, or
+  /// Artists from an artist's page reopened from the last run.
+  bool get canGoBack =>
+      _places.canGoBack ||
+      _view.kind == ViewKind.artist ||
+      _view.kind == ViewKind.artistSongs;
+
+  /// Goes to [view] searched for [search] as a new place, remembering the
+  /// place left even when only the search differs: the phone's tabs, where
+  /// Search and Library both show the songs (plan 14 C2).
+  void goTo(LibraryView view, {String search = ''}) {
+    if (view == _view && search == _appliedQuery) return;
+    _places.leave(_here);
+    _showList(view, search, _source);
+    if (scroll.hasClients) scroll.jumpTo(0);
+  }
+
   /// Goes to the previous place, if there is one. An artist's page or songs
   /// reopened from the last run have none: Back goes to Artists then.
   void goBack() {
@@ -1554,7 +1576,8 @@ class LibraryController extends ChangeNotifier {
           ViewKind.lyrics ||
           ViewKind.lyricsChoices ||
           ViewKind.lyricsEdit ||
-          ViewKind.settings:
+          ViewKind.settings ||
+          ViewKind.stacks:
         _base = const [];
     }
     _filterBaseBySource();

@@ -1,0 +1,520 @@
+/// The phone's player (plan 14 C2, the layout the user chose on
+/// 2026-12-05): a bar above the tabs with the song, Pause and Next, which
+/// opens into a full-screen player with the cover, the seek bar, the
+/// buttons, and Up next, Lyrics and Similar along its bottom.
+library;
+
+import 'package:flutter/material.dart';
+
+import '../library/track.dart';
+import '../playback/play_queue.dart';
+import '../playback/playback_controller.dart';
+import 'collections_controller.dart';
+import 'cover_tile.dart';
+import 'cover_viewer.dart';
+import 'favorite_heart.dart';
+import 'player_bar.dart';
+import 'theme.dart';
+
+/// The song playing as a bar: cover, title and artist, Pause and Next. A
+/// tap anywhere else opens the full player. Nothing when no song is loaded.
+class MiniPlayer extends StatelessWidget {
+  const MiniPlayer({super.key, required this.playback, required this.onOpen});
+
+  final PlaybackController playback;
+
+  /// Opens the full player.
+  final VoidCallback onOpen;
+
+  /// The bar's height without its margins.
+  static const height = 60.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    final player = playback.player;
+    return ListenableBuilder(
+      listenable: playback,
+      builder: (context, _) => StreamBuilder<Track?>(
+        stream: player.currentStream,
+        initialData: player.current,
+        builder: (context, snapshot) {
+          final track = snapshot.data ?? player.current;
+          if (track == null) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+            child: Material(
+              key: const ValueKey('mini-player'),
+              color: colors.surface,
+              elevation: 2,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onOpen,
+                child: SizedBox(
+                  height: height,
+                  child: Column(
+                    children: [
+                      _Progress(playback: playback),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Row(
+                            children: [
+                              TrackTile(track: track, size: 42, radius: 8),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _TitleLines(track: track, size: 14),
+                              ),
+                              ValueListenableBuilder(
+                                valueListenable: player.playing,
+                                builder: (context, playing, _) => IconButton(
+                                  key: const ValueKey('mini-play-pause'),
+                                  tooltip: playing ? 'Pause' : 'Play',
+                                  onPressed: playback.playOrPause,
+                                  icon: Icon(
+                                    playing
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                    size: 28,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                key: const ValueKey('mini-next'),
+                                tooltip: 'Next',
+                                onPressed: playback.next,
+                                icon: const Icon(
+                                  Icons.skip_next_rounded,
+                                  size: 28,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// How far the song is, as a thin line along the top of the bar.
+class _Progress extends StatelessWidget {
+  const _Progress({required this.playback});
+
+  final PlaybackController playback;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    final player = playback.player;
+    return StreamBuilder<Duration>(
+      stream: player.isReady ? player.positions : null,
+      builder: (context, _) {
+        final total = player.duration.inMilliseconds;
+        final share = total <= 0
+            ? 0.0
+            : (player.position.inMilliseconds / total).clamp(0.0, 1.0);
+        return SizedBox(
+          height: 2,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: share,
+              child: ColoredBox(color: colors.accent),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The title on its line(s) and the artist under it, both cut with "...".
+class _TitleLines extends StatelessWidget {
+  const _TitleLines({
+    required this.track,
+    required this.size,
+    this.titleLines = 1,
+    this.bold = false,
+  });
+
+  final Track track;
+  final double size;
+  final int titleLines;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          track.title,
+          maxLines: titleLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: size,
+            fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+            height: 1.2,
+          ),
+        ),
+        if (track.artist.isNotEmpty)
+          Text(
+            track.artist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: size - 2, color: colors.dim),
+          ),
+      ],
+    );
+  }
+}
+
+/// The full-screen player: the cover, the song with its heart, the seek bar,
+/// shuffle, previous, play, next and repeat, and Up next, Lyrics and
+/// Similar. On its side the cover stands left of the rest.
+class FullPlayer extends StatelessWidget {
+  const FullPlayer({
+    super.key,
+    required this.playback,
+    required this.collections,
+    required this.onClose,
+    required this.onUpNext,
+    this.onLyrics,
+    this.similarOf,
+    this.onOpenFrom,
+  });
+
+  final PlaybackController playback;
+  final CollectionsController? collections;
+
+  /// Closes the full player (the arrow at the top, or Back).
+  final VoidCallback onClose;
+
+  /// Shows Up next.
+  final VoidCallback onUpNext;
+
+  /// Opens the song's lyrics; null when the app has no lyrics.
+  final VoidCallback? onLyrics;
+
+  /// Opens songs similar to the one playing; null or answering null when
+  /// they cannot be found (no For you, or a song VK does not know).
+  final VoidCallback? Function(Track track)? similarOf;
+
+  /// Opens the list the song plays from.
+  final VoidCallback? onOpenFrom;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    final player = playback.player;
+    return Material(
+      key: const ValueKey('full-player'),
+      color: colors.bg,
+      child: SafeArea(
+        child: ListenableBuilder(
+          listenable: Listenable.merge([playback, ?collections]),
+          builder: (context, _) => StreamBuilder<Track?>(
+            stream: player.currentStream,
+            initialData: player.current,
+            builder: (context, snapshot) {
+              final track = snapshot.data ?? player.current;
+              return LayoutBuilder(
+                builder: (context, box) {
+                  final landscape = box.maxWidth > box.maxHeight;
+                  return landscape
+                      ? _landscape(context, track, box)
+                      : _portrait(context, track, box);
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _portrait(BuildContext context, Track? track, BoxConstraints box) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _header(context),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, area) {
+                final side =
+                    (area.maxWidth < area.maxHeight
+                        ? area.maxWidth
+                        : area.maxHeight) -
+                    24;
+                return Center(child: _cover(track, side.clamp(0, 600)));
+              },
+            ),
+          ),
+          if (track != null) _songLine(context, track, titleLines: 2),
+          const SizedBox(height: 8),
+          KeyedSubtree(
+            key: const ValueKey('full-seek'),
+            child: SeekRow(playback: playback, layout: SeekLayout.panel),
+          ),
+          const SizedBox(height: 4),
+          _transport(context, large: true),
+          const SizedBox(height: 12),
+          _bottomButtons(track),
+        ],
+      ),
+    );
+  }
+
+  Widget _landscape(BuildContext context, Track? track, BoxConstraints box) {
+    final side = (box.maxHeight - 24).clamp(0.0, box.maxWidth * 0.42);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 20, 4),
+      child: Row(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: _cover(track, side),
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _header(context),
+                if (track != null) _songLine(context, track, titleLines: 1),
+                KeyedSubtree(
+                  key: const ValueKey('full-seek'),
+                  child: SeekRow(playback: playback, layout: SeekLayout.dock),
+                ),
+                _transport(context, large: false),
+                _bottomButtons(track),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The close arrow and, while a list plays, "Playing from" and its name.
+  Widget _header(BuildContext context) {
+    final colors = OwnColors.of(context);
+    final from = playback.queue.from;
+    return SizedBox(
+      height: 48,
+      child: Row(
+        children: [
+          IconButton(
+            key: const ValueKey('full-player-close'),
+            tooltip: 'Close the player',
+            onPressed: onClose,
+            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 30),
+          ),
+          Expanded(
+            child: from == null
+                ? const SizedBox.shrink()
+                : InkWell(
+                    onTap: onOpenFrom,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          'PLAYING FROM',
+                          style: TextStyle(
+                            fontSize: 10,
+                            letterSpacing: 1,
+                            fontWeight: FontWeight.w600,
+                            color: colors.dim,
+                          ),
+                        ),
+                        Text(
+                          from.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+          // Balances the arrow, so the heading stays in the middle.
+          const SizedBox(width: 48),
+        ],
+      ),
+    );
+  }
+
+  Widget _cover(Track? track, double side) => SizedBox(
+    key: const ValueKey('full-cover'),
+    width: side,
+    height: side,
+    child: track == null
+        ? null
+        : OpensCover(
+            track: track,
+            child: TrackTile(
+              track: track,
+              size: side,
+              radius: 16,
+              biggest: true,
+            ),
+          ),
+  );
+
+  /// The title and artist, with the heart for a song of the library.
+  Widget _songLine(
+    BuildContext context,
+    Track track, {
+    required int titleLines,
+  }) {
+    final collections = this.collections;
+    return Row(
+      children: [
+        Expanded(
+          child: _TitleLines(
+            track: track,
+            size: titleLines > 1 ? 22 : 18,
+            titleLines: titleLines,
+            bold: true,
+          ),
+        ),
+        if (collections != null && track.inLibrary)
+          FavoriteHeart(
+            key: const ValueKey('full-heart'),
+            favorite: collections.isFavorite(track.id),
+            onPressed: () => collections.toggleFavorite(track),
+          ),
+      ],
+    );
+  }
+
+  Widget _transport(BuildContext context, {required bool large}) {
+    final colors = OwnColors.of(context);
+    final player = playback.player;
+    final hasSong = player.current != null;
+    Widget toggle({
+      required Key key,
+      required String tooltip,
+      required bool on,
+      required VoidCallback onPressed,
+      required IconData icon,
+    }) => IconButton(
+      key: key,
+      tooltip: tooltip,
+      onPressed: onPressed,
+      style: IconButton.styleFrom(
+        backgroundColor: on ? colors.accentBg : null,
+        foregroundColor: on ? colors.accent : colors.dim,
+      ),
+      icon: Icon(icon, size: 22),
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        toggle(
+          key: const ValueKey('full-shuffle'),
+          tooltip: playback.shuffle ? 'Shuffle: on' : 'Shuffle: off',
+          on: playback.shuffle,
+          onPressed: playback.toggleShuffle,
+          icon: Icons.shuffle,
+        ),
+        IconButton(
+          key: const ValueKey('full-previous'),
+          tooltip: 'Previous',
+          onPressed: hasSong ? playback.previous : null,
+          icon: Icon(Icons.skip_previous_rounded, size: large ? 36 : 30),
+        ),
+        ValueListenableBuilder(
+          valueListenable: player.playing,
+          builder: (context, playing, _) => IconButton(
+            key: const ValueKey('full-play-pause'),
+            tooltip: playing ? 'Pause' : 'Play',
+            onPressed: hasSong ? playback.playOrPause : null,
+            style: IconButton.styleFrom(
+              backgroundColor: colors.text,
+              foregroundColor: colors.bg,
+              fixedSize: Size.square(large ? 68 : 52),
+            ),
+            icon: Icon(
+              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: large ? 38 : 30,
+            ),
+          ),
+        ),
+        IconButton(
+          key: const ValueKey('full-next'),
+          tooltip: 'Next',
+          onPressed: hasSong ? playback.next : null,
+          icon: Icon(Icons.skip_next_rounded, size: large ? 36 : 30),
+        ),
+        toggle(
+          key: const ValueKey('full-repeat'),
+          tooltip: switch (playback.repeat) {
+            Repeat.off => 'Repeat: off',
+            Repeat.list => 'Repeat: list',
+            Repeat.one => 'Repeat: this song',
+          },
+          on: playback.repeat != Repeat.off,
+          onPressed: playback.cycleRepeat,
+          icon: playback.repeat == Repeat.one ? Icons.repeat_one : Icons.repeat,
+        ),
+      ],
+    );
+  }
+
+  /// Up next, Lyrics and Similar.
+  Widget _bottomButtons(Track? track) {
+    // Each takes a third of the row; a word that does not fit is cut.
+    Widget button(String key, String label, IconData icon, VoidCallback? on) =>
+        Expanded(
+          child: KeyedSubtree(
+            key: ValueKey(key),
+            child: TextButton.icon(
+              onPressed: on,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+              ),
+              icon: Icon(icon, size: 20),
+              label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        );
+    return Row(
+      children: [
+        button('full-up-next', 'Up next', Icons.queue_music_rounded, onUpNext),
+        button(
+          'full-lyrics',
+          'Lyrics',
+          Icons.lyrics_outlined,
+          track == null ? null : onLyrics,
+        ),
+        button(
+          'full-similar',
+          'Similar',
+          Icons.auto_awesome_outlined,
+          track == null ? null : similarOf?.call(track),
+        ),
+      ],
+    );
+  }
+}

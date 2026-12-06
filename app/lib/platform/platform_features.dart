@@ -43,6 +43,7 @@ class PlatformFeatures {
     required this.readableFiles,
     required this.backup,
     required this.openFolders,
+    required this.phoneLayout,
   });
 
   /// What [platform] offers.
@@ -57,6 +58,7 @@ class PlatformFeatures {
       readableFiles: true,
       backup: true,
       openFolders: true,
+      phoneLayout: false,
     ),
     // Plan 14, first version: library and playback only.
     AppPlatform.android => const PlatformFeatures(
@@ -69,6 +71,7 @@ class PlatformFeatures {
       readableFiles: false,
       backup: false,
       openFolders: false,
+      phoneLayout: true,
     ),
     AppPlatform.other => const PlatformFeatures(
       platform: AppPlatform.other,
@@ -80,6 +83,7 @@ class PlatformFeatures {
       readableFiles: false,
       backup: false,
       openFolders: true,
+      phoneLayout: false,
     ),
   };
 
@@ -113,6 +117,11 @@ class PlatformFeatures {
 
   /// Opening a folder in the system's file manager.
   final bool openFolders;
+
+  /// The phone layout (plan 14 C1): bottom tabs, the mini player above them
+  /// opening into the full player, the system Back button. Otherwise the
+  /// desktop's sidebar and player bar or panel.
+  final bool phoneLayout;
 }
 
 /// The channel to the Android side of the app (MainActivity.kt).

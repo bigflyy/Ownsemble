@@ -44,6 +44,13 @@ void main() {
       expect(other.backup, isFalse);
     });
 
+    test('the phone layout (bottom tabs, mini player) on Android only', () {
+      // Plan 14 C1: the layout the user chose on 2026-12-05.
+      expect(PlatformFeatures.of(AppPlatform.android).phoneLayout, isTrue);
+      expect(PlatformFeatures.of(AppPlatform.windows).phoneLayout, isFalse);
+      expect(PlatformFeatures.of(AppPlatform.other).phoneLayout, isFalse);
+    });
+
     test('the tests run on Windows, so current is Windows', () {
       expect(PlatformFeatures.current.platform, AppPlatform.windows);
     });

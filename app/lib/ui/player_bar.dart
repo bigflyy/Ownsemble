@@ -1387,6 +1387,27 @@ void showUpNext(
   ),
 );
 
+/// Shows Up next as a sheet from the bottom of a phone's screen, over the
+/// full player (plan 14 C2); Back closes it.
+Future<void> showUpNextSheet(
+  BuildContext context, {
+  required PlaybackController playback,
+  required bool thumbnails,
+}) => showModalBottomSheet<void>(
+  context: context,
+  useSafeArea: true,
+  showDragHandle: true,
+  isScrollControlled: true,
+  builder: (context) => ListenableBuilder(
+    listenable: playback,
+    builder: (context, _) => ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+      children: [_UpNext(playback: playback, thumbnails: thumbnails)],
+    ),
+  ),
+);
+
 /// Up next as the narrow bar's More entry (B26), with the queued count the
 /// button's badge shows.
 BarMenuItem upNextMenuItem(

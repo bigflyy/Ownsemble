@@ -19,6 +19,7 @@ import '../lyrics/lyrics_fitter.dart';
 import '../lyrics/lyrics_hearer.dart';
 import '../lyrics/lyrics_sources.dart' show lyricsSourceLabel;
 import '../platform/auto_start.dart';
+import '../platform/platform_features.dart';
 import '../playback/playback_controller.dart';
 import '../playback/play_queue.dart';
 import '../playback/version_book.dart';
@@ -74,7 +75,10 @@ import 'theme.dart';
 import 'type_jump.dart';
 import 'year_report_page.dart';
 import 'version_marks.dart';
+import 'phone_player.dart';
 import 'vk_accounts.dart';
+
+part 'library_screen_phone.dart';
 
 /// Narrower than this, the side panel gives way to the bottom bar.
 const sidePanelMinWidth = 980.0;
@@ -153,6 +157,7 @@ class LibraryScreen extends StatefulWidget {
     this.backup,
     this.readable,
     this.autoStart,
+    this.features,
   });
 
   final LibraryController library;
@@ -210,12 +215,36 @@ class LibraryScreen extends StatefulWidget {
 
   final ShellSettings? _settings;
 
+  /// What the platform offers, for tests; null for the platform this
+  /// process runs on.
+  final PlatformFeatures? features;
+
+  /// What this platform offers; its phoneLayout picks the phone's tabs and
+  /// mini player over the sidebar (plan 14 C1).
+  PlatformFeatures get offered => features ?? PlatformFeatures.current;
+
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
   final _searchFocus = FocusNode();
+
+  /// The phone's own state (plan 14 C2), read by library_screen_phone.dart:
+  /// whether the full player is open, whether the Search tab's box is open
+  /// (it can be with nothing typed yet), whether the Lyrics place was opened
+  /// from the full player (Back returns there), the tab Settings was opened
+  /// from, the tab shown last (for places any tab can open), and each tab's
+  /// page when it was left.
+  final _fullPlayerOpen = ValueNotifier(false);
+  final _phoneSearchOpen = ValueNotifier(false);
+  var _lyricsFromPlayer = false;
+  var _tabBeforeSettings = PhoneTab.library;
+  var _phoneLastTab = PhoneTab.library;
+  final _phoneTabPages = <PhoneTab, LibraryView>{};
+
+  /// Whether this is the phone's layout: tabs, mini and full player.
+  bool get _phone => widget.offered.phoneLayout;
 
   /// What the search box holds while Settings is open: settings, not songs,
   /// so the song search waits for the songs (the user, 2026-12-05: "it
@@ -622,6 +651,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    _fullPlayerOpen.dispose();
+    _phoneSearchOpen.dispose();
     widget.playlists?.removeListener(_playlistsChanged);
     library.removeListener(_editorViewChanged);
     library.removeListener(_leaveSettingsSearch);
@@ -1199,6 +1230,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _screen(BuildContext context) {
+    if (_phone) {
+      return ListenableBuilder(
+        listenable: _settings,
+        builder: (context, _) => _phoneScreen(context),
+      );
+    }
     return ListenableBuilder(
       listenable: _settings,
       builder: (context, _) => LayoutBuilder(
@@ -1360,8 +1397,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     required bool tight,
     required double listWidth,
   }) {
-    final narrowBar = listWidth < filterChipsMinWidth;
-    final periodBesideTitle = listWidth >= periodBesideTitleMinWidth;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1434,437 +1469,456 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ),
         Expanded(
-          child: ListenableBuilder(
-            listenable: Listenable.merge([
-              library,
-              library.jump,
-              library.picks,
-              _pickKeysHeld,
-              ?widget.lyrics,
-              // Its stage shows in the Lyrics heading's line; it tells only
-              // when that text changes (at most once per percent).
-              ?widget.lyricsFitter,
-              ?widget.lyricsHearer,
-              ?_storage,
-              ?widget.collections,
-              ?widget.player.versions,
-              ?library.filters,
-              ?widget.catalog,
-              ?widget.remover,
-              ?widget.forYou,
-              ?widget.playlists,
-              ?widget.artists,
-            ]),
-            builder: (context, _) {
-              final view = library.view;
-              final filters = view.kind == ViewKind.songs
-                  ? library.filters
-                  : null;
-              final playColumns =
-                  filters == null || listWidth < playColumnsMinWidth
-                  ? PlayColumns.none
-                  : listWidth >= allPlayColumnsMinWidth
-                  ? PlayColumns.all
-                  : PlayColumns.some;
-              final statsFilters = view.kind == ViewKind.stats
-                  ? library.filters
-                  : null;
-              final sourceChips =
-                  (view.isPage && !view.followsSource) ||
-                      view.kind == ViewKind.versions ||
-                      view.kind == ViewKind.vkList ||
-                      library.filterSources.length < 2
-                  ? null
-                  : _SourceFilter(library: library, tight: tight);
-              final filterBar = filters == null
-                  ? null
-                  : FilterBar(
-                      filters: filters,
-                      songs: library.all,
-                      settings: _settings,
-                      // A short window keeps three song rows: the bar folds
-                      // into the title row.
-                      narrow: narrowBar || tight,
-                      sources: sourceChips,
-                      period: periodBesideTitle && !tight
-                          ? null
-                          : PeriodControls(
-                              filters: filters,
-                              settings: _settings,
-                              narrow: narrowBar,
-                              compact: tight,
-                            ),
-                    );
-              final artists = widget.artists;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // An artist's page draws its own heading: photo, name,
-                  // Play (plan 09, D2).
-                  if (view.kind != ViewKind.artist || artists == null)
-                    _underPicksBar(
-                      tight && library.picks.active && _canPick,
-                      listWidth: listWidth,
-                      child: _ViewHeading(
-                        title: filters?.view?.name ?? _viewTitle(view),
-                        count: view.kind == ViewKind.artists && artists != null
-                            ? artistCountText(
-                                artists.shown(library.searchText.text).length,
-                                artists.shownIndex.length,
-                              )
-                            : view.kind == ViewKind.lyricsChoices
-                            ? _lyricsFoundText()
-                            : view.isPage
-                            ? null
-                            : _countLabel(),
-                        jump: library.jump,
-                        tight: tight,
-                        onBack: view.hasBack ? library.goBack : null,
-                        detail:
-                            view.kind == ViewKind.lyricsEdit && _edit != null
-                            ? lyricsEditDetail(_edit!)
-                            : view.kind == ViewKind.versions
-                            ? _versionsDetail()
-                            : view.kind == ViewKind.lyrics
-                            ? _lyricsDetail()
-                            : view.kind == ViewKind.lyricsChoices
-                            ? _lyricsChoicesDetail()
-                            : view.kind == ViewKind.settings
-                            ? 'Changes apply at once'
-                            : _albumDetail(view),
-                        actions: [
-                          if (view.kind == ViewKind.artists && artists != null)
-                            ArtistSortButtons(
-                              artists: artists,
-                              compact: listWidth < filterChipsMinWidth,
-                            ),
-                          if (view.kind == ViewKind.versions) _versionsSearch(),
-                          if (view.kind == ViewKind.lyricsChoices &&
-                              widget.lyrics != null)
-                            _lyricsAskAgain(widget.lyrics!),
-                          if (view.kind == ViewKind.lyrics &&
-                              switch (widget.lyrics?.state) {
-                                // Another version's words have no timing to
-                                // move until fitted (G4c).
-                                LyricsShown(:final lyrics) =>
-                                  widget.lyrics!.timedOf(lyrics).timed,
-                                _ => false,
-                              })
-                            LyricsTimingControl(
-                              lyrics: widget.lyrics!,
-                              compact: listWidth < lyricsHeadingWordsWidth,
-                              tiny: listWidth < karaokeHeadingMinWidth,
-                            ),
-                          // Lines / Words, for lyrics with word times (J6).
-                          if (view.kind == ViewKind.lyrics &&
-                              switch (widget.lyrics?.state) {
-                                LyricsShown(:final lyrics) =>
-                                  widget.lyrics!.timedOf(lyrics).hasWordTimes,
-                                _ => false,
-                              })
-                            LyricsFollowButton(
-                              byWord: _settings.lyricsByWord,
-                              onChanged: _settings.setLyricsByWord,
-                              compact: listWidth < lyricsHeadingWordsWidth,
-                            ),
-                          // The heading's rule (user, 2026-11-25): every
-                          // button has its words while all of them fit, else
-                          // all are icons with their words in the tooltip.
-                          if (view.kind == ViewKind.lyrics &&
-                              widget.lyricsFitter != null)
-                            LyricsFitButton(
-                              fitter: widget.lyricsFitter!,
-                              compact: listWidth < lyricsHeadingWordsWidth,
-                              onChoose: library.openLyricsChoices,
-                            ),
-                          if (view.kind == ViewKind.lyrics &&
-                              widget.lyricsHearer != null)
-                            HearHeadingButton(
-                              hearer: widget.lyricsHearer!,
-                              compact: listWidth < lyricsHeadingWordsWidth,
-                            ),
-                          // Not in the smallest window, where the heading
-                          // has no room left: the playing song's menu has it.
-                          if (view.kind == ViewKind.lyrics &&
-                              widget.lyrics != null &&
-                              widget.karaoke != null &&
-                              listWidth >= karaokeHeadingMinWidth)
-                            KaraokeHeadingButton(
-                              lyrics: widget.lyrics!,
-                              exports: widget.karaoke!,
-                              hearer: widget.lyricsHearer,
-                              fitter: widget.lyricsFitter,
-                              compact: listWidth < lyricsHeadingWordsWidth,
-                              onChangeLyrics: library.openLyricsChoices,
-                            ),
-                          if (view.kind == ViewKind.lyricsEdit && _edit != null)
-                            LyricsEditActions(
-                              session: _edit!,
-                              compact: listWidth < lyricsEditLabelWidth,
-                              onTapping: _setTapping,
-                              onCancel: () => unawaited(_cancelEditor()),
-                              onSave: _saveEditor,
-                            ),
-                          if (view.kind == ViewKind.lyrics &&
-                              widget.lyrics?.track != null)
-                            _lyricsEditButton(
-                              compact: listWidth < lyricsHeadingWordsWidth,
-                            ),
-                          if (view.kind == ViewKind.lyrics &&
-                              widget.lyrics?.track != null)
-                            _lyricsChooseButton(
-                              compact: listWidth < lyricsHeadingWordsWidth,
-                            ),
-                          ?_albumAddAll(view, tight: tight),
-                          ?_albumMenu(view),
-                          ?_listActions(
-                            view,
-                            compact: listWidth < listActionsCompactWidth,
-                          ),
-                          if (view.kind == ViewKind.playlists &&
-                              widget.playlists != null)
-                            NewPlaylistButton(
-                              playlists: widget.playlists!,
-                              onMade: library.openList,
-                              source: library.sourceFilter,
-                              compact: listWidth < filterChipsMinWidth,
-                            ),
-                          if (view.kind == ViewKind.yearReport &&
-                              library.filters != null)
-                            YearArrows(
-                              year: view.year!,
-                              firstYear: switch (library.filters!.firstPlayMs) {
-                                final ms? =>
-                                  DateTime.fromMillisecondsSinceEpoch(ms).year,
-                                null => null,
-                              },
-                              thisYear: library.filters!.now.year,
-                              onYear: library.showYearReport,
-                            ),
-                          if (statsFilters != null)
-                            PeriodControls(
-                              filters: statsFilters,
-                              settings: _settings,
-                              narrow: listWidth < statsPeriodButtonsMinWidth,
-                              compact: tight,
-                            ),
-                          if (filters != null && periodBesideTitle && !tight)
-                            PeriodControls(
-                              filters: filters,
-                              settings: _settings,
-                              narrow: false,
-                            ),
-                          if (tight && filterBar != null)
-                            // One line that scrolls sideways, like the source
-                            // chips: the list keeps its rows.
-                            Flexible(
-                              flex: 3,
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: SingleChildScrollView(
-                                  key: const ValueKey('filter-bar-scroll'),
-                                  scrollDirection: Axis.horizontal,
-                                  child: filterBar,
-                                ),
-                              ),
-                            ),
-                        ],
-                        // A song's versions are one song: nothing to filter.
-                        // On Songs the source chips join the filter chips.
-                        filter: filters == null ? sourceChips : null,
-                        filterTakesRoom: view.followsSource,
-                      ),
-                    ),
-                  if (filterBar != null && !tight)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
-                      child: filterBar,
-                    ),
-                  // In the column titles' place, at their height, so the
-                  // rows stay under the mouse when picking starts; a short
-                  // window has no titles: the bar covers the heading there.
-                  if (!tight && library.picks.active && _canPick)
-                    _underPicksBar(
-                      true,
-                      listWidth: listWidth,
-                      child: _ListHeader(
-                        numbered: !_settings.thumbnails,
-                        showAlbum: showAlbum,
-                        playColumns: playColumns,
-                        filters: filters,
-                      ),
-                    )
-                  else if (!tight &&
-                      !view.isPage &&
-                      (library.visible.isNotEmpty ||
-                          (widget.catalog?.active ?? false)))
-                    _ListHeader(
-                      numbered: !_settings.thumbnails,
-                      showAlbum: showAlbum,
-                      playColumns: playColumns,
-                      filters: filters,
-                    ),
-                  Expanded(
-                    child: view.kind == ViewKind.settings
-                        ? SettingsPage(
-                            settings: _settings,
-                            sync: widget.sync,
-                            accounts: widget.account,
-                            sources: widget.sources,
-                            catalog: widget.catalog,
-                            storage: _storage,
-                            backup: widget.backup,
-                            readable: widget.readable,
-                            search: _settingsSearch,
-                            autoStart: widget.autoStart,
-                            // The song playing and the songs being heard,
-                            // fitted or made into karaoke keep their files
-                            // (plan 13 C1, review).
-                            inUse: () => {
-                              ?widget.player.current?.id,
-                              ?widget.lyricsHearer?.job?.track.id,
-                              ?widget.lyricsFitter?.job?.track?.id,
-                              ?widget.karaoke?.job?.request.track.id,
-                            },
-                          )
-                        : view.kind == ViewKind.lyricsEdit && _edit != null
-                        ? LyricsEditPage(
-                            session: _edit!,
-                            position: () => widget.player.position,
-                            positions: () => widget.player.isReady
-                                ? widget.player.positions
-                                : null,
-                            seek: widget.playback.seek,
-                            songPlaying: _editedSongPlaying,
-                            onPlaySong: () => unawaited(
-                              widget.playback.playFrom([_edit!.track], 0),
-                            ),
-                          )
-                        : view.kind == ViewKind.lyrics && widget.lyrics != null
-                        ? LyricsPage(
-                            lyrics: widget.lyrics!,
-                            current: () => widget.player.current,
-                            currentStream: widget.player.currentStream,
-                            position: () => widget.player.position,
-                            positions: () => widget.player.isReady
-                                ? widget.player.positions
-                                : null,
-                            seek: widget.playback.seek,
-                            onChoose: library.openLyricsChoices,
-                            onWrite: _openEditor,
-                            hearer: widget.lyricsHearer,
-                            byWord: _settings.lyricsByWord,
-                            isPlaying: () => widget.player.playing.value,
-                          )
-                        : view.kind == ViewKind.lyricsChoices &&
-                              widget.lyrics != null
-                        ? LyricsChoicesPage(
-                            lyrics: widget.lyrics!,
-                            current: () => widget.player.current,
-                            currentStream: widget.player.currentStream,
-                            position: () => widget.player.position,
-                            positions: () => widget.player.isReady
-                                ? widget.player.positions
-                                : null,
-                            seek: widget.playback.seek,
-                            onUsed: library.goBack,
-                            fitter: widget.lyricsFitter,
-                            hearer: widget.lyricsHearer,
-                            settings: _settings,
-                          )
-                        : statsFilters != null
-                        ? NowPlayingScope(
-                            playback: widget.playback,
-                            child: StatsPage(
-                              filters: statsFilters,
-                              songs: library.all,
-                              onPlay: (list, index) =>
-                                  widget.playback.playFrom(list, index),
-                              onOpenArtist: _openArtistRow,
-                              artistsOf: _songArtists,
-                              onOpenAlbum: library.openAlbum,
-                              onOpenYear: library.openYearReport,
-                            ),
-                          )
-                        : view.kind == ViewKind.yearReport &&
-                              library.filters != null
-                        ? NowPlayingScope(
-                            playback: widget.playback,
-                            child: YearReportPage(
-                              filters: library.filters!,
-                              songs: library.all,
-                              year: view.year!,
-                              onPlay: (list, index) =>
-                                  widget.playback.playFrom(list, index),
-                              onOpenArtist: _openArtistRow,
-                              artistsOf: _songArtists,
-                            ),
-                          )
-                        : view.kind == ViewKind.forYou && widget.forYou != null
-                        ? NowPlayingScope(
-                            playback: widget.playback,
-                            child: ForYouPage(
-                              forYou: widget.forYou!,
-                              library: library,
-                              playback: widget.playback,
-                              catalog: widget.catalog,
-                              onAdd: _addFound,
-                            ),
-                          )
-                        : view.kind == ViewKind.artists && artists != null
-                        ? ArtistsPage(artists: artists, library: library)
-                        : view.kind == ViewKind.artist &&
-                              artists != null &&
-                              view.artist != null
-                        ? NowPlayingScope(
-                            playback: widget.playback,
-                            child: ArtistPage(
-                              artistKey: view.artist!,
-                              pills: sourceChips,
-                              artists: artists,
-                              library: library,
-                              playback: widget.playback,
-                              outside: _outside,
-                              songRow:
-                                  (
-                                    track, {
-                                    required number,
-                                    required onTap,
-                                    popular = false,
-                                  }) => _pageRow(
-                                    track,
-                                    number: number,
-                                    onTap: onTap,
-                                    popular: popular,
-                                    showAlbum: showAlbum,
-                                  ),
-                            ),
-                          )
-                        : view.kind == ViewKind.playlists &&
-                              widget.playlists != null
-                        ? NowPlayingScope(
-                            playback: widget.playback,
-                            child: PlaylistsPage(
-                              playlists: widget.playlists!,
-                              library: library,
-                              playback: widget.playback,
-                            ),
-                          )
-                        : view.isLater || view.kind == ViewKind.playlists
-                        ? _LaterPage(view: view)
-                        : _songList(
-                            colors,
-                            showAlbum: showAlbum,
-                            playColumns: playColumns,
-                            listWidth: listWidth,
-                          ),
-                  ),
-                ],
-              );
-            },
+          child: _content(
+            colors,
+            showAlbum: showAlbum,
+            tight: tight,
+            listWidth: listWidth,
           ),
         ),
       ],
+    );
+  }
+
+  /// The place's heading, its filters and its songs or page: the part under
+  /// the desktop's search row and under the phone's title (plan 14 C2).
+  Widget _content(
+    OwnColors colors, {
+    required bool showAlbum,
+    required bool tight,
+    required double listWidth,
+  }) {
+    final narrowBar = listWidth < filterChipsMinWidth;
+    final periodBesideTitle = listWidth >= periodBesideTitleMinWidth;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        library,
+        library.jump,
+        library.picks,
+        _pickKeysHeld,
+        ?widget.lyrics,
+        // Its stage shows in the Lyrics heading's line; it tells only
+        // when that text changes (at most once per percent).
+        ?widget.lyricsFitter,
+        ?widget.lyricsHearer,
+        ?_storage,
+        ?widget.collections,
+        ?widget.player.versions,
+        ?library.filters,
+        ?widget.catalog,
+        ?widget.remover,
+        ?widget.forYou,
+        ?widget.playlists,
+        ?widget.artists,
+      ]),
+      builder: (context, _) {
+        final view = library.view;
+        final filters = view.kind == ViewKind.songs ? library.filters : null;
+        final playColumns = filters == null || listWidth < playColumnsMinWidth
+            ? PlayColumns.none
+            : listWidth >= allPlayColumnsMinWidth
+            ? PlayColumns.all
+            : PlayColumns.some;
+        final statsFilters = view.kind == ViewKind.stats
+            ? library.filters
+            : null;
+        final sourceChips =
+            (view.isPage && !view.followsSource) ||
+                view.kind == ViewKind.versions ||
+                view.kind == ViewKind.vkList ||
+                library.filterSources.length < 2
+            ? null
+            : _SourceFilter(library: library, tight: tight);
+        final filterBar = filters == null
+            ? null
+            : FilterBar(
+                filters: filters,
+                songs: library.all,
+                settings: _settings,
+                // A short window keeps three song rows: the bar folds
+                // into the title row.
+                narrow: narrowBar || tight,
+                sources: sourceChips,
+                period: periodBesideTitle && !tight
+                    ? null
+                    : PeriodControls(
+                        filters: filters,
+                        settings: _settings,
+                        narrow: narrowBar,
+                        compact: tight,
+                      ),
+              );
+        final artists = widget.artists;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // An artist's page draws its own heading: photo, name,
+            // Play (plan 09, D2).
+            if (view.kind != ViewKind.artist || artists == null)
+              _underPicksBar(
+                tight && library.picks.active && _canPick,
+                listWidth: listWidth,
+                child: _ViewHeading(
+                  // The phone's top bar names the place (plan 14 C2).
+                  title: _phone ? '' : filters?.view?.name ?? _viewTitle(view),
+                  count: view.kind == ViewKind.artists && artists != null
+                      ? artistCountText(
+                          artists.shown(library.searchText.text).length,
+                          artists.shownIndex.length,
+                        )
+                      : view.kind == ViewKind.lyricsChoices
+                      ? _lyricsFoundText()
+                      : view.isPage
+                      ? null
+                      : _countLabel(),
+                  jump: library.jump,
+                  tight: tight,
+                  // The phone's top bar has the Back arrow.
+                  onBack: view.hasBack && !_phone ? library.goBack : null,
+                  detail: view.kind == ViewKind.lyricsEdit && _edit != null
+                      ? lyricsEditDetail(_edit!)
+                      : view.kind == ViewKind.versions
+                      ? _versionsDetail()
+                      : view.kind == ViewKind.lyrics
+                      ? _lyricsDetail()
+                      : view.kind == ViewKind.lyricsChoices
+                      ? _lyricsChoicesDetail()
+                      : view.kind == ViewKind.settings
+                      ? 'Changes apply at once'
+                      : _albumDetail(view),
+                  actions: [
+                    if (view.kind == ViewKind.artists && artists != null)
+                      ArtistSortButtons(
+                        artists: artists,
+                        compact: listWidth < filterChipsMinWidth,
+                      ),
+                    if (view.kind == ViewKind.versions) _versionsSearch(),
+                    if (view.kind == ViewKind.lyricsChoices &&
+                        widget.lyrics != null)
+                      _lyricsAskAgain(widget.lyrics!),
+                    if (view.kind == ViewKind.lyrics &&
+                        switch (widget.lyrics?.state) {
+                          // Another version's words have no timing to
+                          // move until fitted (G4c).
+                          LyricsShown(:final lyrics) =>
+                            widget.lyrics!.timedOf(lyrics).timed,
+                          _ => false,
+                        })
+                      LyricsTimingControl(
+                        lyrics: widget.lyrics!,
+                        compact: listWidth < lyricsHeadingWordsWidth,
+                        tiny: listWidth < karaokeHeadingMinWidth,
+                      ),
+                    // Lines / Words, for lyrics with word times (J6).
+                    if (view.kind == ViewKind.lyrics &&
+                        switch (widget.lyrics?.state) {
+                          LyricsShown(:final lyrics) =>
+                            widget.lyrics!.timedOf(lyrics).hasWordTimes,
+                          _ => false,
+                        })
+                      LyricsFollowButton(
+                        byWord: _settings.lyricsByWord,
+                        onChanged: _settings.setLyricsByWord,
+                        compact: listWidth < lyricsHeadingWordsWidth,
+                      ),
+                    // The heading's rule (user, 2026-11-25): every
+                    // button has its words while all of them fit, else
+                    // all are icons with their words in the tooltip.
+                    if (view.kind == ViewKind.lyrics &&
+                        widget.lyricsFitter != null)
+                      LyricsFitButton(
+                        fitter: widget.lyricsFitter!,
+                        compact: listWidth < lyricsHeadingWordsWidth,
+                        onChoose: library.openLyricsChoices,
+                      ),
+                    if (view.kind == ViewKind.lyrics &&
+                        widget.lyricsHearer != null)
+                      HearHeadingButton(
+                        hearer: widget.lyricsHearer!,
+                        compact: listWidth < lyricsHeadingWordsWidth,
+                      ),
+                    // Not in the smallest window, where the heading
+                    // has no room left: the playing song's menu has it.
+                    if (view.kind == ViewKind.lyrics &&
+                        widget.lyrics != null &&
+                        widget.karaoke != null &&
+                        listWidth >= karaokeHeadingMinWidth)
+                      KaraokeHeadingButton(
+                        lyrics: widget.lyrics!,
+                        exports: widget.karaoke!,
+                        hearer: widget.lyricsHearer,
+                        fitter: widget.lyricsFitter,
+                        compact: listWidth < lyricsHeadingWordsWidth,
+                        onChangeLyrics: library.openLyricsChoices,
+                      ),
+                    if (view.kind == ViewKind.lyricsEdit && _edit != null)
+                      LyricsEditActions(
+                        session: _edit!,
+                        compact: listWidth < lyricsEditLabelWidth,
+                        onTapping: _setTapping,
+                        onCancel: () => unawaited(_cancelEditor()),
+                        onSave: _saveEditor,
+                      ),
+                    if (view.kind == ViewKind.lyrics &&
+                        widget.lyrics?.track != null)
+                      _lyricsEditButton(
+                        compact: listWidth < lyricsHeadingWordsWidth,
+                      ),
+                    if (view.kind == ViewKind.lyrics &&
+                        widget.lyrics?.track != null)
+                      _lyricsChooseButton(
+                        compact: listWidth < lyricsHeadingWordsWidth,
+                      ),
+                    ?_albumAddAll(view, tight: tight),
+                    ?_albumMenu(view),
+                    ?_listActions(
+                      view,
+                      compact: listWidth < listActionsCompactWidth,
+                    ),
+                    if (view.kind == ViewKind.playlists &&
+                        widget.playlists != null)
+                      NewPlaylistButton(
+                        playlists: widget.playlists!,
+                        onMade: library.openList,
+                        source: library.sourceFilter,
+                        compact: listWidth < filterChipsMinWidth,
+                      ),
+                    if (view.kind == ViewKind.yearReport &&
+                        library.filters != null)
+                      YearArrows(
+                        year: view.year!,
+                        firstYear: switch (library.filters!.firstPlayMs) {
+                          final ms? => DateTime.fromMillisecondsSinceEpoch(
+                            ms,
+                          ).year,
+                          null => null,
+                        },
+                        thisYear: library.filters!.now.year,
+                        onYear: library.showYearReport,
+                      ),
+                    if (statsFilters != null)
+                      PeriodControls(
+                        filters: statsFilters,
+                        settings: _settings,
+                        narrow: listWidth < statsPeriodButtonsMinWidth,
+                        compact: tight,
+                      ),
+                    if (filters != null && periodBesideTitle && !tight)
+                      PeriodControls(
+                        filters: filters,
+                        settings: _settings,
+                        narrow: false,
+                      ),
+                    if (tight && filterBar != null)
+                      // One line that scrolls sideways, like the source
+                      // chips: the list keeps its rows.
+                      Flexible(
+                        flex: 3,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: SingleChildScrollView(
+                            key: const ValueKey('filter-bar-scroll'),
+                            scrollDirection: Axis.horizontal,
+                            child: filterBar,
+                          ),
+                        ),
+                      ),
+                  ],
+                  // A song's versions are one song: nothing to filter.
+                  // On Songs the source chips join the filter chips.
+                  filter: filters == null ? sourceChips : null,
+                  filterTakesRoom: view.followsSource,
+                ),
+              ),
+            if (filterBar != null && !tight)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
+                child: filterBar,
+              ),
+            // In the column titles' place, at their height, so the
+            // rows stay under the mouse when picking starts; a short
+            // window has no titles: the bar covers the heading there.
+            if (!tight && library.picks.active && _canPick)
+              _underPicksBar(
+                true,
+                listWidth: listWidth,
+                child: _ListHeader(
+                  numbered: !_settings.thumbnails,
+                  showAlbum: showAlbum,
+                  playColumns: playColumns,
+                  filters: filters,
+                ),
+              )
+            else if (!tight &&
+                !_phone &&
+                !view.isPage &&
+                (library.visible.isNotEmpty ||
+                    (widget.catalog?.active ?? false)))
+              _ListHeader(
+                numbered: !_settings.thumbnails,
+                showAlbum: showAlbum,
+                playColumns: playColumns,
+                filters: filters,
+              ),
+            Expanded(
+              child: view.kind == ViewKind.stacks
+                  ? _stacksPage(colors)
+                  : view.kind == ViewKind.settings
+                  ? SettingsPage(
+                      features: widget.offered,
+                      settings: _settings,
+                      sync: widget.sync,
+                      accounts: widget.account,
+                      sources: widget.sources,
+                      catalog: widget.catalog,
+                      storage: _storage,
+                      backup: widget.backup,
+                      readable: widget.readable,
+                      search: _settingsSearch,
+                      autoStart: widget.autoStart,
+                      // The song playing and the songs being heard,
+                      // fitted or made into karaoke keep their files
+                      // (plan 13 C1, review).
+                      inUse: () => {
+                        ?widget.player.current?.id,
+                        ?widget.lyricsHearer?.job?.track.id,
+                        ?widget.lyricsFitter?.job?.track?.id,
+                        ?widget.karaoke?.job?.request.track.id,
+                      },
+                    )
+                  : view.kind == ViewKind.lyricsEdit && _edit != null
+                  ? LyricsEditPage(
+                      session: _edit!,
+                      position: () => widget.player.position,
+                      positions: () => widget.player.isReady
+                          ? widget.player.positions
+                          : null,
+                      seek: widget.playback.seek,
+                      songPlaying: _editedSongPlaying,
+                      onPlaySong: () => unawaited(
+                        widget.playback.playFrom([_edit!.track], 0),
+                      ),
+                    )
+                  : view.kind == ViewKind.lyrics && widget.lyrics != null
+                  ? LyricsPage(
+                      lyrics: widget.lyrics!,
+                      current: () => widget.player.current,
+                      currentStream: widget.player.currentStream,
+                      position: () => widget.player.position,
+                      positions: () => widget.player.isReady
+                          ? widget.player.positions
+                          : null,
+                      seek: widget.playback.seek,
+                      onChoose: library.openLyricsChoices,
+                      onWrite: _openEditor,
+                      hearer: widget.lyricsHearer,
+                      byWord: _settings.lyricsByWord,
+                      isPlaying: () => widget.player.playing.value,
+                    )
+                  : view.kind == ViewKind.lyricsChoices && widget.lyrics != null
+                  ? LyricsChoicesPage(
+                      lyrics: widget.lyrics!,
+                      current: () => widget.player.current,
+                      currentStream: widget.player.currentStream,
+                      position: () => widget.player.position,
+                      positions: () => widget.player.isReady
+                          ? widget.player.positions
+                          : null,
+                      seek: widget.playback.seek,
+                      onUsed: library.goBack,
+                      fitter: widget.lyricsFitter,
+                      hearer: widget.lyricsHearer,
+                      settings: _settings,
+                    )
+                  : statsFilters != null
+                  ? NowPlayingScope(
+                      playback: widget.playback,
+                      child: StatsPage(
+                        filters: statsFilters,
+                        songs: library.all,
+                        onPlay: (list, index) =>
+                            widget.playback.playFrom(list, index),
+                        onOpenArtist: _openArtistRow,
+                        artistsOf: _songArtists,
+                        onOpenAlbum: library.openAlbum,
+                        onOpenYear: library.openYearReport,
+                      ),
+                    )
+                  : view.kind == ViewKind.yearReport && library.filters != null
+                  ? NowPlayingScope(
+                      playback: widget.playback,
+                      child: YearReportPage(
+                        filters: library.filters!,
+                        songs: library.all,
+                        year: view.year!,
+                        onPlay: (list, index) =>
+                            widget.playback.playFrom(list, index),
+                        onOpenArtist: _openArtistRow,
+                        artistsOf: _songArtists,
+                      ),
+                    )
+                  : view.kind == ViewKind.forYou && widget.forYou != null
+                  ? NowPlayingScope(
+                      playback: widget.playback,
+                      child: ForYouPage(
+                        forYou: widget.forYou!,
+                        library: library,
+                        playback: widget.playback,
+                        catalog: widget.catalog,
+                        onAdd: _addFound,
+                      ),
+                    )
+                  : view.kind == ViewKind.artists && artists != null
+                  ? ArtistsPage(artists: artists, library: library)
+                  : view.kind == ViewKind.artist &&
+                        artists != null &&
+                        view.artist != null
+                  ? NowPlayingScope(
+                      playback: widget.playback,
+                      child: ArtistPage(
+                        artistKey: view.artist!,
+                        pills: sourceChips,
+                        backButton: !_phone,
+                        artists: artists,
+                        library: library,
+                        playback: widget.playback,
+                        outside: _outside,
+                        songRow:
+                            (
+                              track, {
+                              required number,
+                              required onTap,
+                              popular = false,
+                            }) => _pageRow(
+                              track,
+                              number: number,
+                              onTap: onTap,
+                              popular: popular,
+                              showAlbum: showAlbum,
+                            ),
+                      ),
+                    )
+                  : view.kind == ViewKind.playlists && widget.playlists != null
+                  ? NowPlayingScope(
+                      playback: widget.playback,
+                      child: PlaylistsPage(
+                        playlists: widget.playlists!,
+                        library: library,
+                        playback: widget.playback,
+                      ),
+                    )
+                  : view.isLater || view.kind == ViewKind.playlists
+                  ? _LaterPage(view: view)
+                  : _songList(
+                      colors,
+                      showAlbum: showAlbum,
+                      playColumns: playColumns,
+                      listWidth: listWidth,
+                    ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -2455,6 +2509,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       'Versions of ${library.versionsRow?.title ?? 'a song'}',
     ViewKind.forYou => 'For you',
     ViewKind.settings => 'Settings',
+    ViewKind.stacks => 'Stacks',
     ViewKind.vkList => switch ((view.album, widget.playlists)) {
       (final ref?, final playlists?) when isPlaylistRef(ref) =>
         playlists.titleOf(ref),
@@ -2598,6 +2653,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   (remover?.leaving.contains(track.id) ?? false),
               flashing: remover?.flashing == track.id,
               child: _SongRow(
+                phone: _phone,
                 number: index + 1,
                 dragHandle: handle,
                 track: track,
@@ -2913,6 +2969,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           leaving: remover?.leaving.contains(track.id) ?? false,
           flashing: remover?.flashing == track.id,
           child: _SongRow(
+            phone: _phone,
             number: number,
             track: track,
             periodPlays: filters?.periodPlays(track.id),
@@ -2989,6 +3046,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final copy = part.libraryCopyOf(track.id);
     final filters = library.filters;
     return _SongRow(
+      phone: _phone,
       key: ValueKey('found-${track.id}'),
       number: index + 1,
       track: track,
@@ -4312,6 +4370,7 @@ class _LaterPage extends StatelessWidget {
 
 class _SongRow extends StatelessWidget {
   const _SongRow({
+    this.phone = false,
     super.key,
     required this.number,
     this.dragHandle,
@@ -4350,6 +4409,10 @@ class _SongRow extends StatelessWidget {
   /// What sits in the heart's slot instead of the heart: the + of a found
   /// song (plan 06, C3).
   final Widget? action;
+
+  /// The phone's row (plan 14 C2): tighter, no heart, and a menu button at
+  /// the end, since a finger has no right click.
+  final bool phone;
 
   /// The mark instead of the stored-audio one: a found song's globe, or
   /// the cloud once it is added.
@@ -4556,8 +4619,8 @@ class _SongRow extends StatelessWidget {
                   opacity: unplayable ? 0.5 : 1,
                   child: Padding(
                     padding: EdgeInsets.only(
-                      left: dragHandle == null ? 14 : 0,
-                      right: 14,
+                      left: dragHandle == null ? (phone ? 8 : 14) : 0,
+                      right: phone ? 0 : 14,
                     ),
                     child: Row(
                       children: [
@@ -4689,24 +4752,26 @@ class _SongRow extends StatelessWidget {
                           ),
                         ] else if (!tagsUnderTitle)
                           ...tags(compact: true),
-                        const SizedBox(width: _heartGap),
-                        SizedBox(
-                          width: _heartWidth,
-                          child: action != null
-                              ? OverflowBox(
-                                  maxWidth: 34,
-                                  maxHeight: 34,
-                                  child: action,
-                                )
-                              : onFavorite == null
-                              ? null
-                              : RowHeart(
-                                  key: ValueKey('heart-${track.id}'),
-                                  favorite: favorite,
-                                  onPressed: onFavorite!,
-                                ),
-                        ),
-                        const SizedBox(width: 14),
+                        if (!phone || action != null) ...[
+                          const SizedBox(width: _heartGap),
+                          SizedBox(
+                            width: _heartWidth,
+                            child: action != null
+                                ? OverflowBox(
+                                    maxWidth: 34,
+                                    maxHeight: 34,
+                                    child: action,
+                                  )
+                                : onFavorite == null
+                                ? null
+                                : RowHeart(
+                                    key: ValueKey('heart-${track.id}'),
+                                    favorite: favorite,
+                                    onPressed: onFavorite!,
+                                  ),
+                          ),
+                        ],
+                        SizedBox(width: phone ? 8 : 14),
                         if (mark != null)
                           SizedBox(width: 18, child: mark)
                         else
@@ -4754,6 +4819,23 @@ class _SongRow extends StatelessWidget {
                             style: TextStyle(fontSize: 13, color: colors.dim2),
                           ),
                         ),
+                        if (phone)
+                          Builder(
+                            builder: (button) => IconButton(
+                              key: ValueKey('row-more-${track.id}'),
+                              tooltip: 'More for ${track.title}',
+                              onPressed: () {
+                                final box =
+                                    button.findRenderObject() as RenderBox;
+                                onMenu(
+                                  box.localToGlobal(
+                                    box.size.bottomRight(Offset.zero),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.more_vert, size: 20),
+                            ),
+                          ),
                       ],
                     ),
                   ),
