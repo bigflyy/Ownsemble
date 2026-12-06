@@ -41,6 +41,7 @@ import 'platform/app_tray.dart';
 import 'platform/auto_start.dart';
 import 'platform/end_process.dart';
 import 'platform/free_space.dart';
+import 'platform/media_session.dart';
 import 'platform/platform_features.dart';
 import 'platform/device_names.dart';
 import 'platform/work_rates.dart';
@@ -1255,6 +1256,7 @@ Future<void> main(List<String> args) async {
         fitter: fitter,
         hearer: hearer,
         hearThreads: settings.hearThreads,
+        mediaSession: features.mediaSession,
       ),
     );
   });
@@ -1316,6 +1318,7 @@ Future<void> _afterFirstFrame({
   required LyricsFitter fitter,
   required LyricsHearer hearer,
   required int hearThreads,
+  required bool mediaSession,
 }) async {
   final firstFrameAt = DateTime.now();
   if (options.metricsFile != null) {
@@ -1330,6 +1333,35 @@ Future<void> _afterFirstFrame({
   }
 
   await player.init(volume: playback.volume, mute: playback.mutedByUser);
+  // Android (plan 14 C3): the song on the lock screen and in the
+  // notification, playing on with the screen off, pausing for calls.
+  if (mediaSession) {
+    PhoneMediaSession(
+      port: ChannelMediaPort(),
+      player: SessionPlayer(
+        current: () => player.current,
+        soundWanted: () => player.soundWanted,
+        loading: () => player.loading,
+        position: () => player.position,
+        duration: () => player.duration,
+        // A song restored from the last run (or whose start failed) starts
+        // at its place; any other resumes, or lets a starting song go.
+        play: () => player.resumeAt != null && !player.loading
+            ? playback.playOrPause()
+            : player.setPaused(false),
+        pause: () => player.setPaused(true),
+        next: () async => playback.next(),
+        previous: () async => playback.previous(),
+        seek: playback.seek,
+      ),
+      playing: player.playing,
+      changed: playback,
+      moments: [player.currentStream, player.timings],
+      positions: player.positions,
+      storedCover: covers.checkedPath,
+      fetchCover: (url, done) => covers.fetch(url, done),
+    );
+  }
   // The library syncs itself on every start, in the background. A login
   // whose first sync never ended (the app closed during it) is still a new
   // account: it shows as one and syncs first.

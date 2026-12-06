@@ -51,6 +51,13 @@ void main() {
       expect(PlatformFeatures.of(AppPlatform.other).phoneLayout, isFalse);
     });
 
+    test('the media session (lock screen, screen off) on Android only', () {
+      // Plan 14 C3: Windows has no ownsemble/media channel.
+      expect(PlatformFeatures.of(AppPlatform.android).mediaSession, isTrue);
+      expect(PlatformFeatures.of(AppPlatform.windows).mediaSession, isFalse);
+      expect(PlatformFeatures.of(AppPlatform.other).mediaSession, isFalse);
+    });
+
     test('the tests run on Windows, so current is Windows', () {
       expect(PlatformFeatures.current.platform, AppPlatform.windows);
     });

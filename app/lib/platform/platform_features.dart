@@ -44,6 +44,7 @@ class PlatformFeatures {
     required this.backup,
     required this.openFolders,
     required this.phoneLayout,
+    this.mediaSession = false,
   });
 
   /// What [platform] offers.
@@ -72,6 +73,7 @@ class PlatformFeatures {
       backup: false,
       openFolders: false,
       phoneLayout: true,
+      mediaSession: true,
     ),
     AppPlatform.other => const PlatformFeatures(
       platform: AppPlatform.other,
@@ -122,6 +124,12 @@ class PlatformFeatures {
   /// opening into the full player, the system Back button. Otherwise the
   /// desktop's sidebar and player bar or panel.
   final bool phoneLayout;
+
+  /// The media session (plan 14 C3, lib/platform/media_session.dart): the
+  /// song on the lock screen and in the notification, with its buttons, a
+  /// foreground service that keeps it playing with the screen off, and
+  /// pausing for calls and other apps.
+  final bool mediaSession;
 }
 
 /// The channel to the Android side of the app (MainActivity.kt).

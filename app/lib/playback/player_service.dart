@@ -246,6 +246,11 @@ class PlayerService {
   /// Whether a play request for [current] is on its way to sound; a seek
   /// now moves where it starts ([position] shows it).
   bool get loading => _loading;
+
+  /// Whether the song plays or is about to: while it starts, unless a pause
+  /// holds it paused through the start (B24). The lock screen's Play/Pause
+  /// (lib/platform/media_session.dart) reads it.
+  bool get soundWanted => _loading ? !_holdPaused : playing.value;
   Stream<Track?> get currentStream => _currentController.stream;
 
   /// Where a restored song goes on from; null once it sounds, and for every
@@ -814,6 +819,23 @@ class PlayerService {
       return;
     }
     await _mpv.setProperty('pause', playing.value ? 'yes' : 'no');
+  }
+
+  /// Pauses ([pause]) or resumes, whatever the song's state is now: a
+  /// lock-screen button or a call asks for a state, and a toggle would
+  /// read mpv's late report. While the song starts, a pause holds it paused
+  /// through the start (B24) and a resume lets it go.
+  Future<void> setPaused(bool pause) async {
+    if (_current == null) return;
+    if (_loading) {
+      _holdPaused = pause;
+      if (pause || _fileAsked) {
+        await _mpv.setProperty('pause', pause ? 'yes' : 'no');
+      }
+      _checkHeldStart?.call();
+      return;
+    }
+    await _mpv.setProperty('pause', pause ? 'yes' : 'no');
   }
 
   /// Every position mpv reports while a song plays.

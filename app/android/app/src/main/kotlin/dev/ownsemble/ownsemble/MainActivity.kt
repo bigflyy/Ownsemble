@@ -1,10 +1,12 @@
 package dev.ownsemble.ownsemble
 
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.security.KeyStore
 import javax.crypto.AEADBadTagException
@@ -13,10 +15,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/// The app's one activity. The channel "ownsemble/android" answers what the
-/// Dart side cannot do by itself (lib/platform/platform_features.dart,
-/// lib/vk/sealed_session_folder.dart); "ownsemble/vk_login" is the login
-/// page (VkLoginWindow.kt).
+/// The app's one activity. "ownsemble/vk_login" is the login page
+/// (VkLoginWindow.kt); the engine and its other channels are the app's
+/// (AppEngine and MediaBridge in MediaBridge.kt, AndroidChannel below).
 class MainActivity : FlutterActivity() {
     private var loginWindow: VkLoginWindow? = null
 
@@ -32,6 +33,12 @@ class MainActivity : FlutterActivity() {
         if (!debuggable) return null
         return intent?.getStringArrayListExtra("dart_entrypoint_args")
     }
+
+    /// The engine is the app's, not this activity's (AppEngine in
+    /// MediaBridge.kt): it outlives the activity, so a song plays on after
+    /// the app is swiped away from Recents, and a new activity shows the
+    /// running app again.
+    override fun provideFlutterEngine(context: Context): FlutterEngine = AppEngine.get(context)
 
     /// Back with no place left in the app (lib/ui/library_screen_phone.dart
     /// lets SystemNavigator.pop through) puts the app away, as Android does
@@ -52,11 +59,21 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         loginWindow = VkLoginWindow(this, flutterEngine.dartExecutor.binaryMessenger)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ownsemble/android")
+    }
+}
+
+/// The channel "ownsemble/android": what the Dart side cannot do by itself
+/// (lib/platform/platform_features.dart, lib/vk/sealed_session_folder.dart).
+/// Bound to the engine with the app's context, not an activity's: the
+/// engine outlives the activity (AppEngine), and a sync after a swipe-away
+/// may still seal a session.
+object AndroidChannel {
+    fun attach(context: Context, messenger: BinaryMessenger) {
+        MethodChannel(messenger, "ownsemble/android")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     // The app's own files folder: the data folder lives in it.
-                    "filesDir" -> result.success(filesDir.absolutePath)
+                    "filesDir" -> result.success(context.filesDir.absolutePath)
                     "seal", "open" -> {
                         val bytes = call.arguments as? ByteArray
                         if (bytes == null) {

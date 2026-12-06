@@ -1,6 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- VK, lyrics and covers come over the network. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Playing with the screen off (plan 14 C3, MediaBridge.kt): the
+         playback service runs in the foreground while a song plays; the
+         CPU and Wi-Fi stay awake for the stream meanwhile. Media session
+         notifications need no POST_NOTIFICATIONS. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <!-- allowBackup off: Android's own cloud backup would copy the library
          and the cache, and a kept session cannot be read on another phone. -->
     <application
@@ -30,6 +37,16 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- The media session: lock screen, notification, headphones and
+             watches find it through this action (MediaBridge.kt). -->
+        <service
+            android:name=".PlaybackService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService"/>
+            </intent-filter>
+        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

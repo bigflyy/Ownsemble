@@ -47,3 +47,9 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // The media session, its notification and the foreground service
+    // (plan 14 C3, MediaBridge.kt).
+    implementation("androidx.media3:media3-session:1.11.1")
+}
