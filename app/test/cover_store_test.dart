@@ -220,4 +220,29 @@ void main() {
     expect(await early, path);
     expect(images.requested, hasLength(1));
   });
+
+  test('a cover file left empty is forgotten and downloaded again', () async {
+    // Plan 14 C3: the emulator, stopped hard, kept a renamed cover file
+    // with none of its bytes; the lock screen could not show it.
+    final url = images.url('cut');
+    final path = await fetch(covers, url);
+    File(path!).writeAsBytesSync(const []);
+    final restarted = CoverStore(dataDir: dir.path);
+    addTearDown(restarted.close);
+    await restarted.load();
+    expect(restarted.storedPath(url), path, reason: 'the list is not checked');
+
+    expect(restarted.checkedPath(url), isNull);
+    expect(File(path).existsSync(), isFalse);
+    expect(restarted.storedPath(url), isNull);
+
+    expect(await fetch(restarted, url), path);
+    expect(File(path).readAsBytesSync(), jpeg);
+    expect(restarted.checkedPath(url), path);
+  });
+
+  test('a checked lookup of a cover not stored is null', () {
+    expect(covers.checkedPath(images.url('none')), isNull);
+    expect(covers.checkedPath('not a link'), isNull);
+  });
 }

@@ -107,6 +107,25 @@ class CoverStore {
     return key != null && _stored.contains(key) ? _pathOf(key) : null;
   }
 
+  /// [storedPath], once the file is checked to have bytes: a file a hard
+  /// power-off left empty (renamed into place before its bytes reached the
+  /// disk) is deleted and forgotten, so the next [fetch] downloads it again.
+  /// Touches the disk, so it is for one cover at a time (the lock screen's),
+  /// never for list rows.
+  String? checkedPath(String url) {
+    final path = storedPath(url);
+    if (path == null) return null;
+    final file = File(path);
+    try {
+      if (file.lengthSync() > 0) return path;
+      file.deleteSync();
+    } on FileSystemException {
+      // Gone or unreadable: not a cover either.
+    }
+    _stored.remove(coverKey(url));
+    return null;
+  }
+
   /// Whether asking for [url] now would be pointless: it failed recently or
   /// the network is down.
   bool isUnavailable(String url) {
@@ -166,7 +185,9 @@ class CoverStore {
       if (bytes != null) {
         final target = File(_pathOf(job.key));
         final partial = File('${target.path}.part');
-        await partial.writeAsBytes(bytes);
+        // Flushed before the rename, or a power-off can leave the renamed
+        // file empty.
+        await partial.writeAsBytes(bytes, flush: true);
         await partial.rename(target.path);
         _stored.add(job.key);
         path = target.path;
