@@ -1425,9 +1425,21 @@ Future<void> _afterFirstFrame({
     ).run(parts: options.benchParts);
     File(options.benchFile!)
         .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(result));
+    final hook = benchResultHook;
+    if (hook != null) {
+      hook(result);
+      return;
+    }
     exit(0);
   }
 }
+
+/// For a check on a phone (integration_test/android_speed_test.dart): gets
+/// the benchmark result, and the app stays open instead of exiting after
+/// writing it, so the test can report it. A profile build has no run-as to
+/// pull the file and an exit ends the test without a result.
+@visibleForTesting
+void Function(Map<String, Object?> result)? benchResultHook;
 
 /// Runs [StoredCheck] until it has judged every saved song once: removes
 /// saved files that are not the song's own file (see stored_check.dart).
