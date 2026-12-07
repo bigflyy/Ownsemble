@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../devices/change_log.dart';
 import '../lyrics/fitted_lines.dart' show StoredFit;
 import '../lyrics/heard_lyrics.dart';
 import '../lyrics/lyrics.dart';
@@ -24,6 +25,9 @@ import 'track.dart';
 export 'library_records.dart';
 export 'library_schema.dart'
     show NewerLibraryException, resolveAudioPath, sourceColorCount;
+export '../devices/change_log.dart' show DeviceIdentity, RecordingStart;
+
+part 'library_store_devices.dart';
 
 /// A song to add or update, before it has a library id.
 class NewTrack {
@@ -152,10 +156,15 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
 
   final Database _db;
 
+  /// The change log of "Your devices" (plan 15): the write paths of synced
+  /// items record their edits here while sync is on.
+  late final changes = ChangeLog(_db);
+
   static int _now() => DateTime.now().millisecondsSinceEpoch;
 
-  /// Runs [body] in one transaction.
+  /// Runs [body] in one transaction, or inside the one already open.
   T _transaction<T>(T Function() body) {
+    if (!_db.autocommit) return body();
     _db.execute('BEGIN');
     try {
       final result = body();

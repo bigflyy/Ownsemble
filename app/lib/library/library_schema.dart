@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// Schema version this build reads and writes (`PRAGMA user_version`).
 ///
 /// 0 is the speed-gate build's single `tracks` table (or an empty file).
-const librarySchemaVersion = 28;
+const librarySchemaVersion = 29;
 
 /// How many colors sources can have; the theme has one per slot, from 1.
 const sourceColorCount = 6;
@@ -68,6 +68,7 @@ void migrateLibrary(Database db, {String? dataDir}) {
     if (version < 26) _addWordTimes(db);
     if (version < 27) _addFitPlacedRows(db);
     if (version < 28) _addReadableFiles(db);
+    if (version < 29) _addChangeLog(db);
     db.execute('PRAGMA user_version = $librarySchemaVersion');
     db.execute('COMMIT');
   } catch (_) {
@@ -689,3 +690,81 @@ void _addReadableFiles(Database db) {
     )
   ''');
 }
+
+/// Version 29 (plan 15, B1): the change log of "Your devices"
+/// (docs/SYNC-PROTOCOL.md). Guarded, like the steps above, so it can run
+/// again on a library that has it.
+///
+/// - `sync_changes`: every change this library holds, its own and other
+///   devices', as the exact text it travels as (`change`), with the fields
+///   merging looks up: the item (`kind`, `key`) and its stamp (`hlc_ms`,
+///   `hlc_n`). A change is never rewritten.
+/// - `sync_self`: one row while sync is on: the device id the library
+///   records under, its last sequence number (raised in the same
+///   transaction as the change, so a crash leaves no gap and no number is
+///   used twice), the hybrid clock and the server's clock offset.
+/// - `sync_have`: per device, the highest sequence number held with none
+///   missing below it.
+/// - `sync_id` on plays, Stacks and Stack entries: the item's id across
+///   devices (from its content for rows made before Turn on, else UUIDv7).
+/// - `tracks.elsewhere`: 1 on a row made for a song only another device
+///   holds (the `song` kind), kept hidden like a removed, gone song so it
+///   shows in History by name; its source is the hidden one
+///   [elsewhereAccount] names.
+///
+/// Rows made before this step get their `sync_id` at Turn on.
+void _addChangeLog(Database db) {
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS sync_changes (
+      device TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      key TEXT NOT NULL,
+      hlc_ms INTEGER NOT NULL,
+      hlc_n INTEGER NOT NULL,
+      change TEXT NOT NULL,
+      PRIMARY KEY (device, seq)
+    )
+  ''');
+  db.execute(
+    'CREATE INDEX IF NOT EXISTS sync_changes_by_item '
+    'ON sync_changes (kind, key, hlc_ms, hlc_n)',
+  );
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS sync_self (
+      only INTEGER PRIMARY KEY CHECK (only = 1),
+      device TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      hlc_ms INTEGER NOT NULL,
+      hlc_n INTEGER NOT NULL,
+      offset_ms INTEGER NOT NULL DEFAULT 0
+    )
+  ''');
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS sync_have (
+      device TEXT PRIMARY KEY,
+      seq INTEGER NOT NULL
+    )
+  ''');
+  for (final table in ['history', 'stacks', 'stack_entries']) {
+    final columns = db.select('PRAGMA table_info($table)');
+    if (!columns.any((column) => column['name'] == 'sync_id')) {
+      db.execute('ALTER TABLE $table ADD COLUMN sync_id TEXT');
+    }
+    db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS ${table}_by_sync_id '
+      'ON $table (sync_id) WHERE sync_id IS NOT NULL',
+    );
+  }
+  final trackColumns = db.select('PRAGMA table_info(tracks)');
+  if (!trackColumns.any((column) => column['name'] == 'elsewhere')) {
+    db.execute(
+      'ALTER TABLE tracks ADD COLUMN elsewhere INTEGER NOT NULL DEFAULT 0',
+    );
+  }
+}
+
+/// The `account` of the hidden source that holds songs only another device
+/// has (`tracks.elsewhere`). VK account ids are digits, so no real account
+/// is ever this; a source with an account is never claimed by a new one.
+const elsewhereAccount = '#elsewhere';
