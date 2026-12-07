@@ -124,6 +124,10 @@ class FakePlayer implements PlayerService {
 class FakePlays implements PlayLog {
   final rows = <HistoryEntry>[];
 
+  /// Writes that were not the player's checkpoint: these travel to the
+  /// user's other devices (plan 15).
+  var finalWrites = 0;
+
   /// The songs played, oldest first.
   List<int> get trackIds => [for (final row in rows) row.trackId];
 
@@ -147,7 +151,13 @@ class FakePlays implements PlayLog {
   }
 
   @override
-  void updatePlay(int playId, {required int listenedMs, PlayEnd? ended}) {
+  void updatePlay(
+    int playId, {
+    required int listenedMs,
+    PlayEnd? ended,
+    bool checkpoint = false,
+  }) {
+    if (!checkpoint) finalWrites++;
     final index = rows.indexWhere((row) => row.id == playId);
     final row = rows[index];
     rows[index] = HistoryEntry(
@@ -361,6 +371,30 @@ void main() {
       expect(plays.rows.first.listenedMs, 15000);
       expect(plays.rows.first.ended, PlayEnd.skipped);
       expect(plays.rows[1].started, PlayStart.next);
+    });
+
+    test('the write every few seconds is a checkpoint; a pause is not', () {
+      fakeAsync((time) {
+        final log = FakePlays();
+        final fake = FakePlayer();
+        final controller = PlaybackController(
+          player: fake,
+          plays: log,
+          clockMs: () => nowMs,
+        );
+        controller.playFrom(songs(3), 0);
+        time.flushMicrotasks();
+        final before = log.finalWrites;
+        nowMs += 5000;
+        time.elapse(PlaybackController.saveEvery);
+        expect(log.rows.first.listenedMs, 5000);
+        expect(log.finalWrites, before, reason: 'a checkpoint');
+        nowMs += 1000;
+        fake.playing.value = false;
+        expect(log.rows.first.listenedMs, 6000);
+        expect(log.finalWrites, before + 1);
+        controller.dispose();
+      });
     });
 
     test('a pause writes the heard time at once', () async {

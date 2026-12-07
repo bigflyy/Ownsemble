@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../devices/sync_ids.dart';
 import '../library/day_range.dart';
 import '../library/listening_stats.dart';
 import '../library/play_period.dart';
@@ -32,9 +33,13 @@ class SavedView {
     required this.period,
     this.sort = SongSort.library,
     this.descending = true,
+    this.createdMs = 0,
   });
 
-  final int id;
+  /// The view's id on every device (plan 15): a UUIDv7, or for a view saved
+  /// before views had text ids, the id from its content
+  /// ([savedViewSyncId]).
+  final String id;
   final String name;
   final SongFilter filter;
 
@@ -44,6 +49,10 @@ class SavedView {
   final SongSort sort;
   final bool descending;
 
+  /// When it was saved, Unix milliseconds; views list in this order. A view
+  /// saved before this was kept has its place in the list instead.
+  final int createdMs;
+
   SavedView renamed(String name) => SavedView(
     id: id,
     name: name,
@@ -51,28 +60,35 @@ class SavedView {
     period: period,
     sort: sort,
     descending: descending,
+    createdMs: createdMs,
   );
 
-  Object toJson() => {
+  Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
     'filter': filter.toJson(),
     'period': period.toJson(),
     'sort': sort.name,
     'desc': descending,
+    'createdMs': createdMs,
   };
 
-  static SavedView? fromJson(Object? json) {
-    if (json is! Map || json['id'] is! int || json['name'] is! String) {
+  /// Reads a kept view; [index] is its place in the kept list, the
+  /// creation time of a view kept without one.
+  static SavedView? fromJson(Object? json, {int index = 0}) {
+    if (json is! Map<String, Object?> ||
+        (json['id'] is! int && json['id'] is! String) ||
+        json['name'] is! String) {
       return null;
     }
     return SavedView(
-      id: json['id'] as int,
+      id: savedViewSyncId(json),
       name: json['name'] as String,
       filter: SongFilter.fromJson(json['filter']),
       period: PlayPeriod.fromJson(json['period']) ?? const PlayPeriod.all(),
       sort: SongSort.values.asNameMap()[json['sort']] ?? SongSort.library,
       descending: json['desc'] != false,
+      createdMs: json['createdMs'] as int? ?? index,
     );
   }
 }
@@ -90,6 +106,7 @@ class SongFilters extends ChangeNotifier {
     this._source, {
     String? Function(String key)? readSetting,
     this._writeSetting,
+    this._writeView,
     DateTime Function()? clock,
     bool Function(Track track)? isOffline,
     bool Function(Track track)? isFavorite,
@@ -108,6 +125,13 @@ class SongFilters extends ChangeNotifier {
 
   final PlayStatsSource _source;
   final void Function(String key, String? value)? _writeSetting;
+
+  /// Keeps the views ([viewsSetting]'s JSON) after view [id] was saved,
+  /// renamed or deleted ([view] null), so the library can record the change
+  /// for the other devices (LibraryStore.saveViews). Without it the views
+  /// go to [_writeSetting].
+  final void Function(String viewsJson, String id, Map<String, Object?>? view)?
+  _writeView;
   final DateTime Function() _clock;
 
   /// Whether a song plays without the network (downloaded or cached).
@@ -122,7 +146,7 @@ class SongFilters extends ChangeNotifier {
   RankOrder _statsOrder = RankOrder.plays;
   bool _descending = true;
   List<SavedView> _views = const [];
-  int? _viewId;
+  String? _viewId;
 
   Map<int, SongPlays>? _allTime;
   Map<int, SongPlays> _inPeriod = const {};
@@ -376,8 +400,9 @@ class SongFilters extends ChangeNotifier {
   String suggestedName() => autoViewName(_filter, _period, now);
 
   /// Saves what is shown as a view named [name]; returns its id.
-  int saveView(String name) {
-    final id = _views.fold(0, (top, v) => v.id > top ? v.id : top) + 1;
+  String saveView(String name) {
+    final createdMs = now.millisecondsSinceEpoch;
+    final id = uuidV7(ms: createdMs);
     final saved = SavedView(
       id: id,
       name: name.trim().isEmpty ? suggestedName() : name.trim(),
@@ -385,34 +410,35 @@ class SongFilters extends ChangeNotifier {
       period: _period.fixedAt(now),
       sort: _sort,
       descending: _descending,
+      createdMs: createdMs,
     );
     _views = [..._views, saved];
     _period = saved.period;
     _viewId = id;
-    _writeViews();
+    _writeViews(id);
     _changed();
     return id;
   }
 
-  void renameView(int id, String name) {
+  void renameView(String id, String name) {
     if (name.trim().isEmpty) return;
     _views = [for (final v in _views) v.id == id ? v.renamed(name.trim()) : v];
-    _writeViews();
+    _writeViews(id);
     notifyListeners();
   }
 
-  void deleteView(int id) {
+  void deleteView(String id) {
     _views = [
       for (final v in _views)
         if (v.id != id) v,
     ];
     if (_viewId == id) _viewId = null;
-    _writeViews();
+    _writeViews(id);
     _changed();
   }
 
   /// Shows saved view [id]: its chips, period and sort.
-  void openView(int id) {
+  void openView(String id) {
     final saved = _views.where((v) => v.id == id).firstOrNull;
     if (saved == null) return;
     _filter = saved.filter;
@@ -484,24 +510,49 @@ class SongFilters extends ChangeNotifier {
       _descending = json['desc'] != false;
       _statsOrder =
           RankOrder.values.asNameMap()[json['statsOrder']] ?? RankOrder.plays;
-      final id = json['view'];
-      _viewId = _views.any((v) => v.id == id) ? id as int : null;
+      // A view kept before views had text ids is named by its place.
+      final id = switch (json['view']) {
+        final int old => _oldViewIds[old],
+        final String id => id,
+        _ => null,
+      };
+      _viewId = _views.any((v) => v.id == id) ? id : null;
     } on FormatException {
       return;
     }
   }
 
-  void _writeViews() => _writeSetting?.call(
-    viewsSetting,
-    jsonEncode([for (final v in _views) v.toJson()]),
-  );
+  /// Keeps the views after view [id] changed.
+  void _writeViews(String id) {
+    final json = jsonEncode([for (final v in _views) v.toJson()]);
+    final writeView = _writeView;
+    if (writeView == null) {
+      _writeSetting?.call(viewsSetting, json);
+      return;
+    }
+    writeView(json, id, _views.where((v) => v.id == id).firstOrNull?.toJson());
+  }
 
-  static List<SavedView> _readViews(String? text) {
+  /// The text ids of views kept with int ids, by their old id.
+  final _oldViewIds = <int, String>{};
+
+  List<SavedView> _readViews(String? text) {
     if (text == null) return const [];
     try {
       final json = jsonDecode(text);
       if (json is! List) return const [];
-      return [for (final item in json) ?SavedView.fromJson(item)];
+      final views = <SavedView>[];
+      for (final (index, item) in json.indexed) {
+        final view = SavedView.fromJson(item, index: index);
+        if (view == null) continue;
+        if ((item as Map)['id'] case final int old) _oldViewIds[old] = view.id;
+        views.add(view);
+      }
+      return views..sort(
+        (a, b) => a.createdMs != b.createdMs
+            ? a.createdMs.compareTo(b.createdMs)
+            : a.id.compareTo(b.id),
+      );
     } on FormatException {
       return const [];
     }

@@ -202,7 +202,7 @@ class PlaybackController extends ChangeNotifier {
       _startHearing();
       _saveTimer ??= Timer.periodic(saveEvery, (_) {
         saveSession();
-        _writePlay();
+        _writePlay(checkpoint: true);
       });
     } else {
       _saveTimer?.cancel();
@@ -591,13 +591,19 @@ class PlaybackController extends ChangeNotifier {
     _soundSinceMs = null;
   }
 
-  /// Writes the open play's heard time, and [ended] when it ends.
-  void _writePlay({PlayEnd? ended}) {
+  /// Writes the open play's heard time, and [ended] when it ends;
+  /// [checkpoint] for the write every few seconds while it plays.
+  void _writePlay({PlayEnd? ended, bool checkpoint = false}) {
     final open = _open;
     if (open == null) return;
     final since = _soundSinceMs;
     final heard = _heardMs + (since == null ? 0 : _clockMs() - since);
-    plays?.updatePlay(open.id, listenedMs: heard, ended: ended);
+    plays?.updatePlay(
+      open.id,
+      listenedMs: heard,
+      ended: ended,
+      checkpoint: checkpoint,
+    );
   }
 
   void _endPlay(PlayEnd how) {

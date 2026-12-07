@@ -5,6 +5,9 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../devices/change_log.dart';
+import '../devices/hybrid_clock.dart';
+import '../devices/sync_change.dart';
+import '../devices/sync_ids.dart';
 import '../lyrics/fitted_lines.dart' show StoredFit;
 import '../lyrics/heard_lyrics.dart';
 import '../lyrics/lyrics.dart';
@@ -768,6 +771,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
           // the upgrade to version 15 fills the artists in this way (R1).
           if (credits.write(id, track.artists)) creditsChanged = true;
         }
+        _recordRenames(changedIds);
         return UpsertResult(ids, changedIds, creditsChanged: creditsChanged);
       });
     } finally {
@@ -960,20 +964,25 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
 
   /// Keeps [source] as the lyrics to show for the song [ref]; null goes
   /// back to the automatic pick.
-  void saveLyricsPick(String ref, String? source) {
-    if (source == null) {
-      _db.execute('DELETE FROM lyrics_picks WHERE ref = ?', [ref]);
-      return;
-    }
-    _db.execute(
-      '''
+  void saveLyricsPick(String ref, String? source) => _recorded(
+    ChangeKind.lyricsPick,
+    _Recording.uploadKey(ref),
+    () => _pickValue(ref),
+    () {
+      if (source == null) {
+        _db.execute('DELETE FROM lyrics_picks WHERE ref = ?', [ref]);
+        return;
+      }
+      _db.execute(
+        '''
       INSERT INTO lyrics_picks (ref, source, picked_at_ms) VALUES (?, ?, ?)
       ON CONFLICT (ref) DO UPDATE SET
         source = excluded.source, picked_at_ms = excluded.picked_at_ms
     ''',
-      [ref, source, _now()],
-    );
-  }
+        [ref, source, _now()],
+      );
+    },
+  );
 
   /// How far the user moved [source]'s timed lines for the song [ref]
   /// (plan 10, F1), milliseconds; > 0 is later, 0 when never moved.
@@ -986,24 +995,29 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       0;
 
   /// Keeps [offsetMs] for [source]'s lines of the song [ref]; 0 forgets it.
-  void saveLyricsOffset(String ref, String source, int offsetMs) {
-    if (offsetMs == 0) {
-      _db.execute('DELETE FROM lyrics_offsets WHERE ref = ? AND source = ?', [
-        ref,
-        source,
-      ]);
-      return;
-    }
-    _db.execute(
-      '''
+  void saveLyricsOffset(String ref, String source, int offsetMs) => _recorded(
+    ChangeKind.lyricsOffset,
+    '${_Recording.uploadKey(ref)}/$source',
+    () => _offsetValue(ref, source),
+    () {
+      if (offsetMs == 0) {
+        _db.execute('DELETE FROM lyrics_offsets WHERE ref = ? AND source = ?', [
+          ref,
+          source,
+        ]);
+        return;
+      }
+      _db.execute(
+        '''
       INSERT INTO lyrics_offsets (ref, source, offset_ms, set_at_ms)
       VALUES (?, ?, ?, ?)
       ON CONFLICT (ref, source) DO UPDATE SET
         offset_ms = excluded.offset_ms, set_at_ms = excluded.set_at_ms
     ''',
-      [ref, source, offsetMs, _now()],
-    );
-  }
+        [ref, source, offsetMs, _now()],
+      );
+    },
+  );
 
   /// [source]'s lines of the song [ref] fitted to its recording (plan 10,
   /// G2), or null when never fitted.
@@ -1031,16 +1045,20 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   }
 
   /// Keeps [fit] for [source]'s lines of the song [ref]; null forgets it.
-  void saveLyricsFit(String ref, String source, StoredFit? fit) {
-    if (fit == null) {
-      _db.execute('DELETE FROM lyrics_fits WHERE ref = ? AND source = ?', [
-        ref,
-        source,
-      ]);
-      return;
-    }
-    _db.execute(
-      '''
+  void saveLyricsFit(String ref, String source, StoredFit? fit) => _recorded(
+    ChangeKind.lyricsFit,
+    '${_Recording.uploadKey(ref)}/$source',
+    () => _fitValue(ref, source),
+    () {
+      if (fit == null) {
+        _db.execute('DELETE FROM lyrics_fits WHERE ref = ? AND source = ?', [
+          ref,
+          source,
+        ]);
+        return;
+      }
+      _db.execute(
+        '''
       INSERT INTO lyrics_fits
         (ref, source, lyrics_hash, audio_bytes, starts, sure_share,
          fitted_at_ms, words, placed)
@@ -1051,19 +1069,20 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
         sure_share = excluded.sure_share, fitted_at_ms = excluded.fitted_at_ms,
         words = excluded.words, placed = excluded.placed
     ''',
-      [
-        ref,
-        source,
-        fit.lyricsHash,
-        fit.audioBytes,
-        fit.startsToJson(),
-        fit.sureShare,
-        fit.fittedAtMs,
-        fit.wordsToJson(),
-        fit.placedToJson(),
-      ],
-    );
-  }
+        [
+          ref,
+          source,
+          fit.lyricsHash,
+          fit.audioBytes,
+          fit.startsToJson(),
+          fit.sureShare,
+          fit.fittedAtMs,
+          fit.wordsToJson(),
+          fit.placedToJson(),
+        ],
+      );
+    },
+  );
 
   /// The newest save of the user's edit of the upload [ref]'s lyrics
   /// (plan 10, I2g), or null for none (or a row that cannot be read).
@@ -1115,19 +1134,27 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
         'ORDER BY seq DESC LIMIT ?)',
         [ref, ref, lyricsEditsKept],
       );
+      _recordEdit(ref);
     });
   }
 
+  /// Takes back the newest save: the one before shows, on every device (a
+  /// new edit); the undo steps themselves stay on this device.
   @override
-  void undoEdit(String ref) => _db.execute(
-    'DELETE FROM lyrics_edits WHERE ref = ? AND seq = '
-    '(SELECT MAX(seq) FROM lyrics_edits WHERE ref = ?)',
-    [ref, ref],
-  );
+  void undoEdit(String ref) => _transaction(() {
+    _db.execute(
+      'DELETE FROM lyrics_edits WHERE ref = ? AND seq = '
+      '(SELECT MAX(seq) FROM lyrics_edits WHERE ref = ?)',
+      [ref, ref],
+    );
+    if (_db.updatedRows > 0) _recordEdit(ref);
+  });
 
   @override
-  void forgetEdit(String ref) =>
-      _db.execute('DELETE FROM lyrics_edits WHERE ref = ?', [ref]);
+  void forgetEdit(String ref) => _transaction(() {
+    _db.execute('DELETE FROM lyrics_edits WHERE ref = ?', [ref]);
+    if (_db.updatedRows > 0) _recordEdit(ref);
+  });
 
   /// What "Hear the words" heard in the recording [ref] (plan 10, I2e), or
   /// null when it was never heard (or the row cannot be read).
@@ -1163,14 +1190,18 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   }
 
   /// Keeps [heard] for the recording [ref]; null forgets it.
-  void saveHeardLyrics(String ref, HeardLyrics? heard) {
-    if (heard == null) {
-      _db.execute('DELETE FROM heard_lyrics WHERE ref = ?', [ref]);
-      return;
-    }
-    final words = heard.outcome == HeardOutcome.words;
-    _db.execute(
-      '''
+  void saveHeardLyrics(String ref, HeardLyrics? heard) => _recorded(
+    ChangeKind.heard,
+    _Recording.uploadKey(ref),
+    () => _heardValue(ref),
+    () {
+      if (heard == null) {
+        _db.execute('DELETE FROM heard_lyrics WHERE ref = ?', [ref]);
+        return;
+      }
+      final words = heard.outcome == HeardOutcome.words;
+      _db.execute(
+        '''
       INSERT INTO heard_lyrics
         (ref, outcome, body, words, model, language, confidence,
          ru_confidence, rough, word_count, loud_s, audio_bytes, bundles,
@@ -1186,25 +1217,26 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
         heard_at_ms = excluded.heard_at_ms,
         asked_language = excluded.asked_language
     ''',
-      [
-        ref,
-        heard.outcome.name,
-        if (words) heard.lyrics!.linesToJson() else null,
-        if (words) heard.wordsToJson() else null,
-        heard.model?.name,
-        heard.language,
-        heard.confidence,
-        heard.russianConfidence,
-        if (heard.rough) 1 else 0,
-        heard.wordCount,
-        heard.loudSeconds,
-        heard.audioBytes,
-        heard.bundles,
-        heard.heardAtMs,
-        heard.askedLanguage,
-      ],
-    );
-  }
+        [
+          ref,
+          heard.outcome.name,
+          if (words) heard.lyrics!.linesToJson() else null,
+          if (words) heard.wordsToJson() else null,
+          heard.model?.name,
+          heard.language,
+          heard.confidence,
+          heard.russianConfidence,
+          if (heard.rough) 1 else 0,
+          heard.wordCount,
+          heard.loudSeconds,
+          heard.audioBytes,
+          heard.bundles,
+          heard.heardAtMs,
+          heard.askedLanguage,
+        ],
+      );
+    },
+  );
 
   /// The language the user picked for hearing the song [ref] (plan 10
   /// I2j): 'ru' or a Whisper language code; null for Automatic.
@@ -1216,20 +1248,25 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
 
   /// Keeps [language] for hearing the song [ref]; null goes back to
   /// Automatic.
-  void saveHearLanguage(String ref, String? language) {
-    if (language == null) {
-      _db.execute('DELETE FROM hear_languages WHERE ref = ?', [ref]);
-      return;
-    }
-    _db.execute(
-      '''
+  void saveHearLanguage(String ref, String? language) => _recorded(
+    ChangeKind.hearLanguage,
+    _Recording.uploadKey(ref),
+    () => _languageValue(ref),
+    () {
+      if (language == null) {
+        _db.execute('DELETE FROM hear_languages WHERE ref = ?', [ref]);
+        return;
+      }
+      _db.execute(
+        '''
       INSERT INTO hear_languages (ref, language, chosen_at_ms) VALUES (?, ?, ?)
       ON CONFLICT (ref) DO UPDATE SET
         language = excluded.language, chosen_at_ms = excluded.chosen_at_ms
     ''',
-      [ref, language, _now()],
-    );
-  }
+        [ref, language, _now()],
+      );
+    },
+  );
 
   /// The VK album key of each listed song that has one, by the listed row's
   /// id: the row [vkAlbumOf] opens the album through (the song's own row
@@ -1878,13 +1915,15 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   // History.
 
   /// Records a play of [trackId]; returns the History entry id.
-  int addPlay(int trackId, {int? atMs}) {
+  int addPlay(int trackId, {int? atMs}) => _transaction(() {
     _db.execute('INSERT INTO history (track_id, played_at_ms) VALUES (?, ?)', [
       trackId,
       atMs ?? _now(),
     ]);
-    return _db.lastInsertRowId;
-  }
+    final id = _db.lastInsertRowId;
+    _recordPlay(id, fresh: true);
+    return id;
+  });
 
   @override
   int beginPlay(
@@ -1892,21 +1931,38 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     required PlayStart start,
     required bool shuffle,
     int? atMs,
-  }) {
+  }) => _transaction(() {
     _db.execute(
       'INSERT INTO history (track_id, played_at_ms, started, shuffle, '
       'listened_ms) VALUES (?, ?, ?, ?, 0)',
       [trackId, atMs ?? _now(), start.name, shuffle ? 1 : 0],
     );
-    return _db.lastInsertRowId;
-  }
+    final id = _db.lastInsertRowId;
+    _recordPlay(id, fresh: true);
+    return id;
+  });
 
   @override
-  void updatePlay(int playId, {required int listenedMs, PlayEnd? ended}) =>
-      _db.execute(
-        'UPDATE history SET listened_ms = ?, ended = ? WHERE id = ?',
-        [listenedMs, ended?.name, playId],
-      );
+  void updatePlay(
+    int playId, {
+    required int listenedMs,
+    PlayEnd? ended,
+    bool checkpoint = false,
+  }) => _transaction(() {
+    _db.execute('UPDATE history SET listened_ms = ?, ended = ? WHERE id = ?', [
+      listenedMs,
+      ended?.name,
+      playId,
+    ]);
+    if (_db.updatedRows > 0 && !checkpoint) _recordPlay(playId);
+  });
+
+  /// The id play [playId] has on every device; null before Turn on.
+  String? playSyncId(int playId) =>
+      _db.select('SELECT sync_id FROM history WHERE id = ?', [
+            playId,
+          ]).firstOrNull?['sync_id']
+          as String?;
 
   @override
   HistoryEntry? lastPlay() => history(limit: 1).firstOrNull;
@@ -2103,13 +2159,22 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   // Stacks.
 
   /// Creates an empty Stack; returns its id.
-  int createStack(String name, {int? atMs}) {
+  int createStack(String name, {int? atMs}) => _transaction(() {
+    final at = atMs ?? _now();
     _db.execute('INSERT INTO stacks (name, created_at_ms) VALUES (?, ?)', [
       name,
-      atMs ?? _now(),
+      at,
     ]);
-    return _db.lastInsertRowId;
-  }
+    final id = _db.lastInsertRowId;
+    if (changes.recording) {
+      changes.record(ChangeKind.stack, _stackSyncId(id, fresh: true)!, {
+        'name': name,
+        'createdMs': at,
+        'deleted': false,
+      });
+    }
+    return id;
+  });
 
   /// All Stacks in creation order, with their entry counts.
   List<StackInfo> stacks() => [
@@ -2128,18 +2193,30 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
 
   /// Puts [trackId] on top of [stackId], also when it is already on the
   /// Stack (the older entry stays where it is). Returns the entry id.
-  int addToStack(int stackId, int trackId, {int? atMs}) {
+  int addToStack(int stackId, int trackId, {int? atMs}) => _transaction(() {
     _db.execute(
       'INSERT INTO stack_entries (stack_id, track_id, added_at_ms) '
       'VALUES (?, ?, ?)',
       [stackId, trackId, atMs ?? _now()],
     );
-    return _db.lastInsertRowId;
-  }
+    final id = _db.lastInsertRowId;
+    if (changes.recording) {
+      final entry = _entrySync(id, fresh: true)!;
+      changes.record(ChangeKind.stackEntry, entry.id, {
+        'stack': entry.stack,
+        'song': entry.song,
+        'addedMs': entry.addedMs,
+      });
+    }
+    return id;
+  });
 
   /// Removes one entry from a Stack; other entries of the same song stay.
-  void removeStackEntry(int entryId) =>
-      _db.execute('DELETE FROM stack_entries WHERE id = ?', [entryId]);
+  void removeStackEntry(int entryId) => _transaction(() {
+    final entry = changes.recording ? _entrySync(entryId) : null;
+    _db.execute('DELETE FROM stack_entries WHERE id = ?', [entryId]);
+    if (entry != null) changes.record(ChangeKind.stackEntry, entry.id, null);
+  });
 
   /// Entries of [stackId], top (newest) first.
   List<StackEntry> stackEntries(int stackId) => [
@@ -2158,14 +2235,27 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   // Favorites (plan 05).
 
   /// Makes [trackId] a favorite; a song that already is one keeps its date.
-  void addFavorite(int trackId, {int? atMs}) => _db.execute(
-    'INSERT OR IGNORE INTO favorites (track_id, added_at_ms) VALUES (?, ?)',
-    [trackId, atMs ?? _now()],
-  );
+  void addFavorite(int trackId, {int? atMs}) => _transaction(() {
+    final at = atMs ?? _now();
+    _db.execute(
+      'INSERT OR IGNORE INTO favorites (track_id, added_at_ms) VALUES (?, ?)',
+      [trackId, at],
+    );
+    if (_db.updatedRows > 0 && changes.recording) {
+      changes.record(ChangeKind.favorite, _nameSong(trackId)!, {
+        'on': true,
+        'addedMs': at,
+      });
+    }
+  });
 
   /// Makes [trackId] no longer a favorite.
-  void removeFavorite(int trackId) =>
-      _db.execute('DELETE FROM favorites WHERE track_id = ?', [trackId]);
+  void removeFavorite(int trackId) => _transaction(() {
+    _db.execute('DELETE FROM favorites WHERE track_id = ?', [trackId]);
+    if (_db.updatedRows > 0 && changes.recording) {
+      changes.record(ChangeKind.favorite, _nameSong(trackId)!, {'on': false});
+    }
+  });
 
   /// Every favorite, the newest first.
   List<Favorite> favorites() => [
@@ -2194,30 +2284,61 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       ),
   };
 
-  /// Stores [choice], replacing the song's earlier one.
-  void saveVersionChoice(VersionChoice choice) => _db.execute(
-    '''
+  /// Stores [choice], replacing the song's earlier one. Only the user's
+  /// pick travels to the other devices; automatic choices are each device's
+  /// own.
+  void saveVersionChoice(VersionChoice choice) => _transaction(() {
+    _db.execute(
+      '''
     INSERT OR REPLACE INTO song_versions (track_id, state, file_key,
       file_access_key, file_seconds, own_seconds, own_bytes, listed_sec,
       decided_at_ms)
     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
       SELECT 1 FROM tracks WHERE id = ?1)
     ''',
-    [
-      choice.trackId,
-      choice.state.name,
-      choice.fileKey,
-      choice.fileAccessKey,
-      choice.fileSeconds,
-      choice.ownSeconds,
-      choice.ownBytes,
-      choice.listedSec,
-      choice.decidedAtMs,
-    ],
-  );
+      [
+        choice.trackId,
+        choice.state.name,
+        choice.fileKey,
+        choice.fileAccessKey,
+        choice.fileSeconds,
+        choice.ownSeconds,
+        choice.ownBytes,
+        choice.listedSec,
+        choice.decidedAtMs,
+      ],
+    );
+    if (_db.updatedRows > 0 &&
+        choice.state == VersionState.picked &&
+        changes.recording) {
+      changes.record(
+        ChangeKind.songVersion,
+        _nameSong(choice.trackId)!,
+        _versionValue(choice.trackId),
+      );
+    }
+  });
 
   /// Forgets the version chosen for [trackId]: its own file plays again.
-  void removeVersionChoice(int trackId) => _forgetVersion(trackId);
+  /// [byUser]: the user went back to Automatic, which the other devices
+  /// follow when the choice was their pick; otherwise the app forgot it by
+  /// itself (VK changed the file) and each device decides on its own.
+  void removeVersionChoice(
+    int trackId, {
+    bool byUser = false,
+  }) => _transaction(() {
+    final picked =
+        byUser &&
+        changes.recording &&
+        _db.select(
+          "SELECT 1 FROM song_versions WHERE track_id = ? AND state = 'picked'",
+          [trackId],
+        ).isNotEmpty;
+    _forgetVersion(trackId);
+    if (picked) {
+      changes.record(ChangeKind.songVersion, _nameSong(trackId)!, null);
+    }
+  });
 
   /// How long a song's found versions are shown without searching again.
   static const foundVersionsLifetime = Duration(days: 7);

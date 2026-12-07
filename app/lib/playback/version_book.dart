@@ -325,12 +325,14 @@ class VersionBook extends ChangeNotifier {
 
   /// Back to automatic: the next play checks the song's own file again and
   /// suggests a version when it is still another recording.
-  void reset(Track track) => forget(track);
+  /// The user's step, so the other devices follow it (plan 15).
+  void reset(Track track) => forget(track, byUser: true);
 
-  /// Forgets [track]'s choice (also when its chosen file changed on VK).
-  void forget(Track track) {
+  /// Forgets [track]'s choice (also when its chosen file changed on VK);
+  /// [byUser] when the user asked for it.
+  void forget(Track track, {bool byUser = false}) {
     if (_choices.remove(track.id) == null) return;
-    if (persist) _store.removeVersionChoice(track.id);
+    if (persist) _store.removeVersionChoice(track.id, byUser: byUser);
     notifyListeners();
   }
 

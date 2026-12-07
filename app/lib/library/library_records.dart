@@ -113,8 +113,15 @@ abstract interface class PlayLog {
   int beginPlay(int trackId, {required PlayStart start, required bool shuffle});
 
   /// Writes how long play [playId] was heard so far and how it ended (null:
-  /// it goes on).
-  void updatePlay(int playId, {required int listenedMs, PlayEnd? ended});
+  /// it goes on). [checkpoint]: the player's write every few seconds, kept
+  /// so a crash loses little, which is not sent to the user's other devices
+  /// (plan 15); a pause, seek or end is.
+  void updatePlay(
+    int playId, {
+    required int listenedMs,
+    PlayEnd? ended,
+    bool checkpoint = false,
+  });
 
   /// The newest play, or null when nothing ever played.
   HistoryEntry? lastPlay();

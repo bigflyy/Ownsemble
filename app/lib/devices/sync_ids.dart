@@ -15,6 +15,20 @@ String contentId(List<Object?> parts) {
       .join();
 }
 
+/// The id a kept saved view has on every device: its text id, or for a
+/// view kept with an int id (made as the largest id + 1, which two devices
+/// would both use) the content id of `view` and its JSON without the id.
+String savedViewSyncId(Map<String, Object?> json) => switch (json['id']) {
+  final String id => id,
+  _ => contentId([
+    'view',
+    {
+      for (final MapEntry(:key, :value) in json.entries)
+        if (key != 'id') key: value,
+    },
+  ]),
+};
+
 final _secure = Random.secure();
 
 /// A UUIDv7 (RFC 9562): 48 bits of Unix milliseconds, then random bits, as

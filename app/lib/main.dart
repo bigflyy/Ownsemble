@@ -343,6 +343,8 @@ Future<void> main(List<String> args) async {
     store,
     readSetting: store.readSetting,
     writeSetting: store.writeSetting,
+    writeView: (json, id, view) =>
+        store.saveViews(SongFilters.viewsSetting, json, id, view),
     isOffline: (track) => storage.stateOf(track).path != null,
     isFavorite: (track) => collections.isFavorite(track.id),
   );

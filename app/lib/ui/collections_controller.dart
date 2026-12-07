@@ -65,8 +65,18 @@ class CollectionsController extends ChangeNotifier implements PlayLog {
   /// 2026-11-08: "when i just played a song. it still says last played
   /// never"), and when it ends.
   @override
-  void updatePlay(int playId, {required int listenedMs, PlayEnd? ended}) {
-    _store.updatePlay(playId, listenedMs: listenedMs, ended: ended);
+  void updatePlay(
+    int playId, {
+    required int listenedMs,
+    PlayEnd? ended,
+    bool checkpoint = false,
+  }) {
+    _store.updatePlay(
+      playId,
+      listenedMs: listenedMs,
+      ended: ended,
+      checkpoint: checkpoint,
+    );
     if (ended != null) {
       _countedPlays.remove(playId);
       onPlaysChanged?.call(_openPlays.remove(playId));

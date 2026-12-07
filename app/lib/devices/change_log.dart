@@ -106,11 +106,15 @@ class ChangeLog {
   /// and a stamp above both the clock and the item's current winner, so the
   /// user's edit beats what they saw. [value] null records a removal. Returns
   /// null, recording nothing, while sync is off.
+  ///
+  /// [stamp] is for the Turn-on step only: a row recorded before sync gets
+  /// its own time (docs/SYNC-PROTOCOL.md section 2) instead of the clock's.
   SyncChange? record(
     ChangeKind kind,
     String key,
     Map<String, Object?>? value, {
     List<String> base = const [],
+    Hlc? stamp,
   }) => inTransaction(() {
     // The first statement writes, so the write lock is held before the
     // number is read: another connection cannot take the same one.
@@ -127,7 +131,7 @@ class ChangeLog {
       wallMs: wallMs,
       offsetMs: row['offset_ms'] as int,
     );
-    final stamp = clock.stamp(above: _winnerStamp(kind.name, key));
+    final hlc = stamp ?? clock.stamp(above: _winnerStamp(kind.name, key));
     final change = SyncChange.write(
       device: device,
       seq: seq,
@@ -135,7 +139,7 @@ class ChangeLog {
       key: key,
       atMs: wallMs(),
       offsetSec: offsetSec(),
-      hlc: stamp,
+      hlc: hlc,
       base: base,
       value: value,
     );
@@ -185,6 +189,25 @@ class ChangeLog {
       [kind, key],
     ).firstOrNull;
     return row == null ? null : SyncChange.parse(row['change'] as String);
+  }
+
+  /// The ids of the item's changes that no other change of it names in its
+  /// `base`: for `lyricsEdit`, the versions shown (one, or two when edited
+  /// on two devices before they synced). In device, then seq order.
+  List<String> heads(String kind, String key) {
+    final all = [
+      for (final row in _db.select(
+        'SELECT change FROM sync_changes WHERE kind = ? AND key = ? '
+        'ORDER BY device, seq',
+        [kind, key],
+      ))
+        SyncChange.parse(row['change'] as String),
+    ];
+    final replaced = {for (final change in all) ...change.base};
+    return [
+      for (final change in all)
+        if (!replaced.contains(change.id)) change.id,
+    ];
   }
 
   /// Whether any change about the item is held.
