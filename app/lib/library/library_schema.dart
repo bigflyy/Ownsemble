@@ -724,7 +724,7 @@ void _addChangeLog(Database db) {
       hlc_n INTEGER NOT NULL,
       change TEXT NOT NULL,
       PRIMARY KEY (device, seq)
-    )
+    ) WITHOUT ROWID
   ''');
   db.execute(
     'CREATE INDEX IF NOT EXISTS sync_changes_by_item '

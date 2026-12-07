@@ -143,12 +143,71 @@ class ChangeLog {
       base: base,
       value: value,
     );
-    _db.execute('UPDATE sync_self SET hlc_ms = ?, hlc_n = ?', [
-      clock.last.ms,
-      clock.last.n,
-    ]);
-    _insert(change);
+    if (stamp == null) {
+      _db.execute('UPDATE sync_self SET hlc_ms = ?, hlc_n = ?', [
+        clock.last.ms,
+        clock.last.n,
+      ]);
+    }
+    _insert(change, own: true);
     return change;
+  });
+
+  /// Records many changes stamped by the caller, for the Turn-on step:
+  /// like [record] with a stamp, with each statement prepared once (a
+  /// library may hold 100,000 plays). [items] is read lazily, so it may
+  /// write other rows as it goes. Returns how many were recorded; 0 while
+  /// sync is off.
+  int recordAll(
+    Iterable<
+      ({ChangeKind kind, String key, Map<String, Object?> value, Hlc stamp})
+    >
+    items,
+  ) => inTransaction(() {
+    final self = _self();
+    if (self == null) return 0;
+    final insert = _db.prepare(
+      'INSERT INTO sync_changes '
+      '(device, seq, kind, key, hlc_ms, hlc_n, change) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?)',
+    );
+    var seq = self.seq;
+    try {
+      final atMs = wallMs();
+      final offset = offsetSec();
+      for (final item in items) {
+        seq++;
+        final change = SyncChange.write(
+          device: self.device,
+          seq: seq,
+          kind: item.kind,
+          key: item.key,
+          atMs: atMs,
+          offsetSec: offset,
+          hlc: item.stamp,
+          value: item.value,
+        );
+        insert.execute([
+          change.device,
+          seq,
+          change.kind,
+          change.key,
+          change.hlc.ms,
+          change.hlc.n,
+          change.wire,
+        ]);
+      }
+    } finally {
+      insert.close();
+    }
+    if (seq == self.seq) return 0;
+    _db.execute('UPDATE sync_self SET seq = ?', [seq]);
+    _db.execute(
+      'INSERT INTO sync_have (device, seq) VALUES (?, ?) '
+      'ON CONFLICT (device) DO UPDATE SET seq = excluded.seq',
+      [self.device, seq],
+    );
+    return seq - self.seq;
   });
 
   /// Keeps a change received from another device (or from a snapshot); a
@@ -216,7 +275,9 @@ class ChangeLog {
     [kind, key],
   ).isNotEmpty;
 
-  void _insert(SyncChange change) {
+  /// Stores [change]; [own]: recorded here, so the summary of this device
+  /// is its number (its numbers have no gaps).
+  void _insert(SyncChange change, {bool own = false}) {
     _db.execute(
       'INSERT INTO sync_changes '
       '(device, seq, kind, key, hlc_ms, hlc_n, change) '
@@ -231,8 +292,26 @@ class ChangeLog {
         change.wire,
       ],
     );
-    _raiseHave(change.device);
+    if (own) {
+      _db.execute(
+        'INSERT INTO sync_have (device, seq) VALUES (?, ?) '
+        'ON CONFLICT (device) DO UPDATE SET seq = excluded.seq',
+        [change.device, change.seq],
+      );
+    } else {
+      _raiseHave(change.device);
+    }
   }
+
+  /// The keys of [kind] that changes are held about, for steps that check
+  /// many items at once.
+  Set<String> keysOf(String kind) => {
+    for (final row in _db.select(
+      'SELECT DISTINCT key FROM sync_changes WHERE kind = ?',
+      [kind],
+    ))
+      row['key'] as String,
+  };
 
   /// Moves [device]'s summary up through the changes now held in a row.
   void _raiseHave(String device) {

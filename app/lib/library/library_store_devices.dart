@@ -104,11 +104,7 @@ extension LibraryDevices on LibraryStore {
         changes.record(kind, key, value, stamp: Hlc(atMs, 0));
       }
 
-      for (final row in _db.select(
-        'SELECT id FROM history ORDER BY played_at_ms, id',
-      )) {
-        _recordPlay(row['id'] as int, beforeSync: true);
-      }
+      _recordPlaysBeforeSync();
       for (final row in _db.select(
         'SELECT track_id, added_at_ms FROM favorites ORDER BY added_at_ms',
       )) {
@@ -232,6 +228,64 @@ extension LibraryDevices on LibraryStore {
       }
       return changes.ownSeq - before;
     });
+  }
+
+  /// The plays part of [recordExistingRows], in one pass over History: a
+  /// library may hold 100,000 plays, so nothing is read twice.
+  void _recordPlaysBeforeSync() => changes.recordAll(_playsBeforeSync());
+
+  Iterable<
+    ({ChangeKind kind, String key, Map<String, Object?> value, Hlc stamp})
+  >
+  _playsBeforeSync() sync* {
+    final heldPlays = changes.keysOf(ChangeKind.play.name);
+    final namedSongs = changes.keysOf(ChangeKind.song.name);
+    final setId = _db.prepare('UPDATE history SET sync_id = ? WHERE id = ?');
+    try {
+      for (final row in _db.select('''
+        SELECT h.id, h.played_at_ms, h.started, h.shuffle, h.listened_ms,
+               h.ended, h.sync_id, s.kind || ':' || t.source_key AS song,
+               t.artist, t.title, t.album, t.duration_sec
+        FROM history h JOIN tracks t ON t.id = h.track_id
+        JOIN sources s ON s.id = t.source_id
+        ORDER BY h.played_at_ms, h.id
+      ''')) {
+        final song = row['song'] as String;
+        if (namedSongs.add(song)) {
+          yield (
+            kind: ChangeKind.song,
+            key: song,
+            value: _Recording._songValue(row),
+            stamp: const Hlc(0, 0),
+          );
+        }
+        final atMs = row['played_at_ms'] as int;
+        var id = row['sync_id'] as String?;
+        if (id == null) {
+          id = contentId(['play', song, atMs]);
+          setId.execute([id, row['id']]);
+        }
+        if (!heldPlays.add(id)) continue;
+        yield (
+          kind: ChangeKind.play,
+          key: id,
+          value: {
+            'song': song,
+            'atMs': atMs,
+            'started': row['started'],
+            'shuffle': switch (row['shuffle']) {
+              final int shuffle => shuffle != 0,
+              _ => null,
+            },
+            'heardMs': row['listened_ms'],
+            'ended': row['ended'],
+          },
+          stamp: Hlc(atMs, 0),
+        );
+      }
+    } finally {
+      setId.close();
+    }
   }
 
   /// The saved views kept under [key], as their JSON objects; a view the
@@ -443,46 +497,32 @@ extension _Recording on LibraryStore {
   /// Records play [playId] as it is now. A play made since Turn on has its
   /// UUIDv7 already ([fresh] makes it); an older one gets its id from its
   /// content, as the Turn-on step gives it.
-  ///
-  /// [beforeSync]: the Turn-on step, which stamps the play with its own
-  /// time and records nothing when a change about it is held already.
-  /// Returns whether a change was recorded.
-  bool _recordPlay(int playId, {bool fresh = false, bool beforeSync = false}) {
-    if (!changes.recording) return false;
+  void _recordPlay(int playId, {bool fresh = false}) {
+    if (!changes.recording) return;
     final row = _db.select(
       'SELECT track_id, played_at_ms, started, shuffle, listened_ms, ended, '
       'sync_id FROM history WHERE id = ?',
       [playId],
     ).firstOrNull;
-    if (row == null) return false;
-    final song = _nameSong(
-      row['track_id'] as int,
-      stamp: beforeSync ? const Hlc(0, 0) : null,
-    );
+    if (row == null) return;
+    final song = _nameSong(row['track_id'] as int);
     final atMs = row['played_at_ms'] as int;
     var id = row['sync_id'] as String?;
     if (id == null) {
       id = fresh ? uuidV7(ms: atMs) : contentId(['play', song, atMs]);
       _db.execute('UPDATE history SET sync_id = ? WHERE id = ?', [id, playId]);
     }
-    if (beforeSync && changes.holds(ChangeKind.play.name, id)) return false;
-    changes.record(
-      ChangeKind.play,
-      id,
-      stamp: beforeSync ? Hlc(atMs, 0) : null,
-      {
-        'song': song,
-        'atMs': atMs,
-        'started': row['started'],
-        'shuffle': switch (row['shuffle']) {
-          final int shuffle => shuffle != 0,
-          _ => null,
-        },
-        'heardMs': row['listened_ms'],
-        'ended': row['ended'],
+    changes.record(ChangeKind.play, id, {
+      'song': song,
+      'atMs': atMs,
+      'started': row['started'],
+      'shuffle': switch (row['shuffle']) {
+        final int shuffle => shuffle != 0,
+        _ => null,
       },
-    );
-    return true;
+      'heardMs': row['listened_ms'],
+      'ended': row['ended'],
+    });
   }
 
   /// The sync id of Stack [stackId], given from its content when it has
