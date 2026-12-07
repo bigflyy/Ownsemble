@@ -730,6 +730,32 @@ extension LibraryMerge on LibraryStore {
     }
   }
 
+  /// The full copy of what this library holds, for the server's snapshot
+  /// slot (docs/SYNC-PROTOCOL.md section 5): it covers the summary, and
+  /// keeps the changes still needed to rebuild the state. Read in one
+  /// transaction, so the two agree. Throws while sync is off.
+  SyncSnapshot writeSnapshot({required String group, required int number}) =>
+      _transaction(() {
+        final by = changes.device;
+        if (by == null) throw StateError('sync is off');
+        return SyncSnapshot(
+          group: group,
+          by: by,
+          number: number,
+          covers: changes.summary(),
+          changes: changes.snapshotChanges(),
+        );
+      });
+
+  /// Applies [snapshot] like received changes, then raises the summary to
+  /// what it covers: a new device, or one whose changes the server no
+  /// longer has, starts from it. Returns how many changes were new.
+  int applySnapshot(SyncSnapshot snapshot) => _transaction(() {
+    final stored = applyReceived(snapshot.changes.map(SyncChange.parse));
+    changes.raiseHaveTo(snapshot.covers);
+    return stored;
+  });
+
   /// How many changes this build keeps but cannot read: "Update the app to
   /// receive N changes".
   int heldChanges() {

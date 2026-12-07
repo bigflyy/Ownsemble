@@ -8,6 +8,7 @@ import '../devices/change_log.dart';
 import '../devices/hybrid_clock.dart';
 import '../devices/sync_change.dart';
 import '../devices/sync_ids.dart';
+import '../devices/sync_snapshot.dart';
 import '../lyrics/fitted_lines.dart' show StoredFit;
 import '../lyrics/heard_lyrics.dart';
 import '../lyrics/lyrics.dart';

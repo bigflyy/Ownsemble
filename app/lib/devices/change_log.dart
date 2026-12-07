@@ -244,6 +244,73 @@ class ChangeLog {
     ]);
   }
 
+  /// The changes a snapshot keeps (docs/SYNC-PROTOCOL.md section 5), as
+  /// their exact strings in (device, seq) order: per item of a kind this
+  /// build reads, the winner among the changes it reads (a removal too, so
+  /// an old value cannot come back); for `lyricsEdit` the heads instead;
+  /// and every change held without being read, as it came (section 9).
+  List<String> snapshotChanges() {
+    final reads =
+        'CASE kind ${[for (final kind in ChangeKind.values) "WHEN '${kind.name}' THEN ${kind.format}"].join(' ')} '
+        'ELSE 0 END';
+    final kept = <({String device, int seq, String change})>[];
+    for (final row in _db.select('''
+      SELECT device, seq, change FROM (
+        SELECT device, seq, change, kind, format <= $reads AS readable,
+          row_number() OVER (
+            PARTITION BY kind, key, format <= $reads
+            ORDER BY hlc_ms DESC, hlc_n DESC, device ASC, seq ASC
+          ) AS place
+        FROM sync_changes
+      )
+      WHERE NOT readable OR (kind != 'lyricsEdit' AND place = 1)
+    ''')) {
+      kept.add((
+        device: row['device'] as String,
+        seq: row['seq'] as int,
+        change: row['change'] as String,
+      ));
+    }
+    for (final key in keysOf(ChangeKind.lyricsEdit.name)) {
+      final edits = [
+        for (final row in _db.select(
+          "SELECT change FROM sync_changes WHERE kind = 'lyricsEdit' "
+          'AND key = ? AND format <= ?',
+          [key, ChangeKind.lyricsEdit.format],
+        ))
+          SyncChange.parse(row['change'] as String),
+      ];
+      final replaced = {for (final edit in edits) ...edit.base};
+      for (final edit in edits) {
+        if (replaced.contains(edit.id)) continue;
+        kept.add((device: edit.device, seq: edit.seq, change: edit.wire));
+      }
+    }
+    kept.sort(
+      (a, b) => a.device != b.device
+          ? a.device.compareTo(b.device)
+          : a.seq.compareTo(b.seq),
+    );
+    return [for (final change in kept) change.change];
+  }
+
+  /// After applying a snapshot: per device, the summary rises to what the
+  /// snapshot [covers] where that is higher, never lower, then on through
+  /// the changes held above it. This device's own number is left alone:
+  /// it is its own count.
+  void raiseHaveTo(Map<String, int> covers) => inTransaction(() {
+    final self = device;
+    for (final MapEntry(key: device, value: seq) in covers.entries) {
+      if (device == self) continue;
+      _db.execute(
+        'INSERT INTO sync_have (device, seq) VALUES (?, ?) '
+        'ON CONFLICT (device) DO UPDATE SET seq = max(seq, excluded.seq)',
+        [device, seq],
+      );
+      _raiseHave(device);
+    }
+  });
+
   /// Per device, the highest sequence number held with none missing below.
   Map<String, int> summary() => {
     for (final row in _db.select(
