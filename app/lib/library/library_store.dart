@@ -163,6 +163,9 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   /// items record their edits here while sync is on.
   late final changes = ChangeLog(_db);
 
+  /// Received items the merge could not write (LibraryMerge.unappliedItems).
+  final _unappliedItems = <String>{};
+
   static int _now() => DateTime.now().millisecondsSinceEpoch;
 
   /// [_transaction], for tests.
@@ -780,6 +783,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
           if (credits.write(id, track.artists)) creditsChanged = true;
         }
         _recordRenames(changedIds);
+        _adoptElsewhere(sourceId);
         return UpsertResult(ids, changedIds, creditsChanged: creditsChanged);
       });
     } finally {
@@ -1979,14 +1983,30 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
           ]).firstOrNull?['sync_id']
           as String?;
 
+  /// This device's newest play: one it began itself (no change about it
+  /// is held, or the first one is this device's). A play received from
+  /// another device is never gone on with here, or this device would
+  /// rewrite it (now playing is not merged, docs/SYNC-PROTOCOL.md section
+  /// 5). While sync is off every play counts as this device's.
   @override
-  HistoryEntry? lastPlay() => history(limit: 1).firstOrNull;
+  HistoryEntry? lastPlay() => _plays(
+    where:
+        'WHERE NOT EXISTS (SELECT 1 FROM sync_self) '
+        'OR coalesce((SELECT c.device FROM sync_changes c '
+        "WHERE c.kind = 'play' AND c.key = h.sync_id "
+        'ORDER BY c.hlc_ms, c.hlc_n, c.device, c.seq LIMIT 1), '
+        '(SELECT device FROM sync_self)) = (SELECT device FROM sync_self)',
+    limit: 1,
+  ).firstOrNull;
 
   /// Plays, newest first.
-  List<HistoryEntry> history({int limit = 1000}) => [
+  List<HistoryEntry> history({int limit = 1000}) => _plays(limit: limit);
+
+  List<HistoryEntry> _plays({String where = '', required int limit}) => [
     for (final row in _db.select(
-      'SELECT id, track_id, played_at_ms, started, shuffle, listened_ms, '
-      'ended FROM history ORDER BY played_at_ms DESC, id DESC LIMIT ?',
+      'SELECT h.id, h.track_id, h.played_at_ms, h.started, h.shuffle, '
+      'h.listened_ms, h.ended FROM history h $where '
+      'ORDER BY h.played_at_ms DESC, h.id DESC LIMIT ?',
       [limit],
     ))
       HistoryEntry(
@@ -2196,7 +2216,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     for (final row in _db.select('''
       SELECT s.id, s.name, s.created_at_ms, count(e.id) AS entries
       FROM stacks s LEFT JOIN stack_entries e ON e.stack_id = s.id
-      GROUP BY s.id ORDER BY s.id
+      GROUP BY s.id ORDER BY s.created_at_ms, s.id
     '''))
       StackInfo(
         id: row['id'] as int,
@@ -2233,11 +2253,13 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     if (entry != null) changes.record(ChangeKind.stackEntry, entry.id, null);
   });
 
-  /// Entries of [stackId], top (newest) first.
+  /// Entries of [stackId], top (newest added) first. Ordered by the add
+  /// time, not the row id: an entry received from another device may get
+  /// its row after newer ones made here.
   List<StackEntry> stackEntries(int stackId) => [
     for (final row in _db.select(
       'SELECT id, track_id, added_at_ms FROM stack_entries '
-      'WHERE stack_id = ? ORDER BY id DESC',
+      'WHERE stack_id = ? ORDER BY added_at_ms DESC, id DESC',
       [stackId],
     ))
       StackEntry(

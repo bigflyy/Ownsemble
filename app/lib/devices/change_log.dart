@@ -213,14 +213,36 @@ class ChangeLog {
 
   /// Keeps a change received from another device (or from a snapshot); a
   /// change already held is skipped. Applying it is the merge's work.
-  void storeReceived(SyncChange change) => inTransaction(() {
+  /// Returns whether it was new.
+  bool storeReceived(SyncChange change) => inTransaction(() {
     final existing = _db.select(
       'SELECT 1 FROM sync_changes WHERE device = ? AND seq = ?',
       [change.device, change.seq],
     );
-    if (existing.isNotEmpty) return;
+    if (existing.isNotEmpty) return false;
     _insert(change);
+    return true;
   });
+
+  /// Moves this device's clock past the received [stamps], so its next
+  /// edit is later than what it saw; a stamp more than
+  /// [HybridClock.aheadLimitMs] ahead is passed over. Nothing while sync
+  /// is off.
+  void receiveStamps(Iterable<Hlc> stamps) {
+    final self = _self();
+    if (self == null) return;
+    final clock = HybridClock(
+      last: self.clock,
+      wallMs: wallMs,
+      offsetMs: self.offsetMs,
+    );
+    stamps.forEach(clock.receive);
+    if (clock.last == self.clock) return;
+    _db.execute('UPDATE sync_self SET hlc_ms = ?, hlc_n = ?', [
+      clock.last.ms,
+      clock.last.n,
+    ]);
+  }
 
   /// Per device, the highest sequence number held with none missing below.
   Map<String, int> summary() => {

@@ -121,7 +121,7 @@ class SongFilters extends ChangeNotifier {
   static const stateSetting = 'ui.filters';
 
   /// Setting with the saved views.
-  static const viewsSetting = 'library.views';
+  static const viewsSetting = savedViewsSetting;
 
   final PlayStatsSource _source;
   final void Function(String key, String? value)? _writeSetting;

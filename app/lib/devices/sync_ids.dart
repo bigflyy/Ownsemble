@@ -15,6 +15,9 @@ String contentId(List<Object?> parts) {
       .join();
 }
 
+/// The library setting the saved views are kept under, as a JSON list.
+const savedViewsSetting = 'library.views';
+
 /// The id a kept saved view has on every device: its text id, or for a
 /// view kept with an int id (made as the largest id + 1, which two devices
 /// would both use) the content id of `view` and its whole kept JSON, the

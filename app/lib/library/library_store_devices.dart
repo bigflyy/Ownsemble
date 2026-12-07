@@ -612,3 +612,633 @@ extension _Recording on LibraryStore {
     );
   }
 }
+
+/// Merging changes received from the user's other devices (plan 15, B2;
+/// docs/SYNC-PROTOCOL.md section 3). The shown state is a function of the
+/// changes held: for each item the winner among the changes this build
+/// reads is written to the library's own tables, with plain SQL, so
+/// merging records no change of its own and two devices holding the same
+/// changes show the same thing.
+extension LibraryMerge on LibraryStore {
+  /// Kinds in the order their items are applied within one call, so a
+  /// song is named and a Stack made before what points at them.
+  static const _applyOrder = [
+    ChangeKind.song,
+    ChangeKind.stack,
+    ChangeKind.stackEntry,
+    ChangeKind.play,
+    ChangeKind.favorite,
+    ChangeKind.songVersion,
+    ChangeKind.lyricsPick,
+    ChangeKind.lyricsOffset,
+    ChangeKind.lyricsFit,
+    ChangeKind.hearLanguage,
+    ChangeKind.heard,
+    ChangeKind.lyricsEdit,
+    ChangeKind.savedView,
+    ChangeKind.device,
+  ];
+
+  /// Stores [received] (a change already held is skipped), moves the clock
+  /// past their stamps and applies every item they touch. Changes of a kind
+  /// or format this build does not read are kept, not applied
+  /// ([heldChanges]). Returns how many were new. One transaction.
+  int applyReceived(Iterable<SyncChange> received) => _transaction(() {
+    final touched = <ChangeKind, Set<String>>{};
+    final stamps = <Hlc>[];
+    var stored = 0;
+    for (final change in received) {
+      if (!changes.storeReceived(change)) continue;
+      stored++;
+      stamps.add(change.hlc);
+      final kind = ChangeKind.values.asNameMap()[change.kind];
+      if (kind != null && change.format <= kind.format) {
+        (touched[kind] ??= <String>{}).add(change.key);
+      }
+    }
+    changes.receiveStamps(stamps);
+    for (final kind in _applyOrder) {
+      for (final key in touched[kind] ?? const <String>{}) {
+        _applyItem(kind, key);
+      }
+    }
+    return stored;
+  });
+
+  /// Applies one item inside a savepoint: a change whose value this build
+  /// cannot write (a malformed one, of a buggy or newer build that kept
+  /// the format) leaves that item as it was and is counted in
+  /// [unappliedItems], instead of failing the whole batch on every fetch
+  /// and so stopping sync for good. It stays held, so a fixed build can
+  /// still apply it.
+  void _applyItem(ChangeKind kind, String key) {
+    _db.execute('SAVEPOINT merge_item');
+    try {
+      _apply(kind, key);
+      _db.execute('RELEASE merge_item');
+    } on Object {
+      _db.execute('ROLLBACK TO merge_item');
+      _db.execute('RELEASE merge_item');
+      _unappliedItems.add('${kind.name} $key');
+    }
+  }
+
+  /// Items whose winner could not be written since this library was
+  /// opened, as "kind key"; for the sync status and tests.
+  Set<String> get unappliedItems => _unappliedItems;
+
+  /// Rows "not in this library" whose songs an account of source
+  /// [sourceId] now has (its sync just added them): their plays and Stack
+  /// entries move to the library row, its favorite and picked version are
+  /// worked out again from the changes held, and the hidden row goes.
+  /// Section 3: a change about a song applies to the library row once
+  /// this device has the song.
+  void _adoptElsewhere(int sourceId) {
+    final hasHidden = _db.select(
+      'SELECT 1 FROM sources WHERE account = ? LIMIT 1',
+      [elsewhereAccount],
+    ).isNotEmpty;
+    if (!hasHidden) return;
+    final adopted = _db.select(
+      '''
+      SELECT e.id AS hidden, coalesce(t.same_as, t.id) AS own,
+             s.kind || ':' || e.source_key AS song
+      FROM sources s
+      JOIN sources es ON es.kind = s.kind AND es.account = ?
+      JOIN tracks e ON e.source_id = es.id AND e.elsewhere = 1
+      JOIN tracks t ON t.source_id = s.id AND t.source_key = e.source_key
+      WHERE s.id = ?
+      ''',
+      [elsewhereAccount, sourceId],
+    );
+    for (final row in adopted) {
+      final hidden = row['hidden'] as int;
+      final own = row['own'] as int;
+      _db.execute('UPDATE history SET track_id = ? WHERE track_id = ?', [
+        own,
+        hidden,
+      ]);
+      _db.execute('UPDATE stack_entries SET track_id = ? WHERE track_id = ?', [
+        own,
+        hidden,
+      ]);
+      _db.execute('DELETE FROM favorites WHERE track_id = ?', [hidden]);
+      _db.execute('DELETE FROM tracks WHERE id = ?', [hidden]);
+      final song = row['song'] as String;
+      _applyItem(ChangeKind.favorite, song);
+      _applyItem(ChangeKind.songVersion, song);
+    }
+  }
+
+  /// How many changes this build keeps but cannot read: "Update the app to
+  /// receive N changes".
+  int heldChanges() {
+    var held = 0;
+    for (final row in _db.select(
+      'SELECT kind, format, count(*) AS n FROM sync_changes '
+      'GROUP BY kind, format',
+    )) {
+      final kind = ChangeKind.values.asNameMap()[row['kind']];
+      if (kind == null || (row['format'] as int) > kind.format) {
+        held += row['n'] as int;
+      }
+    }
+    return held;
+  }
+
+  /// The row that shows the song [songKey] here: this device's own (the
+  /// listed row), else one made for a song only other devices hold; null
+  /// when there is neither.
+  int? trackOfSong(String songKey) {
+    final colon = songKey.indexOf(':');
+    if (colon <= 0) return null;
+    final row = _db
+        .select(
+          '''
+      SELECT coalesce(t.same_as, t.id) AS id FROM tracks t
+      JOIN sources s ON s.id = t.source_id
+      WHERE s.kind = ? AND t.source_key = ?
+      ORDER BY t.elsewhere, t.removed_at_ms IS NOT NULL,
+               t.gone_at_ms IS NOT NULL, t.id
+      LIMIT 1
+      ''',
+          [songKey.substring(0, colon), songKey.substring(colon + 1)],
+        )
+        .firstOrNull;
+    return row?['id'] as int?;
+  }
+
+  /// The names the user's devices go by, by device id.
+  Map<String, String> deviceNames() => {
+    for (final row in _db.select(
+      "SELECT DISTINCT key FROM sync_changes WHERE kind = 'device' "
+      'ORDER BY key',
+    ))
+      if (_readable(ChangeKind.device, row['key'] as String)?.value case {
+        'name': final String name,
+      })
+        row['key'] as String: name,
+  };
+
+  /// The versions of upload [ref]'s lyrics edited on two devices before
+  /// they synced (the edits no other edit replaced), in device order; one
+  /// entry when there is no conflict, none when there is no edit.
+  List<({String id, List<LyricLine> lines, String? basedOn})>
+  lyricsEditVersions(String ref) => [
+    for (final head in _editHeads(_Recording.uploadKey(ref)))
+      if (head.value case {'body': final Object body} && final Map value)
+        (
+          id: head.id,
+          lines: Lyrics.linesFromJson(jsonEncode(body)),
+          basedOn: value['basedOn'] as String?,
+        ),
+  ];
+
+  /// The winner of the item among the changes this build reads.
+  SyncChange? _readable(ChangeKind kind, String key) {
+    final row = _db.select(
+      'SELECT change FROM sync_changes '
+      'WHERE kind = ? AND key = ? AND format <= ? '
+      'ORDER BY hlc_ms DESC, hlc_n DESC, device ASC, seq ASC LIMIT 1',
+      [kind.name, key, kind.format],
+    ).firstOrNull;
+    return row == null ? null : SyncChange.parse(row['change'] as String);
+  }
+
+  /// The lyrics edits of [key] no other edit names in its `base`, readable
+  /// ones only, in device then seq order.
+  List<SyncChange> _editHeads(String key) {
+    final all = [
+      for (final row in _db.select(
+        'SELECT change FROM sync_changes '
+        "WHERE kind = 'lyricsEdit' AND key = ? AND format <= ? "
+        'ORDER BY device, seq',
+        [key, ChangeKind.lyricsEdit.format],
+      ))
+        SyncChange.parse(row['change'] as String),
+    ];
+    final replaced = {for (final change in all) ...change.base};
+    return [
+      for (final change in all)
+        if (!replaced.contains(change.id)) change,
+    ];
+  }
+
+  void _apply(ChangeKind kind, String key) {
+    if (kind == ChangeKind.lyricsEdit) return _applyEdit(key);
+    if (kind == ChangeKind.device) return;
+    final winner = _readable(kind, key);
+    if (winner == null) return;
+    final value = winner.value as Map<String, Object?>?;
+    final atMs = winner.atMs;
+    switch (kind) {
+      case ChangeKind.song:
+        if (value == null) return;
+        elsewhereSong(
+          key,
+          artist: value['artist'] as String? ?? '',
+          title: value['title'] as String? ?? '',
+          album: value['album'] as String?,
+          durationSec: value['durationSec'] as int? ?? 0,
+        );
+      case ChangeKind.play:
+        _applyPlay(key, value);
+      case ChangeKind.favorite:
+        if (value?['on'] == true) {
+          final track = _songRow(key);
+          _db.execute(
+            'INSERT INTO favorites (track_id, added_at_ms) VALUES (?, ?) '
+            'ON CONFLICT (track_id) DO UPDATE SET '
+            'added_at_ms = excluded.added_at_ms',
+            [track, value!['addedMs'] ?? atMs],
+          );
+        } else if (trackOfSong(key) case final track?) {
+          _db.execute('DELETE FROM favorites WHERE track_id = ?', [track]);
+        }
+      case ChangeKind.stack:
+        _showStack(key);
+      case ChangeKind.stackEntry:
+        _applyEntry(key, value);
+      case ChangeKind.songVersion:
+        _applyVersion(key, value, atMs);
+      case ChangeKind.lyricsPick:
+        final ref = _refOf(key);
+        if (value == null) {
+          _db.execute('DELETE FROM lyrics_picks WHERE ref = ?', [ref]);
+        } else {
+          _db.execute(
+            'INSERT INTO lyrics_picks (ref, source, picked_at_ms) '
+            'VALUES (?, ?, ?) ON CONFLICT (ref) DO UPDATE SET '
+            'source = excluded.source, picked_at_ms = excluded.picked_at_ms',
+            [ref, value['source'], atMs],
+          );
+        }
+      case ChangeKind.lyricsOffset:
+        final (ref, source) = _refAndSource(key);
+        if (value == null) {
+          _db.execute(
+            'DELETE FROM lyrics_offsets WHERE ref = ? AND source = ?',
+            [ref, source],
+          );
+        } else {
+          _db.execute(
+            'INSERT INTO lyrics_offsets (ref, source, offset_ms, set_at_ms) '
+            'VALUES (?, ?, ?, ?) ON CONFLICT (ref, source) DO UPDATE SET '
+            'offset_ms = excluded.offset_ms, set_at_ms = excluded.set_at_ms',
+            [ref, source, value['offsetMs'], atMs],
+          );
+        }
+      case ChangeKind.lyricsFit:
+        final (ref, source) = _refAndSource(key);
+        if (value == null) {
+          _db.execute('DELETE FROM lyrics_fits WHERE ref = ? AND source = ?', [
+            ref,
+            source,
+          ]);
+        } else {
+          String? text(Object? json) => json == null ? null : jsonEncode(json);
+          _db.execute(
+            '''
+            INSERT INTO lyrics_fits
+              (ref, source, lyrics_hash, audio_bytes, starts, sure_share,
+               fitted_at_ms, words, placed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (ref, source) DO UPDATE SET
+              lyrics_hash = excluded.lyrics_hash,
+              audio_bytes = excluded.audio_bytes, starts = excluded.starts,
+              sure_share = excluded.sure_share,
+              fitted_at_ms = excluded.fitted_at_ms,
+              words = excluded.words, placed = excluded.placed
+            ''',
+            [
+              ref,
+              source,
+              value['lyricsHash'],
+              value['audioBytes'],
+              text(value['starts']),
+              value['sureShare'],
+              value['fittedMs'],
+              text(value['words']),
+              text(value['placed']),
+            ],
+          );
+        }
+      case ChangeKind.hearLanguage:
+        final ref = _refOf(key);
+        if (value == null) {
+          _db.execute('DELETE FROM hear_languages WHERE ref = ?', [ref]);
+        } else {
+          _db.execute(
+            'INSERT INTO hear_languages (ref, language, chosen_at_ms) '
+            'VALUES (?, ?, ?) ON CONFLICT (ref) DO UPDATE SET '
+            'language = excluded.language, chosen_at_ms = excluded.chosen_at_ms',
+            [ref, value['language'], atMs],
+          );
+        }
+      case ChangeKind.heard:
+        _applyHeard(_refOf(key), value);
+      case ChangeKind.savedView:
+        _applyView(key, value);
+      case ChangeKind.lyricsEdit || ChangeKind.device:
+        break;
+    }
+  }
+
+  /// The row a change about [songKey] points at; a song no row shows yet
+  /// gets one "not in this library", named by its `song` change when that
+  /// is held, else by its key until it comes.
+  int _songRow(String songKey) {
+    final existing = trackOfSong(songKey);
+    if (existing != null) return existing;
+    final named = _readable(ChangeKind.song, songKey)?.value;
+    return elsewhereSong(
+      songKey,
+      artist: named is Map ? named['artist'] as String? ?? '' : '',
+      title: named is Map ? named['title'] as String? ?? songKey : songKey,
+      album: named is Map ? named['album'] as String? : null,
+      durationSec: named is Map ? named['durationSec'] as int? ?? 0 : 0,
+    );
+  }
+
+  static String _refOf(String uploadKey) =>
+      uploadKey.startsWith('vk:') ? uploadKey.substring(3) : uploadKey;
+
+  static (String, String) _refAndSource(String key) {
+    final slash = key.indexOf('/');
+    return (_refOf(key.substring(0, slash)), key.substring(slash + 1));
+  }
+
+  void _applyPlay(String id, Map<String, Object?>? value) {
+    if (value == null) {
+      _db.execute('DELETE FROM history WHERE sync_id = ?', [id]);
+      return;
+    }
+    final track = _songRow(value['song'] as String);
+    final shuffle = switch (value['shuffle']) {
+      true => 1,
+      false => 0,
+      _ => null,
+    };
+    final args = [
+      track,
+      value['atMs'],
+      value['started'],
+      shuffle,
+      value['heardMs'],
+      value['ended'],
+      id,
+    ];
+    _db.execute(
+      'UPDATE history SET track_id = ?, played_at_ms = ?, started = ?, '
+      'shuffle = ?, listened_ms = ?, ended = ? WHERE sync_id = ?',
+      args,
+    );
+    if (_db.updatedRows == 0) {
+      _db.execute(
+        'INSERT INTO history (track_id, played_at_ms, started, shuffle, '
+        'listened_ms, ended, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        args,
+      );
+    }
+  }
+
+  /// The winners of Stack [id]'s entries that keep a song on it.
+  List<SyncChange> _liveEntries(String id) => [
+    for (final row in _db.select(
+      "SELECT DISTINCT key FROM sync_changes WHERE kind = 'stackEntry' "
+      "AND json_extract(change, '\$.value.stack') = ? ORDER BY key",
+      [id],
+    ))
+      if (_readable(ChangeKind.stackEntry, row['key'] as String)
+          case final entry?
+          when entry.value is Map && (entry.value as Map)['stack'] == id)
+        entry,
+  ];
+
+  /// Makes Stack [id]'s row match the changes held (docs/SYNC-PROTOCOL.md
+  /// section 3): shown unless its winner deleted it and no live entry was
+  /// added later than that deletion; a Stack shown again has every live
+  /// entry. A Stack only entries name yet is shown unnamed until its own
+  /// change comes. The result depends only on the changes held, not on
+  /// the order they came in. (The app cannot delete a Stack yet.)
+  void _showStack(String id) {
+    final winner = _readable(ChangeKind.stack, id);
+    final value = winner?.value;
+    final live = _liveEntries(id);
+    final deleted =
+        winner != null && (value is! Map || value['deleted'] == true);
+    final shown = !deleted || live.any((entry) => entry.hlc > winner.hlc);
+    final row =
+        _db.select('SELECT id FROM stacks WHERE sync_id = ?', [
+              id,
+            ]).firstOrNull?['id']
+            as int?;
+    if (!shown) {
+      // Its entries go with it (ON DELETE CASCADE).
+      _db.execute('DELETE FROM stacks WHERE sync_id = ?', [id]);
+      return;
+    }
+    if (row != null) {
+      if (value is Map) {
+        _db.execute(
+          'UPDATE stacks SET name = ?, created_at_ms = ? WHERE id = ?',
+          [value['name'] ?? '', value['createdMs'] ?? 0, row],
+        );
+      }
+      return;
+    }
+    final firstAdded = live
+        .map((entry) => (entry.value as Map)['addedMs'] as int? ?? 0)
+        .fold<int?>(null, (a, b) => a == null || b < a ? b : a);
+    _db.execute(
+      'INSERT INTO stacks (name, created_at_ms, sync_id) VALUES (?, ?, ?)',
+      [
+        value is Map ? value['name'] ?? '' : '',
+        value is Map ? value['createdMs'] ?? 0 : firstAdded ?? 0,
+        id,
+      ],
+    );
+    final stackRow = _db.lastInsertRowId;
+    for (final entry in live) {
+      _putEntry(entry.key, entry.value as Map<String, Object?>, stackRow);
+    }
+  }
+
+  /// Applies entry [id]'s winner. A shown Stack takes it directly; a Stack
+  /// not shown here is worked out again, since an entry added after a
+  /// deletion brings the Stack back, and removing such an entry may take
+  /// it away again.
+  void _applyEntry(String id, Map<String, Object?>? value) {
+    if (value == null) {
+      _db.execute('DELETE FROM stack_entries WHERE sync_id = ?', [id]);
+      final stack =
+          _db.select(
+                "SELECT json_extract(change, '\$.value.stack') AS stack "
+                "FROM sync_changes WHERE kind = 'stackEntry' AND key = ? "
+                "AND json_extract(change, '\$.value.stack') IS NOT NULL "
+                'LIMIT 1',
+                [id],
+              ).firstOrNull?['stack']
+              as String?;
+      if (stack != null) _showStack(stack);
+      return;
+    }
+    final stackId = value['stack'] as String;
+    final row =
+        _db.select('SELECT id FROM stacks WHERE sync_id = ?', [
+              stackId,
+            ]).firstOrNull?['id']
+            as int?;
+    if (row == null) return _showStack(stackId);
+    _putEntry(id, value, row);
+  }
+
+  void _putEntry(String id, Map<String, Object?> value, int stackRow) {
+    final addedMs = value['addedMs'] as int? ?? 0;
+    final track = _songRow(value['song'] as String);
+    final args = [stackRow, track, addedMs, id];
+    _db.execute(
+      'UPDATE stack_entries SET stack_id = ?, track_id = ?, added_at_ms = ? '
+      'WHERE sync_id = ?',
+      args,
+    );
+    if (_db.updatedRows == 0) {
+      _db.execute(
+        'INSERT INTO stack_entries (stack_id, track_id, added_at_ms, sync_id) '
+        'VALUES (?, ?, ?, ?)',
+        args,
+      );
+    }
+  }
+
+  void _applyVersion(String songKey, Map<String, Object?>? value, int atMs) {
+    final track = trackOfSong(songKey);
+    // A song not in this library plays nowhere here; its pick is applied
+    // when VK sync adds the song (_adoptElsewhere).
+    if (track == null || isElsewhere(track)) return;
+    if (value == null) {
+      _db.execute(
+        "DELETE FROM song_versions WHERE track_id = ? AND state = 'picked'",
+        [track],
+      );
+      return;
+    }
+    final own = printedFileOf(track);
+    _db.execute(
+      '''
+      INSERT OR REPLACE INTO song_versions (track_id, state, file_key,
+        file_access_key, file_seconds, own_seconds, own_bytes, listed_sec,
+        decided_at_ms)
+      VALUES (?, 'picked', ?, ?, ?, ?, ?, ?, ?)
+      ''',
+      [
+        track,
+        value['file'],
+        value['access'],
+        value['fileSeconds'],
+        own?.seconds ?? 0,
+        own?.bytes,
+        value['listedSec'],
+        atMs,
+      ],
+    );
+  }
+
+  void _applyHeard(String ref, Map<String, Object?>? value) {
+    if (value == null) {
+      _db.execute('DELETE FROM heard_lyrics WHERE ref = ?', [ref]);
+      return;
+    }
+    String? text(Object? json) => json == null ? null : jsonEncode(json);
+    _db.execute(
+      '''
+      INSERT OR REPLACE INTO heard_lyrics
+        (ref, outcome, body, words, model, language, confidence,
+         ru_confidence, rough, word_count, loud_s, audio_bytes, bundles,
+         heard_at_ms, asked_language)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ''',
+      [
+        ref,
+        value['outcome'],
+        text(value['body']),
+        text(value['words']),
+        value['model'],
+        value['language'],
+        value['confidence'],
+        value['ruConfidence'],
+        value['rough'] == true ? 1 : 0,
+        value['wordCount'],
+        value['loudS'],
+        value['audioBytes'],
+        value['bundles'],
+        value['heardMs'],
+        value['askedLanguage'],
+      ],
+    );
+  }
+
+  /// Shows the later of the edits' heads as the newest save; the undo
+  /// steps already here stay.
+  void _applyEdit(String key) {
+    final heads = _editHeads(key);
+    if (heads.isEmpty) return;
+    final shown = heads.reduce(
+      (a, b) =>
+          b.hlc > a.hlc || (b.hlc == a.hlc && b.device.compareTo(a.device) < 0)
+          ? b
+          : a,
+    );
+    final ref = _refOf(key);
+    final value = shown.value;
+    if (value is! Map || value['body'] == null) {
+      _db.execute('DELETE FROM lyrics_edits WHERE ref = ?', [ref]);
+      return;
+    }
+    final body = jsonEncode(value['body']);
+    final current = _db.select(
+      'SELECT body, based_on FROM lyrics_edits WHERE ref = ? '
+      'ORDER BY seq DESC LIMIT 1',
+      [ref],
+    ).firstOrNull;
+    if (current != null &&
+        jsonEncode(jsonDecode(current['body'] as String)) == body &&
+        current['based_on'] == value['basedOn']) {
+      return;
+    }
+    _db.execute(
+      'INSERT INTO lyrics_edits (ref, seq, body, based_on, saved_at_ms) '
+      'VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM lyrics_edits '
+      'WHERE ref = ?), ?, ?, ?)',
+      [ref, ref, body, value['basedOn'], shown.atMs],
+    );
+    _db.execute(
+      'DELETE FROM lyrics_edits WHERE ref = ? AND seq NOT IN '
+      '(SELECT seq FROM lyrics_edits WHERE ref = ? '
+      'ORDER BY seq DESC LIMIT ?)',
+      [ref, ref, lyricsEditsKept],
+    );
+  }
+
+  /// Puts the view into the kept list (or takes it out), listed by
+  /// creation time; the views place reads the list again (E1).
+  void _applyView(String id, Map<String, Object?>? value) {
+    const key = savedViewsSetting;
+    List<Object?> views;
+    try {
+      final json = jsonDecode(readSetting(key) ?? '[]');
+      views = json is List ? json : [];
+    } on FormatException {
+      views = [];
+    }
+    views = [
+      for (final view in views)
+        if (view is! Map || savedViewSyncId(view.cast()) != id) view,
+      ?value,
+    ];
+    int created(Object? view) =>
+        view is Map ? view['createdMs'] as int? ?? 0 : 0;
+    views.sort((a, b) => created(a).compareTo(created(b)));
+    writeSetting(key, jsonEncode(views));
+  }
+}
