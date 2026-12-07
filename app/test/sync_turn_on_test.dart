@@ -242,6 +242,23 @@ void main() {
     expect(last.hlc > const Hlc(2000, 0), isTrue);
   });
 
+  test('two plays of a song in the same millisecond keep apart', () {
+    // Review 96 #6: a unique clash would fail every Turn-on for good.
+    final star = store.history().firstWhere((h) => h.playedAtMs == 1000);
+    store.addPlays([(star.trackId, 1000, 5000, 'skipped')]);
+    final entries = store.stacks().single.id;
+    final angel = store.history().firstWhere((h) => h.playedAtMs == 2000);
+    store.addToStack(entries, angel.trackId, atMs: 3100);
+    store.changes.start(const DeviceIdentity(deviceA));
+    store.recordExistingRows(viewsKey: viewsKey);
+    final changes = recordedBy(deviceA);
+    expect(changes.where((c) => c.kind == 'play'), hasLength(3));
+    expect(changes.where((c) => c.kind == 'stackEntry'), hasLength(3));
+    expect({
+      for (final c in changes) '${c.kind} ${c.key}',
+    }, hasLength(changes.length));
+  });
+
   test('does nothing while sync is off', () {
     expect(store.recordExistingRows(viewsKey: viewsKey), 0);
     expect(store.playSyncId(store.history().first.id), isNull);

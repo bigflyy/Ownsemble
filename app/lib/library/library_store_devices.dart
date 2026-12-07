@@ -217,7 +217,7 @@ extension LibraryDevices on LibraryStore {
           row['decided_at_ms'] as int,
         );
       }
-      for (final (index, view) in _keptViews(viewsKey).indexed) {
+      for (final (index, view) in _keptViews(viewsKey)) {
         final createdMs = view['createdMs'] as int? ?? index;
         final id = savedViewSyncId(view);
         put(ChangeKind.savedView, id, {
@@ -240,6 +240,12 @@ extension LibraryDevices on LibraryStore {
   _playsBeforeSync() sync* {
     final heldPlays = changes.keysOf(ChangeKind.play.name);
     final namedSongs = changes.keysOf(ChangeKind.song.name);
+    final usedIds = {
+      for (final row in _db.select(
+        'SELECT sync_id FROM history WHERE sync_id IS NOT NULL',
+      ))
+        row['sync_id'] as String,
+    };
     final setId = _db.prepare('UPDATE history SET sync_id = ? WHERE id = ?');
     try {
       for (final row in _db.select('''
@@ -263,6 +269,12 @@ extension LibraryDevices on LibraryStore {
         var id = row['sync_id'] as String?;
         if (id == null) {
           id = contentId(['play', song, atMs]);
+          // Two plays of one song in the same millisecond (bulk-written
+          // test libraries): the second takes its row id too.
+          if (!usedIds.add(id)) {
+            id = contentId(['play', song, atMs, row['id']]);
+            usedIds.add(id);
+          }
           setId.execute([id, row['id']]);
         }
         if (!heldPlays.add(id)) continue;
@@ -288,20 +300,22 @@ extension LibraryDevices on LibraryStore {
     }
   }
 
-  /// The saved views kept under [key], as their JSON objects; a view the
-  /// list cannot read (no id or name) is left out, as the views place does.
-  List<Map<String, Object?>> _keptViews(String key) {
+  /// The saved views kept under [key], as their JSON objects with their
+  /// place in the kept list (the creation time of a view kept without one,
+  /// as the views place counts it); a view the list cannot read (no id or
+  /// name) is left out, as the views place does.
+  List<(int, Map<String, Object?>)> _keptViews(String key) {
     final text = readSetting(key);
     if (text == null) return const [];
     try {
       final json = jsonDecode(text);
       if (json is! List) return const [];
       return [
-        for (final view in json)
+        for (final (index, view) in json.indexed)
           if (view is Map<String, Object?> &&
               (view['id'] is int || view['id'] is String) &&
               view['name'] is String)
-            view,
+            (index, view),
       ];
     } on FormatException {
       return const [];
@@ -510,6 +524,9 @@ extension _Recording on LibraryStore {
     var id = row['sync_id'] as String?;
     if (id == null) {
       id = fresh ? uuidV7(ms: atMs) : contentId(['play', song, atMs]);
+      if (!fresh && _idTaken('history', id)) {
+        id = contentId(['play', song, atMs, playId]);
+      }
       _db.execute('UPDATE history SET sync_id = ? WHERE id = ?', [id, playId]);
     }
     changes.record(ChangeKind.play, id, {
@@ -524,6 +541,9 @@ extension _Recording on LibraryStore {
       'ended': row['ended'],
     });
   }
+
+  bool _idTaken(String table, String id) =>
+      _db.select('SELECT 1 FROM $table WHERE sync_id = ?', [id]).isNotEmpty;
 
   /// The sync id of Stack [stackId], given from its content when it has
   /// none (made before Turn on).
@@ -566,6 +586,11 @@ extension _Recording on LibraryStore {
       id = fresh
           ? uuidV7(ms: addedMs)
           : contentId(['entry', stack, song, addedMs]);
+      // The same song put on one Stack twice in one millisecond: the second
+      // entry takes its row id too.
+      if (!fresh && _idTaken('stack_entries', id)) {
+        id = contentId(['entry', stack, song, addedMs, entryId]);
+      }
       _db.execute('UPDATE stack_entries SET sync_id = ? WHERE id = ?', [
         id,
         entryId,

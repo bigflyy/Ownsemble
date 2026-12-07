@@ -168,8 +168,8 @@ class ChangeLog {
     if (self == null) return 0;
     final insert = _db.prepare(
       'INSERT INTO sync_changes '
-      '(device, seq, kind, key, hlc_ms, hlc_n, change) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?)',
+      '(device, seq, kind, key, format, hlc_ms, hlc_n, change) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     );
     var seq = self.seq;
     try {
@@ -192,6 +192,7 @@ class ChangeLog {
           seq,
           change.kind,
           change.key,
+          change.format,
           change.hlc.ms,
           change.hlc.n,
           change.wire,
@@ -269,6 +270,14 @@ class ChangeLog {
     ];
   }
 
+  /// Each change's format by its id, for tests.
+  Map<String, int> formatsForTest() => {
+    for (final row in _db.select(
+      'SELECT device, seq, format FROM sync_changes',
+    ))
+      '${row['device']}:${row['seq']}': row['format'] as int,
+  };
+
   /// Whether any change about the item is held.
   bool holds(String kind, String key) => _db.select(
     'SELECT 1 FROM sync_changes WHERE kind = ? AND key = ? LIMIT 1',
@@ -280,13 +289,14 @@ class ChangeLog {
   void _insert(SyncChange change, {bool own = false}) {
     _db.execute(
       'INSERT INTO sync_changes '
-      '(device, seq, kind, key, hlc_ms, hlc_n, change) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?)',
+      '(device, seq, kind, key, format, hlc_ms, hlc_n, change) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       [
         change.device,
         change.seq,
         change.kind,
         change.key,
+        change.format,
         change.hlc.ms,
         change.hlc.n,
         change.wire,
@@ -355,14 +365,15 @@ class ChangeLog {
       0;
 
   /// The highest stamp held, so a library that starts recording again does
-  /// not stamp below changes it already holds.
+  /// not stamp below changes it already holds; a stamp more than the
+  /// clock's limit ahead is passed over, as [HybridClock.receive] does, so
+  /// one device's wrong clock cannot pull every later edit ahead.
   Hlc _highestStamp() {
-    final row = _db
-        .select(
-          'SELECT hlc_ms, hlc_n FROM sync_changes '
-          'ORDER BY hlc_ms DESC, hlc_n DESC LIMIT 1',
-        )
-        .firstOrNull;
+    final row = _db.select(
+      'SELECT hlc_ms, hlc_n FROM sync_changes WHERE hlc_ms <= ? '
+      'ORDER BY hlc_ms DESC, hlc_n DESC LIMIT 1',
+      [wallMs() + HybridClock.aheadLimitMs],
+    ).firstOrNull;
     return row == null
         ? const Hlc(0, 0)
         : Hlc(row['hlc_ms'] as int, row['hlc_n'] as int);

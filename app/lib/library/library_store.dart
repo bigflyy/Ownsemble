@@ -165,10 +165,18 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
 
   static int _now() => DateTime.now().millisecondsSinceEpoch;
 
-  /// Runs [body] in one transaction, or inside the one already open.
+  /// [_transaction], for tests.
+  T transactionForTest<T>(T Function() body) => _transaction(body);
+
+  /// Runs [body] in one transaction, or inside the one already open. The
+  /// write lock is taken at once: the background sync writes through its
+  /// own connection, and in WAL mode a transaction that read first and then
+  /// writes after that connection committed fails at once (SQLITE_BUSY_
+  /// SNAPSHOT, no busy wait), so a path that reads before it writes (as
+  /// the recording of a change does) would lose the user's edit.
   T _transaction<T>(T Function() body) {
     if (!_db.autocommit) return body();
-    _db.execute('BEGIN');
+    _db.execute('BEGIN IMMEDIATE');
     try {
       final result = body();
       _db.execute('COMMIT');
@@ -1949,12 +1957,19 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     PlayEnd? ended,
     bool checkpoint = false,
   }) => _transaction(() {
+    // A checkpoint travels only when it makes the play count: an app killed
+    // mid-song never pauses or ends it, and the other devices would keep
+    // it uncounted (review 96).
+    final counted = checkpoint && changes.recording && playCounts(playId);
     _db.execute('UPDATE history SET listened_ms = ?, ended = ? WHERE id = ?', [
       listenedMs,
       ended?.name,
       playId,
     ]);
-    if (_db.updatedRows > 0 && !checkpoint) _recordPlay(playId);
+    if (_db.updatedRows == 0) return;
+    if (!checkpoint || (changes.recording && playCounts(playId) != counted)) {
+      _recordPlay(playId);
+    }
   });
 
   /// The id play [playId] has on every device; null before Turn on.

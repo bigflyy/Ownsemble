@@ -85,18 +85,45 @@ void main() {
     settings[SongFilters.stateSetting] = jsonEncode({...state, 'view': 2});
 
     final again = filters();
-    final firstId = contentId([
-      'view',
-      {
-        for (final e in old[0].entries)
-          if (e.key != 'id') e.key: e.value,
-      },
-    ]);
+    // The whole kept JSON, the old id included (review 96).
+    final firstId = contentId(['view', old[0]]);
     expect(again.views.map((v) => v.id), [firstId, savedViewSyncId(old[1])]);
     expect(savedViewSyncId(old[0]), firstId);
     expect(again.views.map((v) => v.createdMs), [0, 1]);
     expect(again.views.map((v) => v.name), ['Сплин', 'Всё']);
     expect(again.view?.id, savedViewSyncId(old[1]));
+  });
+
+  test('two identical old views keep apart', () {
+    // Review 96 #3: the same filter saved twice before text ids.
+    const view = {'name': 'Сплин', 'sort': 'plays', 'desc': true};
+    settings[SongFilters.viewsSetting] = jsonEncode([
+      {'id': 1, ...view},
+      {'id': 2, ...view},
+    ]);
+    final f = filters();
+    final [first, second] = f.views;
+    expect(first.id, isNot(second.id));
+    f.renameView(first.id, 'Сплин 1');
+    expect(f.views.map((v) => v.name), ['Сплин 1', 'Сплин']);
+  });
+
+  test('an unreadable kept view does not shift the others', () {
+    // Review 96 #5: the Turn-on step must number views as this list does.
+    settings[SongFilters.viewsSetting] = jsonEncode([
+      {'id': 'x'},
+      {'id': 1, 'name': 'Ночь'},
+    ]);
+    store.writeSetting(
+      SongFilters.viewsSetting,
+      settings[SongFilters.viewsSetting],
+    );
+    final shown = filters().views.single;
+    store.changes.start(const DeviceIdentity(deviceA));
+    store.recordExistingRows(viewsKey: SongFilters.viewsSetting);
+    final change = store.changes.changesOf(deviceA).single;
+    expect(change.key, shown.id);
+    expect((change.value as Map)['createdMs'], shown.createdMs);
   });
 
   test('views list by creation time', () {

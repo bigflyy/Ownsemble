@@ -697,7 +697,8 @@ void _addReadableFiles(Database db) {
 ///
 /// - `sync_changes`: every change this library holds, its own and other
 ///   devices', as the exact text it travels as (`change`), with the fields
-///   merging looks up: the item (`kind`, `key`) and its stamp (`hlc_ms`,
+///   merging looks up: the item (`kind`, `key`), the `format` of its value
+///   (a newer one than this build reads is held) and its stamp (`hlc_ms`,
 ///   `hlc_n`). A change is never rewritten.
 /// - `sync_self`: one row while sync is on: the device id the library
 ///   records under, its last sequence number (raised in the same
@@ -720,6 +721,7 @@ void _addChangeLog(Database db) {
       seq INTEGER NOT NULL,
       kind TEXT NOT NULL,
       key TEXT NOT NULL,
+      format INTEGER NOT NULL,
       hlc_ms INTEGER NOT NULL,
       hlc_n INTEGER NOT NULL,
       change TEXT NOT NULL,

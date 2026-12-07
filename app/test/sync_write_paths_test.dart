@@ -138,6 +138,23 @@ void main() {
       store.beginPlay(star, start: PlayStart.next, shuffle: false);
       expect([for (final c in recorded()) c.first], ['play']);
     });
+
+    test('a checkpoint that makes the play count travels', () {
+      // Review 96 #4: the app killed mid-song never pauses or ends it.
+      final play = store.beginPlay(
+        star,
+        start: PlayStart.chosen,
+        shuffle: false,
+        atMs: 5,
+      );
+      recorded();
+      store.updatePlay(play, listenedMs: 60000, checkpoint: true);
+      expect(recorded(), isEmpty, reason: 'still under half of 200 s');
+      store.updatePlay(play, listenedMs: 100000, checkpoint: true);
+      expect([for (final c in recorded()) (c[2] as Map)['heardMs']], [100000]);
+      store.updatePlay(play, listenedMs: 150000, checkpoint: true);
+      expect(recorded(), isEmpty);
+    });
   });
 
   group('favorites', () {

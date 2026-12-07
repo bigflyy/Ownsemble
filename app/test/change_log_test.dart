@@ -121,6 +121,21 @@ void main() {
       expect(change.atMs, wall, reason: 'at is the device own time');
     });
 
+    test('each change keeps its format beside it, for holding newer ones', () {
+      store.changes.storeReceived(
+        SyncChange.parse(
+          '{"device":"$deviceB","seq":1,"kind":"play","key":"k","format":7,'
+          '"at":{"ms":1,"offset":0},"hlc":{"ms":1,"n":0},"base":[],'
+          '"value":null}',
+        ),
+      );
+      store.changes.record(ChangeKind.device, deviceA, {'name': 'PC'});
+      expect(store.changes.formatsForTest(), {
+        '$deviceB:1': 7,
+        '$deviceA:1': 1,
+      });
+    });
+
     test('a received change counts in the summary of its device', () {
       for (var seq = 1; seq <= 2; seq++) {
         store.changes.storeReceived(
@@ -140,6 +155,47 @@ void main() {
       // Stored twice, kept once.
       store.changes.storeReceived(store.changes.changesOf(deviceB).first);
       expect(store.changes.changesOf(deviceB), hasLength(2));
+    });
+
+    test('Turn on again does not take the clock from a far-ahead change', () {
+      // Review 96 #2: a phone a year ahead sent one change.
+      store.changes.storeReceived(
+        SyncChange.write(
+          device: deviceB,
+          seq: 1,
+          kind: ChangeKind.device,
+          key: deviceB,
+          atMs: wall,
+          offsetSec: 0,
+          hlc: Hlc(wall + 365 * 24 * 3600 * 1000, 0),
+          value: {'name': 'Redmi'},
+        ),
+      );
+      store.changes.stop();
+      store.changes.start(const DeviceIdentity(deviceA));
+      final next = store.changes.record(ChangeKind.device, deviceA, {
+        'name': 'PC',
+      })!;
+      expect(next.hlc.ms, lessThan(wall + 60000));
+    });
+
+    test('a write path takes the write lock before it reads', () {
+      // Review 96 #1: in WAL mode a read-then-write transaction fails with
+      // SQLITE_BUSY_SNAPSHOT when another connection commits in between.
+      final dir = Directory.systemTemp.createTempSync('ownsemble_lock');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = p.join(dir.path, 'library.db');
+      final file = LibraryStore.open(path);
+      addTearDown(file.close);
+      final other = sqlite3.open(path);
+      addTearDown(other.close);
+      file.transactionForTest(() {
+        expect(
+          () => other.execute("INSERT INTO settings VALUES ('k', 'v')"),
+          throwsA(isA<SqliteException>()),
+        );
+      });
+      other.execute("INSERT INTO settings VALUES ('k', 'v')");
     });
 
     test('Turn off stops recording and keeps what was recorded', () {
