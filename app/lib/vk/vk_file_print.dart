@@ -25,7 +25,8 @@ typedef VkSongRef = ({String key, String? accessKey});
 /// Reads the prints of [songs] through [client], the account that lists
 /// them. A song VK gives no file for gets [FilePrint.noFile]; a song left out
 /// of the result could not be read now (the line or VK failed) and is tried
-/// again by the next sync.
+/// again by the next sync. A song VK leaves the link out for without a
+/// reason is asked for alone before it counts as having no file.
 Future<Map<String, FilePrint>> printVkFiles(
   VkClient client,
   List<VkSongRef> songs, {
@@ -56,12 +57,15 @@ Future<Map<String, FilePrint>> printVkFiles(
         '${item['owner_id']}_${item['id']}': item,
     };
     for (final song in batch) {
-      final url = items[song.key]?['url'] as String? ?? '';
+      final item = items[song.key];
+      final url = item?['url'] as String? ?? '';
       final link = url.isEmpty ? null : Uri.tryParse(url);
-      if (link == null) {
+      if (link == null && item?['content_restricted'] != null) {
         prints[song.key] = const FilePrint.noFile();
-      } else if (link.path.toLowerCase().endsWith('.m3u8')) {
-        // VK now and then gives an HLS playlist; a new link brings the MP3.
+      } else if (link == null || link.path.toLowerCase().endsWith('.m3u8')) {
+        // VK now and then gives an HLS playlist, or leaves the link out with
+        // no reason (a different few songs each pass); asked for alone, the
+        // song gets the MP3 (resolveStream asks a few times).
         try {
           final again = await client.resolveStream(song.key, song.accessKey);
           final mp3 = again.link;

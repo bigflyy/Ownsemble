@@ -185,6 +185,11 @@ class VkClient {
   /// How many links are asked for before a playlist link is accepted.
   static const _linkTries = 4;
 
+  /// How many times a song is asked for while VK gives neither a link nor
+  /// a reason, and the wait before the last try.
+  static const _missingTries = 3;
+  static const _missingWait = Duration(milliseconds: 250);
+
   /// What VK offers for one song right now, with a fresh link.
   ///
   /// Now and then (3 of 492 links, on songs that gave the MP3 before and
@@ -193,9 +198,17 @@ class VkClient {
   /// new link brought the MP3 15 times of 15, so a playlist link is asked
   /// for again. If VK insists, the link is handed over and the proxy reports
   /// it as not audio.
+  ///
+  /// VK also leaves the link out with no restriction code for a few songs
+  /// of each pass (session 97, 2026-12-08: 5-10 of 126, a different few
+  /// each time); asked again, 22 of 23 got one at the next request and all
+  /// 23 within two, so such a song
+  /// is asked for again at once, then once more after [_missingWait],
+  /// before the player says VK does not offer it.
   Future<VkStream> resolveStream(String sourceKey, String? accessKey) async {
     final id = accessKey == null ? sourceKey : '${sourceKey}_$accessKey';
     var playlistLinks = 0;
+    var missing = 0;
     while (true) {
       final reply = await call('audio.getById', {'audios': id}) as List;
       if (reply.isEmpty) return VkStream(playlistLinks: playlistLinks);
@@ -205,6 +218,15 @@ class VkClient {
       final isPlaylist = link != null && _isPlaylistLink(link);
       if (isPlaylist) playlistLinks++;
       if (isPlaylist && playlistLinks < _linkTries) continue;
+      if (link == null && audio['content_restricted'] == null) {
+        missing++;
+        if (missing < _missingTries) {
+          if (missing == _missingTries - 1) {
+            await Future<void>.delayed(_missingWait);
+          }
+          continue;
+        }
+      }
       return VkStream(
         link: link,
         restricted: audio['content_restricted'] == 1,

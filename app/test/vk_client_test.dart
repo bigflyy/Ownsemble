@@ -10,9 +10,13 @@ class FakeVkAudio extends VkClient {
 
   final Map<String, Map<String, dynamic>> songs;
 
+  /// Called on each request, to count them.
+  void Function()? onCall;
+
   @override
   Future<Object?> call(String method, Map<String, String> params) async {
     expect(method, 'audio.getById');
+    onCall?.call();
     return [?songs[params['audios']]];
   }
 }
@@ -80,6 +84,36 @@ void main() {
         expect(stream.link, Uri.parse(playlist));
         expect(stream.playlistLinks, 4);
         expect(vk.asked, 4);
+      });
+    });
+
+    group('no link and no reason', () {
+      // Session 97 (2026-12-08): VK left the link out for 5-10 of 126 songs
+      // per pass, a different few each time, with no restriction code; the
+      // next request gave one for every song (tool/probe_missing_links.dart).
+      const song = 'https://a.invalid/x/song.mp3?extra=secret';
+
+      test('is asked again and the next link is taken', () async {
+        final vk = ScriptedVkLinks(['', song]);
+        final stream = await vk.resolveStream(copy, 'key');
+        expect(stream.link, Uri.parse(song));
+        expect(vk.asked, 2);
+      });
+
+      test('after three answers without one, there is none', () async {
+        final vk = ScriptedVkLinks(['']);
+        final stream = await vk.resolveStream(copy, 'key');
+        expect(stream.link, isNull);
+        expect(stream.restrictedCode, isNull);
+        expect(vk.asked, 3);
+      });
+
+      test('a restriction code is VK\'s answer: not asked again', () async {
+        var asked = 0;
+        final vk = FakeVkAudio({copy: audio('', restricted: 2)})
+          ..onCall = () => asked++;
+        await vk.resolveStream(copy, null);
+        expect(asked, 1);
       });
     });
 
