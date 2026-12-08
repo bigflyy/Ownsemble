@@ -19,7 +19,12 @@ const defaultSyncServer = 'https://ownsemble.oraoraora.duckdns.org';
 /// The server answered with an error: `{"error": code, "detail": text}` and,
 /// for some codes, more fields ([extra]).
 class SyncApiError implements Exception {
-  const SyncApiError(this.status, this.code, this.detail, [this.extra = const {}]);
+  const SyncApiError(
+    this.status,
+    this.code,
+    this.detail, [
+    this.extra = const {},
+  ]);
 
   final int status;
 
@@ -135,15 +140,18 @@ class SyncApi {
     this.chunkTimeout = const Duration(minutes: 3),
     int Function()? localMs,
   }) : base = Uri.parse(server.endsWith('/') ? server : '$server/'),
-       _http = http ?? (HttpClient()..connectionTimeout = const Duration(seconds: 15)),
+       _http =
+           http ??
+           (HttpClient()..connectionTimeout = const Duration(seconds: 15)),
        _ownsHttp = http == null,
        _localMs = localMs ?? (() => DateTime.now().millisecondsSinceEpoch);
 
   final Uri base;
   final SyncAuth? auth;
 
-  /// How long one answer may take; snapshot chunks get [chunkTimeout]
-  /// (1 MB on a slow mobile line).
+  /// How long one answer may take; snapshot chunks, batch uploads (up to
+  /// 1 MB) and pages of changes (up to some 5 MB) get [chunkTimeout], for a
+  /// slow mobile line.
   final Duration timeout;
   final Duration chunkTimeout;
 
@@ -175,10 +183,12 @@ class SyncApi {
   /// `POST /v1/groups`: makes the group with its epoch 1 [list]. Refusals:
   /// 403 `pass`, `closed`, `full`; 409 `exists`, `recovery`.
   Future<void> createGroup(String pass, SignedDeviceList list) async {
-    await _json('POST', 'v1/groups', authorized: false, body: {
-      'pass': pass,
-      'list': _listJson(list),
-    });
+    await _json(
+      'POST',
+      'v1/groups',
+      authorized: false,
+      body: {'pass': pass, 'list': _listJson(list)},
+    );
   }
 
   Future<ServerSummary> summary() async {
@@ -202,11 +212,16 @@ class SyncApi {
   /// `POST .../batches`: returns how far the server now holds this device.
   /// 409 `range` (with [SyncApiError.haveSeq]) when it is not the next.
   Future<int> uploadBatch(SealedBatch batch) async {
-    final json = await _json('POST', 'v1/groups/$_group/batches', body: {
-      'header': batch.header,
-      'body': b64url(batch.body),
-      'signature': b64url(batch.signature),
-    });
+    final json = await _json(
+      'POST',
+      'v1/groups/$_group/batches',
+      body: {
+        'header': batch.header,
+        'body': b64url(batch.body),
+        'signature': b64url(batch.signature),
+      },
+      wait: chunkTimeout,
+    );
     return json['have'] as int;
   }
 
@@ -224,6 +239,7 @@ class SyncApi {
       'GET',
       'v1/groups/$_group/changes',
       query: query.isEmpty ? null : {'have': query},
+      wait: chunkTimeout,
     );
     return (
       batches: [
@@ -240,12 +256,16 @@ class SyncApi {
   }
 
   Future<void> ack(Map<String, int> have) async {
-    await _json('POST', 'v1/groups/$_group/ack', body: {
-      'protocol': syncProtocol,
-      'group': _group,
-      'device': _auth.device,
-      'have': have,
-    });
+    await _json(
+      'POST',
+      'v1/groups/$_group/ack',
+      body: {
+        'protocol': syncProtocol,
+        'group': _group,
+        'device': _auth.device,
+        'have': have,
+      },
+    );
   }
 
   /// The committed snapshot; null when there is none yet.
@@ -297,19 +317,23 @@ class SyncApi {
   /// Commits upload [number]; 409 `chunks` (some missing) or `covers` (it
   /// covers less than the snapshot there).
   Future<void> commitUpload(int number, String header, Uint8List signature) =>
-      _json('POST', 'v1/groups/$_group/snapshot/uploads/$number/commit', body: {
-        'header': header,
-        'signature': b64url(signature),
-      });
+      _json(
+        'POST',
+        'v1/groups/$_group/snapshot/uploads/$number/commit',
+        body: {'header': header, 'signature': b64url(signature)},
+      );
 
   /// Puts this device's now playing; 409 `older` when the slot holds a
   /// higher number.
-  Future<void> putNow(SealedNow now) =>
-      _json('PUT', 'v1/groups/$_group/now/${_auth.device}', body: {
-        'header': now.header,
-        'body': b64url(now.body),
-        'signature': b64url(now.signature),
-      });
+  Future<void> putNow(SealedNow now) => _json(
+    'PUT',
+    'v1/groups/$_group/now/${_auth.device}',
+    body: {
+      'header': now.header,
+      'body': b64url(now.body),
+      'signature': b64url(now.signature),
+    },
+  );
 
   Future<List<SealedNow>> now() async {
     final json = await _json('GET', 'v1/groups/$_group/now');
@@ -362,11 +386,18 @@ class SyncApi {
   /// base64url and when it closes.
   Future<({String token, int expiresMs})> openMailbox() async {
     final json = await _json('POST', 'v1/groups/$_group/pair');
-    return (token: json['token'] as String, expiresMs: json['expiresMs'] as int);
+    return (
+      token: json['token'] as String,
+      expiresMs: json['expiresMs'] as int,
+    );
   }
 
   /// Posts pairing message [number] (1 by the joiner, 2 by the shower).
-  Future<void> postPairMessage(String token, int number, List<int> message) async {
+  Future<void> postPairMessage(
+    String token,
+    int number,
+    List<int> message,
+  ) async {
     final answer = await _send(
       'POST',
       'v1/pair/$token/$number',
@@ -397,6 +428,7 @@ class SyncApi {
     Map<String, Object?>? body,
     Map<String, String>? query,
     bool authorized = true,
+    Duration? wait,
   }) async {
     final answer = await _send(
       method,
@@ -404,6 +436,7 @@ class SyncApi {
       json: body,
       query: query,
       authorized: authorized,
+      wait: wait,
     );
     _check(answer);
     final Object? decoded;
@@ -431,7 +464,9 @@ class SyncApi {
     throw SyncApiError(
       answer.status,
       code is String ? code : 'http',
-      json['detail'] is String ? json['detail'] as String : 'HTTP ${answer.status}',
+      json['detail'] is String
+          ? json['detail'] as String
+          : 'HTTP ${answer.status}',
       {
         for (final MapEntry(:key, :value) in json.entries)
           if (key != 'error' && key != 'detail') key: value,
@@ -450,8 +485,13 @@ class SyncApi {
   }) async {
     final uri = base.resolve(path).replace(queryParameters: query);
     try {
-      return await _exchange(method, uri, json, bytes, authorized)
-          .timeout(wait ?? timeout);
+      return await _exchange(
+        method,
+        uri,
+        json,
+        bytes,
+        authorized,
+      ).timeout(wait ?? timeout);
     } on TimeoutException {
       throw const SyncUnreachable('no answer in time');
     } on SocketException catch (error) {
@@ -492,7 +532,9 @@ class SyncApi {
     final response = await request.close();
     final body = BytesBuilder(copy: false);
     await response.forEach(body.add);
-    final serverMs = int.tryParse(response.headers.value('ownsemble-time') ?? '');
+    final serverMs = int.tryParse(
+      response.headers.value('ownsemble-time') ?? '',
+    );
     if (serverMs != null) clockOffsetMs = serverMs - _localMs();
     return _Answer(response.statusCode, body.takeBytes());
   }

@@ -45,7 +45,14 @@ String? localServerMissing() {
 }
 
 String get _releaseDir => p.normalize(
-  p.join(Directory.current.path, 'build', 'windows', 'x64', 'runner', 'Release'),
+  p.join(
+    Directory.current.path,
+    'build',
+    'windows',
+    'x64',
+    'runner',
+    'Release',
+  ),
 );
 
 String get _dart => p.normalize(
@@ -76,15 +83,22 @@ class LocalSyncServer {
 
   String get url => 'http://127.0.0.1:$port';
 
+  /// Starts a server on a free port (or [port]) with an empty data folder
+  /// (or [data], to start again from a copy: a server restored from a
+  /// backup).
   static Future<LocalSyncServer> start({
     String pass = localServerPass,
     int maxGroups = 3,
+    Directory? data,
+    int? port,
   }) async {
     final dir = syncServerDir()!;
-    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final port = probe.port;
-    await probe.close();
-    final data = Directory.systemTemp.createTempSync('ownsemble_sync_');
+    if (port == null) {
+      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      port = probe.port;
+      await probe.close();
+    }
+    data ??= Directory.systemTemp.createTempSync('ownsemble_sync_');
     final process = await Process.start(
       _dart,
       ['run', 'bin/server.dart'],
@@ -130,12 +144,23 @@ class LocalSyncServer {
     return LocalSyncServer._(process, port, data, output);
   }
 
-  Future<void> stop() async {
-    _process.kill();
+  /// The data folder, to copy as a backup while the server is stopped.
+  Directory get data => _data;
+
+  /// Stops the server; [keepData] leaves its data folder for a restart.
+  Future<void> stop({bool keepData = false}) async {
+    // `dart run` starts the server as a child process: end the whole tree,
+    // or the child keeps the port and the data folder.
+    if (Platform.isWindows) {
+      await Process.run('taskkill', ['/PID', '${_process.pid}', '/T', '/F']);
+    } else {
+      _process.kill();
+    }
     await _process.exitCode.timeout(
       const Duration(seconds: 10),
       onTimeout: () => -1,
     );
+    if (keepData) return;
     try {
       _data.deleteSync(recursive: true);
     } on FileSystemException {

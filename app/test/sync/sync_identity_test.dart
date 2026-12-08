@@ -90,10 +90,7 @@ void main() {
   test('a newer format or another shape is refused', () {
     final json = jsonDecode(sample().toJson()) as Map<String, dynamic>;
     json['format'] = 2;
-    expect(
-      () => SyncIdentity.parse(jsonEncode(json)),
-      throwsFormatException,
-    );
+    expect(() => SyncIdentity.parse(jsonEncode(json)), throwsFormatException);
     expect(() => SyncIdentity.parse('{"a":1}'), throwsFormatException);
   });
 
@@ -132,14 +129,10 @@ void main() {
     expect(file.existsSync(), isTrue);
   });
 
-  test(
-    'DPAPI seals for this Windows user',
-    () async {
-      final file = File(p.join(dir.path, 'identity.dpapi'));
-      final keeper = SealedIdentityFile(file, const DpapiCipher());
-      await keeper.save(sample());
-      expect((await keeper.load())!.groupKey, bytes(9));
-    },
-    skip: Platform.isWindows ? false : 'Windows only',
-  );
+  test('DPAPI seals for this Windows user', () async {
+    final file = File(p.join(dir.path, 'identity.dpapi'));
+    final keeper = SealedIdentityFile(file, const DpapiCipher());
+    await keeper.save(sample());
+    expect((await keeper.load())!.groupKey, bytes(9));
+  }, skip: Platform.isWindows ? false : 'Windows only');
 }

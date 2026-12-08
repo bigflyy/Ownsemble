@@ -756,6 +756,42 @@ extension LibraryMerge on LibraryStore {
     return stored;
   });
 
+  /// The setting that remembers which kinds and formats the build that last
+  /// applied changes could read, as `{"kind": format}`.
+  static const readFormatsSetting = 'sync.readFormats';
+
+  /// After an app update that reads a new kind or a newer format: applies
+  /// once every item of such a kind that changes are held about, since a
+  /// held change is otherwise applied only when another change of its item
+  /// arrives (docs/SYNC-PROTOCOL.md section 9). Returns how many items were
+  /// applied; 0 when the build reads what the last one read.
+  int reapplyAfterUpdate() => _transaction(() {
+    final now = {for (final kind in ChangeKind.values) kind.name: kind.format};
+    final before = switch (readSetting(readFormatsSetting)) {
+      final String text => (jsonDecode(text) as Map<String, Object?>).map(
+        (kind, format) => MapEntry(kind, format as int),
+      ),
+      null => null,
+    };
+    var applied = 0;
+    if (before != null) {
+      for (final kind in _applyOrder) {
+        if ((before[kind.name] ?? 0) >= kind.format) continue;
+        for (final key in changes.keysOf(kind.name)) {
+          _applyItem(kind, key);
+          applied++;
+        }
+      }
+    }
+    if (before == null || applied > 0 || !_sameFormats(before, now)) {
+      writeSetting(readFormatsSetting, jsonEncode(now));
+    }
+    return applied;
+  });
+
+  static bool _sameFormats(Map<String, int> a, Map<String, int> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
   /// How many changes this build keeps but cannot read: "Update the app to
   /// receive N changes".
   int heldChanges() {
@@ -793,6 +829,15 @@ extension LibraryMerge on LibraryStore {
         .firstOrNull;
     return row?['id'] as int?;
   }
+
+  /// When each device's newest change held here was stamped, by device id:
+  /// "Seen 5 minutes ago" on Your devices.
+  Map<String, int> deviceLastSeen() => {
+    for (final row in _db.select(
+      'SELECT device, max(hlc_ms) AS ms FROM sync_changes GROUP BY device',
+    ))
+      row['device'] as String: row['ms'] as int,
+  };
 
   /// The names the user's devices go by, by device id.
   Map<String, String> deviceNames() => {

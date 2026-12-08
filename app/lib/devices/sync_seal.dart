@@ -76,8 +76,10 @@ const batchMaxBytes = 1 << 20;
 const batchMaxChanges = 5000;
 const changeMaxBytes = 256 * 1024;
 
-/// The largest snapshot (plain form) a device takes (section 8).
-const snapshotMaxBytes = 200 << 20;
+/// The largest snapshot (plain form) a device writes or takes (section 8):
+/// the server's cap, so the old snapshot, its replacement and 50 MB of
+/// batches fit a group's 250 MB (D1 review; was 200 MB).
+const snapshotMaxBytes = 96 << 20;
 
 /// The Poly1305 tag that sealing adds to every message and chunk.
 const _tagBytes = 16;

@@ -16,16 +16,21 @@ import 'sync_seal.dart' show b64url, fromB64url;
 
 /// One install's place in a sync group.
 class SyncIdentity {
+  /// The byte fields are copied: libsodium's own lists live in native
+  /// memory that goes when the isolate that made them ends.
   SyncIdentity({
     required this.server,
     required this.group,
     required this.device,
-    required this.seed,
-    required this.token,
-    required this.groupKey,
+    required Uint8List seed,
+    required Uint8List token,
+    required Uint8List groupKey,
     this.committedSeq = 0,
     List<SignedDeviceList> lists = const [],
-  }) : lists = List.unmodifiable(lists) {
+  }) : seed = Uint8List.fromList(seed),
+       token = Uint8List.fromList(token),
+       groupKey = Uint8List.fromList(groupKey),
+       lists = List.unmodifiable(lists) {
     for (final (name, bytes) in [
       ('seed', seed),
       ('token', token),
@@ -102,18 +107,17 @@ class SyncIdentity {
   /// including a newer [format].
   static SyncIdentity parse(String text) {
     final json = jsonDecode(text);
-    if (json
-        case {
-          'format': final int fileFormat,
-          'server': final String server,
-          'group': final String group,
-          'device': final String device,
-          'seed': final String seed,
-          'token': final String token,
-          'groupKey': final String groupKey,
-          'committedSeq': final int committedSeq,
-          'lists': final List<Object?> lists,
-        }) {
+    if (json case {
+      'format': final int fileFormat,
+      'server': final String server,
+      'group': final String group,
+      'device': final String device,
+      'seed': final String seed,
+      'token': final String token,
+      'groupKey': final String groupKey,
+      'committedSeq': final int committedSeq,
+      'lists': final List<Object?> lists,
+    }) {
       if (fileFormat != format) {
         throw FormatException('identity format $fileFormat');
       }
