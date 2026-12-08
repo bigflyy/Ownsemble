@@ -2,6 +2,8 @@ package dev.ownsemble.ownsemble
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.os.Build
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import io.flutter.embedding.android.FlutterActivity
@@ -74,6 +76,13 @@ object AndroidChannel {
                 when (call.method) {
                     // The app's own files folder: the data folder lives in it.
                     "filesDir" -> result.success(context.filesDir.absolutePath)
+                    // The phone's name as its owner sees it ("Redmi Note 14
+                    // Pro"), for Your devices; the model when none is set.
+                    "deviceName" -> result.success(
+                        Settings.Global.getString(context.contentResolver, "device_name")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "${Build.MANUFACTURER} ${Build.MODEL}",
+                    )
                     "seal", "open" -> {
                         val bytes = call.arguments as? ByteArray
                         if (bytes == null) {

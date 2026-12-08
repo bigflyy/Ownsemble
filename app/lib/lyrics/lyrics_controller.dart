@@ -360,6 +360,15 @@ class LyricsController extends ChangeNotifier {
     unawaited(_ask(route, track));
   }
 
+  /// Shows the shown song's lyrics again from what is stored, after
+  /// another device's picks, edits, fits or heard words arrived (plan 15).
+  void storedChanged() {
+    final track = _track;
+    if (track == null) return;
+    _shownKey = null;
+    show(track);
+  }
+
   /// Asks again for the song shown, after a failure.
   void retry() {
     final track = _track;

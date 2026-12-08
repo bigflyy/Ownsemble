@@ -183,6 +183,7 @@ class PlaybackController extends ChangeNotifier {
   Future<void> seek(Duration to) async {
     _idle = false;
     await player.seek(to);
+    onSeeked?.call();
     // A restored or loading song reports no positions, so the seek bar
     // waits for this.
     if (player.resumeAt != null || player.loading) notifyListeners();
@@ -191,6 +192,7 @@ class PlaybackController extends ChangeNotifier {
   /// Moves by [offset] within the song, for the arrow keys.
   Future<void> seekBy(Duration offset) async {
     await player.seekBy(offset);
+    onSeeked?.call();
     if (player.resumeAt != null || player.loading) notifyListeners();
   }
 
@@ -251,6 +253,9 @@ class PlaybackController extends ChangeNotifier {
   /// Called after a song is downloaded, so its lyrics are kept for offline
   /// use too (plan 10). Its failures are its own.
   Future<void> Function(Track track)? onDownloaded;
+
+  /// Told after a seek, so the other devices learn the new place (plan 15).
+  void Function()? onSeeked;
 
   /// Downloads [track] (keeps its audio for good). Returns why it failed,
   /// or null on success. Without [pin] the song is only saved as cache,

@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'backup/backup_remote.dart';
 import 'backup/library_backup.dart';
 import 'bench/speed_bench.dart';
+import 'devices/sync_identity.dart';
 import 'karaoke/instrumental_job.dart';
 import 'karaoke/karaoke_audio.dart';
 import 'karaoke/karaoke_background.dart';
@@ -58,6 +59,7 @@ import 'ui/artists.dart';
 import 'ui/catalog_search.dart';
 import 'ui/collections_controller.dart';
 import 'ui/cover_tile.dart';
+import 'ui/devices_controller.dart';
 import 'ui/for_you.dart';
 import 'ui/library_controller.dart';
 import 'ui/karaoke_dialog.dart' show readStoredCover;
@@ -1201,6 +1203,53 @@ Future<void> main(List<String> args) async {
     },
     log: logPerf,
   );
+  // Your devices (plan 15): the identity sealed for this Windows user or by
+  // the phone's Keystore; rounds run in the background (start, 5 s after a
+  // change here, every 60 s). What other devices changed reloads every
+  // place that reads it.
+  final identityFile = File(
+    p.join(options.dataDir, 'devices', 'identity.sealed'),
+  );
+  final devices = DevicesController(
+    store: store,
+    dbPath: dbPath,
+    keeper: switch (features.sessions) {
+      SessionKeeping.windowsDpapi => SealedIdentityFile(
+        identityFile,
+        const DpapiCipher(),
+      ),
+      SessionKeeping.androidKeystore => SealedIdentityFile(
+        identityFile,
+        const AndroidKeystoreCipher(),
+      ),
+      // Linux until libsecret: sync lasts until the app closes.
+      SessionKeeping.thisRunOnly => MemoryIdentity(),
+    },
+    deviceName: await thisDeviceName(),
+    onLibraryChanged: () {
+      reloadLibrary();
+      collections.reloadAll();
+      filters.reloadViews(store.readSetting(SongFilters.viewsSetting));
+      if (filters.loaded) filters.reload();
+      player.versions?.reload();
+      lyrics.storedChanged();
+    },
+    log: logPerf,
+  );
+  // The other devices see what plays here: at play, pause, seek and song
+  // change (the controller sends at most every 15 s otherwise).
+  void playerChanged({bool force = false}) => devices.playerChanged(
+    current: player.current,
+    list: playback.queue.context,
+    index: playback.queue.contextIndex,
+    position: player.position,
+    isPlaying: player.playing.value,
+    force: force,
+  );
+  player.playing.addListener(playerChanged);
+  player.currentStream.listen((_) => playerChanged());
+  playback.onSeeked = () => playerChanged(force: true);
+
   // A new login is synced at once, so the library fills without another
   // step: a new account alone and first, so it shows at once and its songs
   // soon after.
@@ -1234,6 +1283,14 @@ Future<void> main(List<String> args) async {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     Timer(const Duration(milliseconds: 600), artists.warmUp);
   });
+  // Sync between devices starts a moment after the first frame (the
+  // Keystore answers only asynchronously); the speed gate's runs keep their
+  // data unchanged.
+  if (options.benchFile == null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Timer(const Duration(seconds: 2), () => unawaited(devices.start()));
+    });
+  }
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(
       _afterFirstFrame(

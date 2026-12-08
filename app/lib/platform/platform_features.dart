@@ -139,6 +139,25 @@ const androidChannel = MethodChannel('ownsemble/android');
 Future<String?> androidFilesDir() =>
     androidChannel.invokeMethod<String>('filesDir');
 
+/// This device's name for the other devices of a sync group (plan 15):
+/// "PC (Windows)", or the phone's own name with "(Android)".
+Future<String> thisDeviceName() async {
+  if (Platform.isAndroid) {
+    try {
+      final name = await androidChannel.invokeMethod<String>('deviceName');
+      if (name != null && name.trim().isNotEmpty) {
+        return '${name.trim()} (Android)';
+      }
+    } on Object {
+      // An older Android side without the call: the plain name below.
+    }
+    return 'Phone (Android)';
+  }
+  if (Platform.isLinux) return 'PC (Linux)';
+  if (Platform.isMacOS) return 'Mac';
+  return 'PC (Windows)';
+}
+
 /// The data folder when no `--data-dir` is given: library.db, the audio
 /// cache, perf.log. On Android it is the app's own files folder, which no
 /// other app reads and which goes when the app is removed.

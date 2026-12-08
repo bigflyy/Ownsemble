@@ -482,6 +482,17 @@ class SongFilters extends ChangeNotifier {
     _bump();
   }
 
+  /// Reads the saved views again after another device's changes arrived
+  /// (plan 15): [json] is the views setting as stored now. A shown view
+  /// deleted elsewhere stops being shown.
+  void reloadViews(String? json) {
+    _views = _readViews(json);
+    if (_viewId != null && !_views.any((v) => v.id == _viewId)) {
+      _viewId = null;
+    }
+    _bump();
+  }
+
   void _bump() {
     _generation++;
     notifyListeners();

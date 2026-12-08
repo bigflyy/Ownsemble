@@ -121,6 +121,14 @@ class CollectionsController extends ChangeNotifier implements PlayLog {
 
   void _reloadStacks() => _stacks = _store.stacks();
 
+  /// Reads Stacks and favorites again after another device's changes
+  /// arrived (plan 15); History is read when shown.
+  void reloadAll() {
+    _reloadStacks();
+    _reloadFavorites();
+    notifyListeners();
+  }
+
   // Favorites (plan 05).
 
   List<Favorite> _favorites = const [];

@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:sodium/sodium.dart';
@@ -17,6 +18,62 @@ import '../devices/sync_identity.dart';
 import '../devices/sync_runner.dart';
 import '../devices/sync_seal.dart';
 import '../library/library_store.dart';
+import '../library/track.dart';
+
+/// The name of [track]'s song on every device (docs/SYNC-PROTOCOL.md
+/// section 3): `vk:<owner_id>_<audio_id>`; null for a song that has none
+/// (the speed gate's made-up songs).
+String? songKeyOfTrack(Track track) {
+  final key = track.sourceKey;
+  if (track.source != TrackSource.vk || key == null || key.isEmpty) {
+    return null;
+  }
+  return 'vk:$key';
+}
+
+/// What the player plays, as the other devices see it: [current] and up to
+/// [NowPlaying.maxQueue] songs of [list] from a little before [index] (the
+/// list song the list goes on from; -1 for none). The message's `index` is
+/// that song's place in `queue`, -1 when it is not there. Null when
+/// [current] has no song key.
+NowPlaying? nowPlayingOf({
+  required Track current,
+  required List<Track> list,
+  required int index,
+  required Duration position,
+  required bool playing,
+  required int atMs,
+}) {
+  final song = songKeyOfTrack(current);
+  if (song == null) return null;
+  const before = 50;
+  final start = index < 0
+      ? 0
+      : math.max(
+          0,
+          math.min(index - before, list.length - NowPlaying.maxQueue),
+        );
+  final queue = <String>[];
+  var queueIndex = -1;
+  for (
+    var i = start;
+    i < list.length && queue.length < NowPlaying.maxQueue;
+    i++
+  ) {
+    final key = songKeyOfTrack(list[i]);
+    if (key == null) continue;
+    if (i == index) queueIndex = queue.length;
+    queue.add(key);
+  }
+  return NowPlaying(
+    song: song,
+    positionMs: position.inMilliseconds,
+    playing: playing,
+    queue: queue,
+    index: queueIndex,
+    atMs: atMs,
+  );
+}
 
 /// One row of the Devices list.
 class DeviceRow {
@@ -446,6 +503,28 @@ class DevicesController extends ChangeNotifier {
     } else {
       _nowLater = Timer(Duration(milliseconds: wait), () => _sendNow());
     }
+  }
+
+  /// [playing] for the app's player (see [nowPlayingOf]); nothing when
+  /// sync is off or nothing plays.
+  void playerChanged({
+    required Track? current,
+    required List<Track> list,
+    required int index,
+    required Duration position,
+    required bool isPlaying,
+    bool force = false,
+  }) {
+    if (_identity == null || current == null) return;
+    final now = nowPlayingOf(
+      current: current,
+      list: list,
+      index: index,
+      position: position,
+      playing: isPlaying,
+      atMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (now != null) playing(now, force: force);
   }
 
   Future<void> _sendNow() async {
