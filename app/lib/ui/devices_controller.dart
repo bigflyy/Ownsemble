@@ -1,0 +1,493 @@
+/// "Your devices" on the UI side (plan 15 E1e): keeps the identity, runs
+/// sync rounds in the background at the right moments, saves what a round
+/// returns, reloads the library after a merge, sends this device's now
+/// playing, and runs the flows the screens start (Turn on, Add a device,
+/// join, recovery, remove, new code, stop).
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:sodium/sodium.dart';
+
+import '../devices/sync_api.dart';
+import '../devices/sync_engine.dart';
+import '../devices/sync_flows.dart';
+import '../devices/sync_identity.dart';
+import '../devices/sync_runner.dart';
+import '../devices/sync_seal.dart';
+import '../library/library_store.dart';
+
+/// One row of the Devices list.
+class DeviceRow {
+  const DeviceRow({
+    required this.device,
+    required this.name,
+    required this.isThis,
+    this.lastSeenMs,
+  });
+
+  final String device;
+
+  /// The name the device gave itself ("Redmi Note 14 Pro"); "Device" until
+  /// its name arrived.
+  final String name;
+  final bool isThis;
+
+  /// When its newest change here was made; null when none arrived yet.
+  final int? lastSeenMs;
+}
+
+class DevicesController extends ChangeNotifier {
+  DevicesController({
+    required this.store,
+    required this.dbPath,
+    required this.keeper,
+    required this.deviceName,
+    required this.onLibraryChanged,
+    this.server = defaultSyncServer,
+    this.mayWriteSnapshot,
+    this.log,
+  });
+
+  /// The UI's own library connection (the rounds use their own).
+  final LibraryStore store;
+  final String dbPath;
+  final IdentityKeeper keeper;
+
+  /// This device's name for the others ("PC (Windows)", the phone model).
+  final String deviceName;
+
+  /// Called after a round, a join or a recovery brought changes in.
+  final VoidCallback onLibraryChanged;
+
+  /// The server new groups are made on.
+  final String server;
+
+  /// Whether a round may write a snapshot now (a phone on mobile data
+  /// waits for Wi-Fi unless a cap was hit); null: always.
+  final bool Function()? mayWriteSnapshot;
+
+  /// One line per round for perf.log: states and counts only.
+  final void Function(String line)? log;
+
+  /// How often rounds run while the app is open, and how long after a
+  /// local change (docs/SYNC-PROTOCOL.md section 4).
+  static const every = Duration(seconds: 60);
+  static const afterChange = Duration(seconds: 5);
+
+  /// At most one now-playing message this often while a song plays.
+  static const nowEvery = Duration(seconds: 15);
+
+  SyncIdentity? _identity;
+  Sodium? _sodium;
+  Timer? _periodic;
+  Timer? _soon;
+  Future<RoundReport?>? _running;
+  bool _again = false;
+
+  /// The library was restored from a backup older than what this device
+  /// sent: it cannot go on as the same device (protocol section 1).
+  bool rolledBack = false;
+
+  /// Whether sync is on here.
+  bool get on => _identity != null;
+
+  SyncIdentity? get identity => _identity;
+
+  /// The last round's outcome; null before the first one.
+  RoundReport? get last => _last;
+  RoundReport? _last;
+
+  /// Whether a round runs now.
+  bool get busy => _running != null;
+
+  /// What the other devices play: the newest message of each seen so far.
+  List<({String device, NowPlaying now})> get othersPlaying => [
+    for (final MapEntry(key: device, value: seen) in _othersNow.entries)
+      if (_identity?.current?.current(device) != null)
+        (device: device, now: seen.now),
+  ];
+
+  final _othersNow = <String, ({int number, NowPlaying now})>{};
+
+  void _takeNow(RoundReport report) {
+    for (final message in report.now) {
+      final seen = _othersNow[message.device];
+      // An older signed message handed back again is not shown.
+      if (seen != null && seen.number >= message.number) continue;
+      _othersNow[message.device] = (number: message.number, now: message.now);
+    }
+  }
+
+  bool _disposed = false;
+
+  /// Notifies unless disposed: a round still running at dispose ends later.
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<Sodium> _sodiumNow() async => _sodium ??= await SodiumInit.init();
+
+  SyncApi _api(SyncIdentity identity) => SyncApi(
+    identity.server,
+    auth: SyncAuth(
+      group: identity.group,
+      device: identity.device,
+      token: DeviceToken(identity.token),
+    ),
+  );
+
+  /// Reads the identity and, when sync is on, starts the rounds.
+  Future<void> start() async {
+    _identity = await keeper.load();
+    store.changes.onRecorded = _changedHere;
+    final identity = _identity;
+    if (identity == null) {
+      // Recording without an identity this install can read (another
+      // Windows user, a reinstalled Android app): sync is off here.
+      if (store.changes.recording) store.changes.stop();
+      _notify();
+      return;
+    }
+    final started = store.changes.start(
+      DeviceIdentity(identity.device, committedSeq: identity.committedSeq),
+    );
+    if (started.rolledBack) {
+      store.changes.stop();
+      rolledBack = true;
+      _notify();
+      return;
+    }
+    _startRounds();
+    _notify();
+  }
+
+  void _startRounds() {
+    _periodic?.cancel();
+    _periodic = Timer.periodic(every, (_) => unawaited(syncNow()));
+    unawaited(syncNow());
+  }
+
+  void _changedHere() {
+    if (_identity == null) return;
+    _soon?.cancel();
+    _soon = Timer(afterChange, () => unawaited(syncNow()));
+  }
+
+  /// Runs a round now ("Check now"); one already running is followed by
+  /// one more. Returns its report, or null when sync is off.
+  Future<RoundReport?> syncNow({bool forceSnapshot = false}) async {
+    if (_disposed) return null;
+    final running = _running;
+    if (running != null) {
+      _again = true;
+      return running;
+    }
+    final future = _round(forceSnapshot);
+    _running = future;
+    _notify();
+    try {
+      return await future;
+    } finally {
+      _running = null;
+      _notify();
+      if (_again && !_disposed) {
+        _again = false;
+        unawaited(syncNow());
+      }
+    }
+  }
+
+  Future<RoundReport?> _round(bool forceSnapshot) async {
+    final identity = _identity;
+    if (identity == null) return null;
+    final owed = store.readSetting(snapshotOwedSetting) != null;
+    final report = await syncRoundInBackground(
+      dbPath: dbPath,
+      identity: identity,
+      mayWriteSnapshot: mayWriteSnapshot?.call() ?? true,
+      forceSnapshot: forceSnapshot || owed,
+    );
+    if (owed && report.wroteSnapshot) {
+      store.writeSetting(snapshotOwedSetting, null);
+    }
+    // Stopped meanwhile: nothing to keep.
+    if (_identity == null) return report;
+    await _keep(report.identity);
+    _last = report;
+    _takeNow(report);
+    log?.call(
+      'devices round: ${report.state.name}, sent ${report.sent}, '
+      'received ${report.received}, held ${report.held}'
+      '${report.wroteSnapshot ? ', wrote snapshot' : ''}'
+      '${report.appliedSnapshot ? ', applied snapshot' : ''}',
+    );
+    if (report.state == SyncState.removed ||
+        report.state == SyncState.noGroup) {
+      _periodic?.cancel();
+    }
+    if (report.libraryChanged && !_disposed) onLibraryChanged();
+    return report;
+  }
+
+  Future<void> _keep(SyncIdentity identity) async {
+    if (_identity != null && identity.toJson() == _identity!.toJson()) return;
+    _identity = identity;
+    await keeper.save(identity);
+  }
+
+  /// The devices of the group, this one first.
+  List<DeviceRow> devices() {
+    final identity = _identity;
+    if (identity == null) return const [];
+    final names = store.deviceNames();
+    final seen = store.deviceLastSeen();
+    final rows = [
+      for (final entry in identity.current!.devices)
+        DeviceRow(
+          device: entry.device,
+          name: names[entry.device] ?? 'Device',
+          isThis: entry.device == identity.device,
+          lastSeenMs: seen[entry.device],
+        ),
+    ];
+    rows.sort((a, b) => a.isThis == b.isThis ? 0 : (a.isThis ? -1 : 1));
+    return rows;
+  }
+
+  // ------------------------------------------------------------ the flows
+
+  /// What Turn on creates, kept until it worked, so a retry after a lost
+  /// answer sends the same group instead of making another.
+  TurnOnPlan? _plan;
+
+  /// Turn on with the server pass; returns the recovery code to show once.
+  /// Throws [TurnOnFailed]; trying again reuses the same plan.
+  Future<String> turnOn(String pass) async {
+    final plan = _plan ??= TurnOnPlan.make(await _sodiumNow(), server: server);
+    final on = await turnOnInBackground(
+      dbPath: dbPath,
+      plan: plan,
+      pass: pass,
+      deviceName: deviceName,
+    );
+    _plan = null;
+    await keeper.save(on.identity);
+    _identity = on.identity;
+    rolledBack = false;
+    _startRounds();
+    _notify();
+    return on.recoveryCode;
+  }
+
+  /// Opens a pairing mailbox and its QR (Add a device). Wait for the other
+  /// device with [finishPairing].
+  Future<ShowingPairing> addDevice() async =>
+      ShowingPairing.open(await _sodiumNow(), _api(_identity!), _identity!);
+
+  /// Waits for the scanning device and lets it in; returns its name, or
+  /// null when cancelled or the code expired.
+  Future<String?> finishPairing(ShowingPairing showing) async {
+    final done = await showing.waitAndWelcome(_identity!);
+    if (done == null) return null;
+    await _keep(done.identity);
+    _notify();
+    return done.name;
+  }
+
+  /// Joins by a scanned QR (the phone), then starts recording and fetches
+  /// the library. Throws [FlowFailed].
+  Future<void> joinByQr(String qrText) async {
+    final identity = await joinByCode(
+      sodium: await _sodiumNow(),
+      qrText: qrText,
+      deviceName: deviceName,
+    );
+    await _joined(identity);
+  }
+
+  /// Finds the group of a typed recovery code. Throws [RecoveryCodeError]
+  /// or [FlowFailed].
+  Future<RecoveryFound> findRecovery(String typed) async => findByRecoveryCode(
+    sodium: await _sodiumNow(),
+    server: server,
+    typed: typed,
+  );
+
+  /// Joins the group [found] opened as a new device and fetches the
+  /// library; the old devices are then removed with [removeDevices] (the
+  /// "Your old devices" screen, every one ticked by default).
+  Future<void> recover(RecoveryFound found, String typed) async {
+    final identity = await joinByRecovery(
+      sodium: await _sodiumNow(),
+      found: found,
+      typed: typed,
+    );
+    await _joined(identity);
+  }
+
+  Future<void> _joined(SyncIdentity joined) async {
+    await keeper.save(joined);
+    if (store.changes.recording) store.changes.stop();
+    final committed = await startRecordingInBackground(
+      dbPath: dbPath,
+      identity: joined,
+      deviceName: deviceName,
+    );
+    final identity = joined.copyWith(committedSeq: committed);
+    await keeper.save(identity);
+    _identity = identity;
+    rolledBack = false;
+    _notify();
+    _periodic?.cancel();
+    _periodic = Timer.periodic(every, (_) => unawaited(syncNow()));
+    await syncNow();
+  }
+
+  /// Removes [devices] (Your devices > Remove, or the old devices after a
+  /// recovery): first a round, so each removed device's `last` is what this
+  /// device holds of it, then the next list, then a snapshot.
+  Future<void> removeDevices(Set<String> devices) async {
+    if (devices.isEmpty) return;
+    await syncNow();
+    final held = store.changes.summary();
+    final identity = _identity!;
+    final api = _api(identity);
+    try {
+      await _keep(
+        await removeDevicesFromList(await _sodiumNow(), api, identity, {
+          for (final device in devices) device: held[device] ?? 0,
+        }),
+      );
+    } finally {
+      api.close();
+    }
+    _notify();
+    // Lagging devices get the removed ones' changes from this snapshot, and
+    // the old one may be signed by a device no longer listed (only current
+    // devices' snapshots open): until one is written, every round tries.
+    store.writeSetting(snapshotOwedSetting, '1');
+    await syncNow();
+  }
+
+  /// Set while a snapshot is owed after a removal.
+  static const snapshotOwedSetting = 'sync.snapshotOwed';
+
+  /// A new recovery code (Recovery code > New code...); the old one stops
+  /// working. Returns the code to show once.
+  Future<String> newCode() async {
+    final api = _api(_identity!);
+    try {
+      final renewed = await newRecoveryCode(
+        await _sodiumNow(),
+        api,
+        _identity!,
+      );
+      await _keep(renewed.identity);
+      return renewed.code;
+    } finally {
+      api.close();
+    }
+  }
+
+  /// Stop syncing this device: uploads what it has, leaves the group when
+  /// the server can be reached, then stops recording and forgets the
+  /// identity. The library keeps everything.
+  Future<void> stopSyncing() async {
+    final identity = _identity;
+    if (identity == null) return;
+    _periodic?.cancel();
+    _soon?.cancel();
+    await syncNow();
+    final api = _api(_identity ?? identity);
+    try {
+      await leaveGroup(
+        await _sodiumNow(),
+        api,
+        _identity ?? identity,
+        ownSeq: store.changes.ownSeq,
+      );
+    } on Object {
+      // Offline or refused: another device can remove this one later.
+    } finally {
+      api.close();
+    }
+    store.changes.stop();
+    store.writeSetting(snapshotOwedSetting, null);
+    await keeper.clear();
+    _identity = null;
+    _last = null;
+    _notify();
+  }
+
+  // ---------------------------------------------------------- now playing
+
+  int _nowNumber = 0;
+  int _nowSentMs = 0;
+  Timer? _nowLater;
+  NowPlaying? _nowPending;
+
+  /// Sends what this device plays: at once when [now] differs in song or
+  /// playing state, or after a seek ([force]); otherwise at most every
+  /// [nowEvery].
+  void playing(NowPlaying now, {bool force = false}) {
+    if (_identity == null) return;
+    final previous = _nowPending;
+    _nowPending = now;
+    final changed =
+        previous == null ||
+        previous.song != now.song ||
+        previous.playing != now.playing;
+    final wait = _nowSentMs + nowEvery.inMilliseconds - now.atMs;
+    _nowLater?.cancel();
+    if (force || changed || wait <= 0) {
+      unawaited(_sendNow());
+    } else {
+      _nowLater = Timer(Duration(milliseconds: wait), () => _sendNow());
+    }
+  }
+
+  Future<void> _sendNow() async {
+    final identity = _identity;
+    final now = _nowPending;
+    if (identity == null || now == null) return;
+    _nowSentMs = now.atMs;
+    _nowNumber = now.atMs > _nowNumber ? now.atMs : _nowNumber + 1;
+    final sodium = await _sodiumNow();
+    final keys = SyncKeys.fromGroupKey(sodium, identity.groupKey);
+    final signer = SyncSigner.fromSeed(sodium, identity.seed);
+    final api = _api(identity);
+    try {
+      await api.putNow(
+        SyncSeal(sodium, keys, group: identity.group).sealNow(
+          now,
+          device: identity.device,
+          number: _nowNumber,
+          signer: signer,
+        ),
+      );
+    } on SyncApiError catch (error) {
+      // The slot holds a higher number (a clock that went back): go past it.
+      if (error.extra['number'] case final int number) _nowNumber = number;
+    } on SyncUnreachable {
+      // The next change sends it again.
+    } finally {
+      api.close();
+      signer.dispose();
+      keys.dispose();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _periodic?.cancel();
+    _soon?.cancel();
+    _nowLater?.cancel();
+    if (store.changes.onRecorded == _changedHere) {
+      store.changes.onRecorded = null;
+    }
+    super.dispose();
+  }
+}

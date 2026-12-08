@@ -49,6 +49,11 @@ class ChangeLog {
   /// The time zone offset recorded with a change, seconds; for showing.
   int Function() offsetSec = () => DateTime.now().timeZoneOffset.inSeconds;
 
+  /// Called after this connection recorded a change, so the app can sync
+  /// soon after (about 5 s later, docs/SYNC-PROTOCOL.md section 4). It may
+  /// run inside the write's transaction: it must only schedule work.
+  void Function()? onRecorded;
+
   /// Runs [body] in a transaction, or inside the one already open.
   T inTransaction<T>(T Function() body) {
     if (!_db.autocommit) return body();
@@ -150,6 +155,7 @@ class ChangeLog {
       ]);
     }
     _insert(change, own: true);
+    onRecorded?.call();
     return change;
   });
 
@@ -202,6 +208,7 @@ class ChangeLog {
       insert.close();
     }
     if (seq == self.seq) return 0;
+    onRecorded?.call();
     _db.execute('UPDATE sync_self SET seq = ?', [seq]);
     _db.execute(
       'INSERT INTO sync_have (device, seq) VALUES (?, ?) '
