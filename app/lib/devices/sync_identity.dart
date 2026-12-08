@@ -156,6 +156,10 @@ abstract class IdentityKeeper {
 
   /// Forgets the identity (Stop syncing).
   Future<void> clear();
+
+  /// Whether an identity is kept at all, opened or not: a file this run
+  /// could not open is not "sync off".
+  Future<bool> hasStored();
 }
 
 /// The identity in one file sealed by [cipher]: DPAPI on Windows, the
@@ -195,6 +199,9 @@ class SealedIdentityFile implements IdentityKeeper {
   Future<void> clear() async {
     if (file.existsSync()) file.deleteSync();
   }
+
+  @override
+  Future<bool> hasStored() async => file.existsSync();
 }
 
 /// The identity in memory only: a platform with no way to seal it (Linux
@@ -212,6 +219,9 @@ class MemoryIdentity implements IdentityKeeper {
 
   @override
   Future<void> clear() async => _identity = null;
+
+  @override
+  Future<bool> hasStored() async => _identity != null;
 }
 
 /// DPAPI as a [SessionCipher]: only this Windows user can open what it

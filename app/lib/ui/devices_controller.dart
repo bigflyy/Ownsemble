@@ -128,6 +128,10 @@ class DevicesController extends ChangeNotifier {
   /// One line per round for perf.log: states and counts only.
   final void Function(String line)? log;
 
+  /// The library song a song key names here, for Continue; null when this
+  /// library has no playable copy.
+  Track? Function(String songKey)? trackOf;
+
   /// How often rounds run while the app is open, and how long after a
   /// local change (docs/SYNC-PROTOCOL.md section 4).
   static const every = Duration(seconds: 60);
@@ -149,6 +153,19 @@ class DevicesController extends ChangeNotifier {
 
   /// Whether sync is on here.
   bool get on => _identity != null;
+
+  /// Whether [start] read the identity (or found none): until then
+  /// Settings offers nothing, so no Turn on replaces a kept identity.
+  bool get loaded => _loaded;
+  bool _loaded = false;
+
+  /// An identity is kept but could not be opened in this run (DPAPI or
+  /// the Keystore refused, the file was locked): recording is left as it
+  /// was, and Settings says so.
+  bool unreadable = false;
+
+  /// How often [start] tries to open a kept identity before giving up.
+  static const openTries = 3;
 
   SyncIdentity? get identity => _identity;
 
@@ -181,8 +198,13 @@ class DevicesController extends ChangeNotifier {
 
   /// Notifies unless disposed: a round still running at dispose ends later.
   void _notify() {
+    _rows = null;
     if (!_disposed) notifyListeners();
   }
+
+  /// [devices] as last read: reading the last-seen times scans the change
+  /// log, too slow for every rebuild of Settings.
+  List<DeviceRow>? _rows;
 
   Future<Sodium> _sodiumNow() async => _sodium ??= await SodiumInit.init();
 
@@ -198,12 +220,25 @@ class DevicesController extends ChangeNotifier {
   /// Reads the identity and, when sync is on, starts the rounds.
   Future<void> start() async {
     _identity = await keeper.load();
+    // A kept identity that did not open may be a passing failure (a file
+    // locked by a virus scanner, the Keystore busy): tried again shortly.
+    for (var tries = 1; _identity == null && tries < openTries; tries++) {
+      if (!await keeper.hasStored()) break;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      _identity = await keeper.load();
+    }
     store.changes.onRecorded = _changedHere;
+    _loaded = true;
     final identity = _identity;
     if (identity == null) {
-      // Recording without an identity this install can read (another
-      // Windows user, a reinstalled Android app): sync is off here.
-      if (store.changes.recording) store.changes.stop();
+      if (await keeper.hasStored()) {
+        // Recording stays as it was: stopping it would lose this run's
+        // changes if the next start opens the identity again.
+        unreadable = true;
+      } else if (store.changes.recording) {
+        // Recording without any identity (it was cleared): sync is off.
+        store.changes.stop();
+      }
       _notify();
       return;
     }
@@ -259,6 +294,7 @@ class DevicesController extends ChangeNotifier {
   Future<RoundReport?> _round(bool forceSnapshot) async {
     final identity = _identity;
     if (identity == null) return null;
+    final changes = _identityChanges;
     final owed = store.readSetting(snapshotOwedSetting) != null;
     final report = await syncRoundInBackground(
       dbPath: dbPath,
@@ -271,7 +307,13 @@ class DevicesController extends ChangeNotifier {
     }
     // Stopped meanwhile: nothing to keep.
     if (_identity == null) return report;
-    await _keep(report.identity);
+    if (changes == _identityChanges) {
+      await _keep(report.identity);
+    } else {
+      // A flow (an added device, a new code, a removal) saved a newer
+      // identity while this round ran: the next round starts from it.
+      _again = true;
+    }
     _last = report;
     _takeNow(report);
     log?.call(
@@ -288,18 +330,31 @@ class DevicesController extends ChangeNotifier {
     return report;
   }
 
-  Future<void> _keep(SyncIdentity identity) async {
+  Future<void> _keep(SyncIdentity identity, {bool fromFlow = false}) async {
     if (_identity != null && identity.toJson() == _identity!.toJson()) return;
     _identity = identity;
+    if (fromFlow) _identityChanges++;
     await keeper.save(identity);
   }
 
+  /// Counts identities the flows saved, so a round that ran meanwhile does
+  /// not put back the one it started from.
+  int _identityChanges = 0;
+
+  /// Each device's name as it gave it ("Redmi Note 14 Pro (Android)").
+  Map<String, String> deviceNames() => store.deviceNames();
+
+  /// When each device's newest change here was made.
+  Map<String, int> deviceLastSeen() => store.deviceLastSeen();
+
   /// The devices of the group, this one first.
-  List<DeviceRow> devices() {
+  List<DeviceRow> devices() => _rows ??= _readRows();
+
+  List<DeviceRow> _readRows() {
     final identity = _identity;
     if (identity == null) return const [];
-    final names = store.deviceNames();
-    final seen = store.deviceLastSeen();
+    final names = deviceNames();
+    final seen = deviceLastSeen();
     final rows = [
       for (final entry in identity.current!.devices)
         DeviceRow(
@@ -322,6 +377,9 @@ class DevicesController extends ChangeNotifier {
   /// Turn on with the server pass; returns the recovery code to show once.
   /// Throws [TurnOnFailed]; trying again reuses the same plan.
   Future<String> turnOn(String pass) async {
+    if (_identity != null || unreadable || !_loaded) {
+      throw StateError('sync is on, or its identity is not read yet');
+    }
     final plan = _plan ??= TurnOnPlan.make(await _sodiumNow(), server: server);
     final on = await turnOnInBackground(
       dbPath: dbPath,
@@ -348,7 +406,7 @@ class DevicesController extends ChangeNotifier {
   Future<String?> finishPairing(ShowingPairing showing) async {
     final done = await showing.waitAndWelcome(_identity!);
     if (done == null) return null;
-    await _keep(done.identity);
+    await _keep(done.identity, fromFlow: true);
     _notify();
     return done.name;
   }
@@ -407,7 +465,18 @@ class DevicesController extends ChangeNotifier {
   /// device holds of it, then the next list, then a snapshot.
   Future<void> removeDevices(Set<String> devices) async {
     if (devices.isEmpty) return;
-    await syncNow();
+    final round = await syncNow();
+    // Each removed device's `last` is what this device holds of it: after
+    // a round that stopped part way (offline, an update needed) it would
+    // be too low, and the server would delete batches nobody holds.
+    if (round == null ||
+        (round.state != SyncState.upToDate &&
+            round.state != SyncState.behind)) {
+      throw FlowFailed(
+        FlowProblem.noServer,
+        'round ${round?.state.name ?? 'none'} before removing',
+      );
+    }
     final held = store.changes.summary();
     final identity = _identity!;
     final api = _api(identity);
@@ -416,6 +485,7 @@ class DevicesController extends ChangeNotifier {
         await removeDevicesFromList(await _sodiumNow(), api, identity, {
           for (final device in devices) device: held[device] ?? 0,
         }),
+        fromFlow: true,
       );
     } finally {
       api.close();
@@ -441,7 +511,7 @@ class DevicesController extends ChangeNotifier {
         api,
         _identity!,
       );
-      await _keep(renewed.identity);
+      await _keep(renewed.identity, fromFlow: true);
       return renewed.code;
     } finally {
       api.close();
@@ -453,7 +523,18 @@ class DevicesController extends ChangeNotifier {
   /// identity. The library keeps everything.
   Future<void> stopSyncing() async {
     final identity = _identity;
-    if (identity == null) return;
+    if (identity == null) {
+      if (unreadable) {
+        // The identity cannot be opened: forget it here. The group goes on;
+        // another device can remove this one.
+        store.changes.stop();
+        store.writeSetting(snapshotOwedSetting, null);
+        await keeper.clear();
+        unreadable = false;
+        _notify();
+      }
+      return;
+    }
     _periodic?.cancel();
     _soon?.cancel();
     await syncNow();
@@ -463,7 +544,13 @@ class DevicesController extends ChangeNotifier {
         await _sodiumNow(),
         api,
         _identity ?? identity,
-        ownSeq: store.changes.ownSeq,
+        // After a rollback recording stopped and starts from 0 here; what
+        // the server holds of this device is at least what it committed,
+        // and `last` below it would delete those batches.
+        ownSeq: math.max(
+          store.changes.ownSeq,
+          (_identity ?? identity).committedSeq,
+        ),
       );
     } on Object {
       // Offline or refused: another device can remove this one later.
@@ -475,6 +562,7 @@ class DevicesController extends ChangeNotifier {
     await keeper.clear();
     _identity = null;
     _last = null;
+    rolledBack = false;
     _notify();
   }
 
