@@ -31,6 +31,8 @@ These would have to change, roughly worst first:
 - ONNX Runtime (CPU and DirectML builds): MIT.
 - DirectML: Microsoft's DirectML licence, which allows redistribution with an app.
 - libmpv (through media_kit): the playback library; its licence comes with media_kit's build.
+- libsodium 1.0.22 (ISC), built from source into each app build by the Dart package `sodium`
+  (BSD 3-Clause), for "Your devices" sync encryption (plan 15 C1).
 
 ## The app as a whole
 
