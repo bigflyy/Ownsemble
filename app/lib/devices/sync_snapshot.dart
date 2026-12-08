@@ -65,7 +65,10 @@ class SyncSnapshot {
       throw const FormatException('snapshot header is not an object');
     }
     final protocol = header['protocol'];
-    if (protocol is! int || protocol > syncProtocol) {
+    if (protocol is! int || protocol < 1) {
+      throw const FormatException('snapshot header has no protocol');
+    }
+    if (protocol > syncProtocol) {
       throw FormatException('snapshot of protocol $protocol');
     }
     final covers = header['covers'];
