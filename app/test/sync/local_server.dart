@@ -1,0 +1,145 @@
+// Starts the real sync server code (OracleServer's
+// infra/services/ownsemble-sync/app, branch ownsemble-sync) on a free local
+// port, so the app's sync tests talk to what will be deployed, never to a
+// hand-made fake of it (plan 15 E1).
+//
+// The server folder is OWNSEMBLE_SYNC_SERVER_DIR or the worktree at
+// ../.local/oracleserver-sync; without it the tests that need it skip. It
+// loads libsodium.dll and sqlite3.dll from the app's Release build.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+/// The pass the local server creates groups with.
+const localServerPass = 'local-test-pass';
+
+/// The server's folder, or null when this checkout has none.
+String? syncServerDir() {
+  final dir =
+      Platform.environment['OWNSEMBLE_SYNC_SERVER_DIR'] ??
+      p.normalize(
+        p.join(
+          Directory.current.path,
+          '..',
+          '.local',
+          'oracleserver-sync',
+          'infra',
+          'services',
+          'ownsemble-sync',
+          'app',
+        ),
+      );
+  return File(p.join(dir, 'bin', 'server.dart')).existsSync() ? dir : null;
+}
+
+/// Why the server tests cannot run here, or null when they can.
+String? localServerMissing() {
+  if (syncServerDir() == null) return 'no sync server checkout';
+  if (!File(p.join(_releaseDir, 'libsodium.dll')).existsSync()) {
+    return 'no Release build with libsodium.dll';
+  }
+  if (!File(_dart).existsSync()) return 'no Dart SDK at $_dart';
+  return null;
+}
+
+String get _releaseDir => p.normalize(
+  p.join(Directory.current.path, 'build', 'windows', 'x64', 'runner', 'Release'),
+);
+
+String get _dart => p.normalize(
+  p.join(
+    Directory.current.path,
+    '..',
+    '.local',
+    'toolchains',
+    'flutter',
+    'bin',
+    'cache',
+    'dart-sdk',
+    'bin',
+    'dart.exe',
+  ),
+);
+
+/// One running server with its own empty data folder.
+class LocalSyncServer {
+  LocalSyncServer._(this._process, this.port, this._data, this.output);
+
+  final Process _process;
+  final int port;
+  final Directory _data;
+
+  /// What the server printed, for a failing test's message.
+  final List<String> output;
+
+  String get url => 'http://127.0.0.1:$port';
+
+  static Future<LocalSyncServer> start({
+    String pass = localServerPass,
+    int maxGroups = 3,
+  }) async {
+    final dir = syncServerDir()!;
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = probe.port;
+    await probe.close();
+    final data = Directory.systemTemp.createTempSync('ownsemble_sync_');
+    final process = await Process.start(
+      _dart,
+      ['run', 'bin/server.dart'],
+      workingDirectory: dir,
+      environment: {
+        'OWNSEMBLE_SYNC_PORT': '$port',
+        'OWNSEMBLE_SYNC_DATA': data.path,
+        'OWNSEMBLE_SYNC_CREATE_PASS': pass,
+        'OWNSEMBLE_SYNC_MAX_GROUPS': '$maxGroups',
+        'OWNSEMBLE_SODIUM_LIB': p.join(_releaseDir, 'libsodium.dll'),
+        'PATH': '$_releaseDir;${Platform.environment['PATH']}',
+      },
+    );
+    final output = <String>[];
+    final ready = Completer<void>();
+    void read(Stream<List<int>> stream) => stream
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+          output.add(line);
+          if (line.contains('listening on') && !ready.isCompleted) {
+            ready.complete();
+          }
+        });
+    read(process.stdout);
+    read(process.stderr);
+    unawaited(
+      process.exitCode.then((code) {
+        if (!ready.isCompleted) {
+          ready.completeError(
+            StateError('server ended with $code:\n${output.join('\n')}'),
+          );
+        }
+      }),
+    );
+    await ready.future.timeout(
+      const Duration(minutes: 3),
+      onTimeout: () {
+        process.kill();
+        throw StateError('server did not start:\n${output.join('\n')}');
+      },
+    );
+    return LocalSyncServer._(process, port, data, output);
+  }
+
+  Future<void> stop() async {
+    _process.kill();
+    await _process.exitCode.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () => -1,
+    );
+    try {
+      _data.deleteSync(recursive: true);
+    } on FileSystemException {
+      // The database file may stay locked a moment; it is a temp folder.
+    }
+  }
+}
