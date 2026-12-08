@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/devices/device_list.dart';
 import 'package:ownsemble/devices/hybrid_clock.dart';
 import 'package:ownsemble/devices/sync_change.dart';
 import 'package:ownsemble/devices/sync_seal.dart';
@@ -51,6 +52,11 @@ void main() {
     final entry = (v['signers'] as Map<String, dynamic>)[device];
     return entry == null ? null : unhex(entry['publicKey'] as String);
   }
+
+  BatchSigner? batchKeyOf(String device) => switch (keyOf(device)) {
+    final key? => (key: key, last: null),
+    null => null,
+  };
 
   setUpAll(() async {
     sodium = await SodiumInit.init();
@@ -112,7 +118,7 @@ void main() {
           unhex(b['body'] as String),
           unhex(b['signature'] as String),
         ),
-        keyOf,
+        batchKeyOf,
       );
       expect(opened.changes, b['changes']);
       expect((opened.from, opened.to), (3, 5));
@@ -141,7 +147,7 @@ void main() {
               unhex(c['body'] as String),
               unhex(c['signature'] as String),
             ),
-            keyOf,
+            batchKeyOf,
           ),
           refusedFor(reasons[c['why']]!),
           reason: c['name'] as String,
@@ -161,7 +167,7 @@ void main() {
       );
       final other = SyncSeal(sodium, seal.keys, group: 'another group');
       expect(
-        () => other.openBatch(sealed, keyOf),
+        () => other.openBatch(sealed, batchKeyOf),
         refusedFor(SealRefusal.form),
       );
     });
@@ -173,7 +179,10 @@ void main() {
       );
       final other = SyncSeal(sodium, otherKeys, group: groupId);
       final sealed = other.sealBatch(vectorBatch(), signers[b['device']]!);
-      expect(() => seal.openBatch(sealed, keyOf), refusedFor(SealRefusal.open));
+      expect(
+        () => seal.openBatch(sealed, batchKeyOf),
+        refusedFor(SealRefusal.open),
+      );
     });
 
     test('a random nonce each time, and both open', () {
@@ -181,8 +190,8 @@ void main() {
       final one = seal.sealBatch(batch, signers[b['device']]!);
       final two = seal.sealBatch(batch, signers[b['device']]!);
       expect(one.header, isNot(two.header));
-      expect(seal.openBatch(one, keyOf).changes, batch.changes);
-      expect(seal.openBatch(two, keyOf).changes, batch.changes);
+      expect(seal.openBatch(one, batchKeyOf).changes, batch.changes);
+      expect(seal.openBatch(two, batchKeyOf).changes, batch.changes);
     });
 
     test('hostile headers and bodies are refused, never a crash', () {
@@ -211,7 +220,7 @@ void main() {
         (header().replaceFirst('"nonce":"', '"nonce":"*'), SealRefusal.form),
       ]) {
         expect(
-          () => seal.openBatch(SealedBatch(text, body, signature), keyOf),
+          () => seal.openBatch(SealedBatch(text, body, signature), batchKeyOf),
           refusedFor(reason),
           reason: text,
         );
@@ -224,11 +233,11 @@ void main() {
         join([framed(h), short]),
       );
       expect(
-        () => seal.openBatch(SealedBatch(h, short, signed), keyOf),
+        () => seal.openBatch(SealedBatch(h, short, signed), batchKeyOf),
         refusedFor(SealRefusal.open),
       );
       expect(
-        () => seal.openBatch(SealedBatch(h, body, Uint8List(3)), keyOf),
+        () => seal.openBatch(SealedBatch(h, body, Uint8List(3)), batchKeyOf),
         refusedFor(SealRefusal.signature),
       );
     });

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:sodium/sodium.dart';
 
+import 'device_list.dart' show BatchSigner, DeviceList;
 import 'sync_change.dart';
 import 'sync_snapshot.dart';
 
@@ -34,9 +35,16 @@ enum SealRefusal {
   /// It does not open: another key, a changed header, a chunk moved or cut.
   open,
 
-  /// The body disagrees with its header, or a change does not fit the
-  /// batch's device and sequence range.
+  /// The body disagrees with its header, a change does not fit the batch's
+  /// device and sequence range, or a removed device's batch reaches past the
+  /// last sequence its `left` entry allows.
   range,
+
+  /// A device list that may not follow the previous one (section 7).
+  notNext,
+
+  /// A pairing message whose tag was not made with the QR's secret.
+  tag,
 }
 
 /// A sealed message that must not be taken (section 6).
@@ -392,13 +400,15 @@ class SyncSeal {
   }
 
   /// Opens [sealed] after checking that it is this group's, of a protocol
-  /// this build reads, and signed by the device it names ([signKeyOf] gives
-  /// that device's key from the device list, `left` included, or null).
-  /// Then checks that the body matches the header and that its changes are
-  /// exactly that device's [from]..[to] in order. Throws [SealRefused].
+  /// this build reads, and signed by the device it names ([signerOf] gives
+  /// that device's key from the device list, `left` included, or null; see
+  /// [DeviceList.batchSigner]). A removed device's batch must end at or
+  /// before its `last` (open point 8). Then checks that the body matches the
+  /// header and that its changes are exactly that device's [from]..[to] in
+  /// order. Throws [SealRefused].
   SyncBatch openBatch(
     SealedBatch sealed,
-    Uint8List? Function(String device) signKeyOf,
+    BatchSigner? Function(String device) signerOf,
   ) {
     final head = _readHeader(sealed.header);
     final device = _text(head, 'device');
@@ -410,8 +420,15 @@ class SyncSeal {
     }
     final nonce = _nonceOf(head, 24);
     final headerBytes = utf8.encode(sealed.header);
+    final signer = signerOf(device);
+    if (signer?.last case final last? when to > last) {
+      throw SealRefused(
+        SealRefusal.range,
+        'removed device $device: $from..$to past its last $last',
+      );
+    }
     _verify(
-      signKeyOf,
+      (_) => signer?.key,
       device,
       batchSigning,
       _join([_framed(headerBytes), sealed.body]),
