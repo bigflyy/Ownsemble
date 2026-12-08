@@ -12,6 +12,7 @@ import '../library/song_version.dart';
 import '../library/track.dart';
 import '../vk/vk_client.dart';
 import '../vk/vk_versions.dart';
+import '../library/clock_text.dart';
 import 'mp3_length.dart';
 import 'stream_route.dart';
 
@@ -373,8 +374,7 @@ String searchFailure(Object error) => switch (error) {
   if (choice == null) return null;
   String length(double? seconds) {
     if (seconds == null) return '?';
-    final whole = seconds.round();
-    return '${whole ~/ 60}:${(whole % 60).toString().padLeft(2, '0')}';
+    return clockText(seconds.round());
   }
 
   final vkFile =

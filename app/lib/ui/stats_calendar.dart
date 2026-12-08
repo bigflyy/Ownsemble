@@ -8,6 +8,7 @@ import '../library/play_stats.dart';
 import '../library/track.dart';
 import 'playing_mark.dart';
 import 'song_filters.dart';
+import '../library/clock_text.dart';
 import 'stat_text.dart';
 import 'theme.dart';
 
@@ -36,8 +37,7 @@ String isoDay(DateTime day) =>
 /// heard time was).
 String _clock(int ms) {
   if (ms <= 0) return '-';
-  final seconds = (ms / 1000).round();
-  return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  return clockText((ms / 1000).round());
 }
 
 /// "09:05", local time of a play's start.

@@ -4811,12 +4811,21 @@ class _SongRow extends StatelessWidget {
                         const SizedBox(width: 14),
                         SizedBox(
                           width: 44,
-                          child: Text(
-                            formatDuration(
-                              Duration(seconds: track.durationSec),
+                          // "1:04:01" is shrunk to fit, not wrapped.
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              formatDuration(
+                                Duration(seconds: track.durationSec),
+                              ),
+                              textAlign: TextAlign.right,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: colors.dim2,
+                              ),
                             ),
-                            textAlign: TextAlign.right,
-                            style: TextStyle(fontSize: 13, color: colors.dim2),
                           ),
                         ),
                         if (phone)

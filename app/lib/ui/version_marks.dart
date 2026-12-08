@@ -9,14 +9,14 @@ import 'package:flutter/material.dart';
 import '../library/song_version.dart';
 import '../library/track.dart';
 import '../playback/playback_controller.dart';
+import '../library/clock_text.dart';
 import '../playback/version_book.dart';
 import 'theme.dart';
 
 /// "m:ss" of [seconds]; "?" when unknown.
 String lengthText(double? seconds) {
   if (seconds == null) return '?';
-  final whole = seconds.round();
-  return '${whole ~/ 60}:${(whole % 60).toString().padLeft(2, '0')}';
+  return clockText(seconds.round());
 }
 
 /// Whether [version] is what the library song plays now, by its

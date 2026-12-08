@@ -14,6 +14,7 @@ import 'cover_viewer.dart';
 import 'filling_icon.dart';
 import 'fit_text.dart';
 import 'sources_scope.dart';
+import '../library/clock_text.dart';
 import 'theme.dart';
 import 'version_marks.dart';
 
@@ -1593,8 +1594,5 @@ class _UpNextRow extends StatelessWidget {
   }
 }
 
-/// Formats a duration as m:ss.
-String formatDuration(Duration duration) {
-  final seconds = duration.inSeconds;
-  return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
-}
+/// Formats a duration as m:ss, or h:mm:ss from one hour up.
+String formatDuration(Duration duration) => clockText(duration.inSeconds);
