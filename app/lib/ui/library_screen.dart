@@ -39,6 +39,8 @@ import 'collections_controller.dart';
 import 'favorite_heart.dart';
 import 'cover_tile.dart';
 import 'cover_viewer.dart';
+import 'devices_controller.dart';
+import 'devices_screens.dart';
 import 'filling_icon.dart';
 import 'filter_bar.dart';
 import 'for_you.dart';
@@ -158,6 +160,7 @@ class LibraryScreen extends StatefulWidget {
     this.readable,
     this.autoStart,
     this.features,
+    this.devices,
   });
 
   final LibraryController library;
@@ -218,6 +221,9 @@ class LibraryScreen extends StatefulWidget {
   /// What the platform offers, for tests; null for the platform this
   /// process runs on.
   final PlatformFeatures? features;
+
+  /// Your devices (plan 15): Settings, the bottom-bar status and Continue.
+  final DevicesController? devices;
 
   /// What this platform offers; its phoneLayout picks the phone's tabs and
   /// mini player over the sidebar (plan 14 C1).
@@ -1276,6 +1282,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 bottomNavigationBar: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (widget.devices case final devices?)
+                      ContinueBar(
+                        devices: devices,
+                        playback: widget.playback,
+                        trackOf: (key) => devices.trackOf?.call(key),
+                      ),
                     if (!sidePanel)
                       DockBar(
                         playback: widget.playback,
@@ -1301,6 +1313,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onOpenSettings: () => library.showView(
                           const LibraryView(ViewKind.settings),
                         ),
+                        devicesStatus: widget.devices == null
+                            ? null
+                            : DevicesStatusChip(
+                                devices: widget.devices!,
+                                onOpenSettings: () => library.showView(
+                                  const LibraryView(ViewKind.settings),
+                                ),
+                              ),
                       ),
                   ],
                 ),
@@ -1776,6 +1796,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       readable: widget.readable,
                       search: _settingsSearch,
                       autoStart: widget.autoStart,
+                      devices: widget.devices,
                       // The song playing and the songs being heard,
                       // fitted or made into karaoke keep their files
                       // (plan 13 C1, review).

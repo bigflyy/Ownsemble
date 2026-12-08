@@ -139,6 +139,18 @@ class PlaybackController extends ChangeNotifier {
     return _play(queue.start(list, index, from: from), start: PlayStart.chosen);
   }
 
+  /// Continue from another device (plan 15): [list] becomes the play list
+  /// and its song at [index] starts at [at].
+  Future<PlayTiming?> continueAt(
+    List<Track> list,
+    int index,
+    Duration at, {
+    PlayedFrom? from,
+  }) async {
+    if (!player.isReady || index < 0 || index >= list.length) return null;
+    return _play(queue.start(list, index, from: from), from: at);
+  }
+
   /// Pauses or resumes. A song restored from the last run starts here, at
   /// its saved position; that is not a new play, so History does not change.
   /// A song that is still starting is paused or let go by the player: a

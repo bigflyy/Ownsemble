@@ -278,6 +278,12 @@ extension _PhoneScreen on _LibraryScreenState {
                 bottomNavigationBar: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (widget.devices case final devices?)
+                      ContinueBar(
+                        devices: devices,
+                        playback: widget.playback,
+                        trackOf: (key) => devices.trackOf?.call(key),
+                      ),
                     MiniPlayer(
                       playback: widget.playback,
                       onOpen: () => _fullPlayerOpen.value = true,

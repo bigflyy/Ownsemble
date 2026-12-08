@@ -20,9 +20,13 @@ class SyncStatusBar extends StatelessWidget {
     this.account,
     this.sources,
     this.onOpenSettings,
+    this.devicesStatus,
   });
 
   final SyncController sync;
+
+  /// Your devices' status (plan 15), before Sync now; none when null.
+  final Widget? devicesStatus;
 
   /// Opens Settings; the accounts dialog links there when given (plan 13).
   final VoidCallback? onOpenSettings;
@@ -151,6 +155,7 @@ class SyncStatusBar extends StatelessWidget {
                           ),
                   ),
                   const SizedBox(width: 12),
+                  ?devicesStatus,
                   if (loginNeeded)
                     LogInButton(account: account)
                   else

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -7,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../backup/backup_remote.dart';
 import '../backup/library_backup.dart';
+import '../devices/sync_engine.dart' show SyncState;
 import '../library/library_records.dart';
 import '../library/search_text.dart';
 import '../platform/auto_start.dart';
@@ -15,12 +17,16 @@ import '../storage/audio_storage.dart';
 import '../storage/readable_files.dart';
 import 'accounts_dialog.dart';
 import 'catalog_search.dart';
+import 'devices_controller.dart';
+import 'devices_screens.dart';
 import 'shell_settings.dart';
 import 'source_editor.dart';
 import 'sources_scope.dart';
 import 'sync_controller.dart';
 import 'theme.dart';
 import 'vk_accounts.dart';
+
+part 'settings_devices.dart';
 
 /// Widest the column of settings grows (the mock-up's 720 px).
 const settingsColumnWidth = 720.0;
@@ -53,9 +59,13 @@ class SettingsPage extends StatefulWidget {
     this.search,
     this.autoStart,
     this.features,
+    this.devices,
   });
 
   final ShellSettings settings;
+
+  /// Your devices (plan 15); no such section without it.
+  final DevicesController? devices;
 
   /// The library's accounts as synced; no Library section without it.
   final SyncController? sync;
@@ -135,12 +145,14 @@ class _SettingsPageState extends State<SettingsPage> {
       ?widget.readable,
       ?widget.backup,
       ?widget.search,
+      ?widget.devices,
     ]),
     builder: (context, _) {
       final typed = widget.search?.value.text.trim() ?? '';
       final words = searchWords(typed);
       final shown = [
         for (final section in [
+          ?_devices(context),
           _look(),
           _lyrics(),
           ?_library(context),
@@ -1069,10 +1081,14 @@ class _SettingRow extends StatelessWidget {
     this.below,
     this.words = const [],
     required this.control,
+    this.dot,
   });
 
   final String label;
   final String? hint;
+
+  /// A status dot before the label (Your devices).
+  final Color? dot;
 
   /// More text the settings search finds this row by: its buttons and the
   /// names it lists. The options of a [_Choices] control count by themselves.
@@ -1101,9 +1117,25 @@ class _SettingRow extends StatelessWidget {
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        Row(
+          children: [
+            if (dot case final dot?)
+              Container(
+                width: 9,
+                height: 9,
+                margin: const EdgeInsets.only(right: 8),
+                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+              ),
+            Flexible(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
         ),
         if (hint case final hint?)
           Padding(

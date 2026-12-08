@@ -1246,6 +1246,10 @@ Future<void> main(List<String> args) async {
     isPlaying: player.playing.value,
     force: force,
   );
+  devices.trackOf = (songKey) {
+    final id = store.trackOfSong(songKey);
+    return id == null ? null : library.byId(id);
+  };
   player.playing.addListener(playerChanged);
   player.currentStream.listen((_) => playerChanged());
   playback.onSeeked = () => playerChanged(force: true);
@@ -1342,6 +1346,7 @@ Future<void> main(List<String> args) async {
       backup: backup,
       readable: readable,
       autoStart: autoStart,
+      devices: devices,
     ),
   );
 }
@@ -1641,6 +1646,7 @@ class OwnsembleApp extends StatelessWidget {
     this.backup,
     this.readable,
     this.autoStart,
+    this.devices,
   });
 
   final CoverStore covers;
@@ -1668,6 +1674,9 @@ class OwnsembleApp extends StatelessWidget {
 
   /// Start with Windows; no Windows section in Settings when null.
   final AutoStart? autoStart;
+
+  /// Your devices (plan 15); none when null.
+  final DevicesController? devices;
 
   @override
   Widget build(BuildContext context) {
@@ -1699,6 +1708,7 @@ class OwnsembleApp extends StatelessWidget {
             backup: backup,
             readable: readable,
             autoStart: autoStart,
+            devices: devices,
           ),
         ),
       ),
