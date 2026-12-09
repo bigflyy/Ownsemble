@@ -1,7 +1,7 @@
 /// The screens of "Your devices" (plan 15 E1f, approved mock-ups: canvas
 /// pages Revision 3 and 4, docs/mockups/15-sync): the dialogs Turn on with
 /// the server pass, the recovery code shown once and Add a device with its
-/// QR; the phone's pages Scan code from PC, Recovery code, Your old devices
+/// QR; the phone's pages Scan a code, Recovery code, Your old devices
 /// and Getting your library; the status words for Settings and the bottom
 /// bar; and the Continue bar for what another device plays.
 library;
@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../devices/pairing.dart' show PairCode, pairPrefix;
 import '../devices/recovery_code.dart';
 import '../devices/sync_engine.dart';
 import '../devices/sync_flows.dart';
@@ -491,8 +492,13 @@ Future<void> showAddDevice(
 @visibleForTesting
 void Function(String qrText)? qrShownHook;
 
+/// For the real check: gets the text Copy as text put on the clipboard
+/// (the PC test pastes it).
+@visibleForTesting
+void Function(String text)? codeCopiedHook;
+
 /// For the real check on the emulator: stands in for the camera on Scan
-/// code from PC (the joining itself stays real).
+/// a code (the joining itself stays real).
 @visibleForTesting
 Widget Function(void Function(String text) found)? scanCameraHook;
 
@@ -512,6 +518,54 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
   bool _expired = false;
   Timer? _expiry;
 
+  /// The code was copied as text: the joining device is confirmed first.
+  bool _copied = false;
+
+  /// The open "Add NAME?" dialog, closed as a no when the code expires or
+  /// the time to answer is over.
+  Route<Object?>? _asking;
+
+  void _closeAsking() {
+    final route = _asking;
+    _asking = null;
+    if (route != null && route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  Future<void> _copy() async {
+    final showing = _showing;
+    if (showing == null) return;
+    await Clipboard.setData(ClipboardData(text: showing.qrText));
+    codeCopiedHook?.call(showing.qrText);
+    if (mounted) setState(() => _copied = true);
+  }
+
+  /// "Add NAME?" with the number the joining device shows; no answer in
+  /// [pairConfirmWait] closes it as a no.
+  Future<bool> _confirm(String name, String number) async {
+    if (!_copied) return true;
+    if (!mounted) return false;
+    final timer = Timer(pairConfirmWait, _closeAsking);
+    try {
+      final yes = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) {
+          _asking = ModalRoute.of(context);
+          return ConfirmJoinView(
+            name: name,
+            number: number,
+            phone: widget.phone,
+            onAnswer: (yes) => Navigator.of(context).pop(yes),
+          );
+        },
+      );
+      return yes ?? false;
+    } finally {
+      timer.cancel();
+      _asking = null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -523,6 +577,7 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
       _showing = null;
       _error = null;
       _expired = false;
+      _copied = false;
     });
     try {
       final showing = await widget.devices.addDevice();
@@ -537,10 +592,14 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
       _expiry = Timer(Duration(milliseconds: left.clamp(0, 600000)), () {
         if (mounted && identical(_showing, showing)) {
           showing.cancel();
+          _closeAsking();
           setState(() => _expired = true);
         }
       });
-      final name = await widget.devices.finishPairing(showing);
+      final name = await widget.devices.finishPairing(
+        showing,
+        confirm: _confirm,
+      );
       if (!mounted || !identical(_showing, showing)) return;
       if (name != null) {
         Navigator.of(context).pop(name);
@@ -573,6 +632,97 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
     phone: widget.phone,
     onAgain: _open,
     onCancel: () => Navigator.of(context).pop(),
+    copied: _copied,
+    onCopy: () => unawaited(_copy()),
+  );
+}
+
+/// "Add PC (Windows)?" (mock-up Phone-r5 "PC asks to join"): a device used
+/// the code copied as text; the user compares the number it shows.
+class ConfirmJoinView extends StatelessWidget {
+  const ConfirmJoinView({
+    super.key,
+    required this.name,
+    required this.number,
+    required this.phone,
+    required this.onAnswer,
+  });
+
+  final String name;
+  final String number;
+  final bool phone;
+  final void Function(bool yes) onAnswer;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    return AlertDialog(
+      key: const ValueKey('devices-confirm-join'),
+      title: Text('Add $name?'),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'A device used the code you copied. Check that it shows the '
+              'same number:',
+              style: TextStyle(fontSize: 14, height: 1.5, color: colors.dim),
+            ),
+            const SizedBox(height: 14),
+            Center(child: CheckNumberBox(number: number)),
+            const SizedBox(height: 14),
+            Text(
+              'Different number, or not your device? Refuse: it gets nothing, '
+              'and the code stops working.',
+              style: TextStyle(fontSize: 13, height: 1.5, color: colors.dim),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        OutlinedButton(
+          key: const ValueKey('devices-confirm-refuse'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: statusError(context),
+          ),
+          onPressed: () => onAnswer(false),
+          child: const Text('Refuse'),
+        ),
+        FilledButton(
+          key: const ValueKey('devices-confirm-add'),
+          onPressed: () => onAnswer(true),
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The 4-digit check number, large, in its box.
+class CheckNumberBox extends StatelessWidget {
+  const CheckNumberBox({super.key, required this.number});
+
+  final String number;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    key: const ValueKey('devices-check-number'),
+    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+    decoration: BoxDecoration(
+      color: OwnColors.of(context).raised,
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Text(
+      number,
+      style: const TextStyle(
+        fontSize: 36,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 10,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
+    ),
   );
 }
 
@@ -587,6 +737,8 @@ class AddDeviceView extends StatelessWidget {
     required this.phone,
     required this.onAgain,
     required this.onCancel,
+    this.copied = false,
+    this.onCopy,
   });
 
   final String? qrText;
@@ -595,6 +747,10 @@ class AddDeviceView extends StatelessWidget {
   final bool phone;
   final VoidCallback onAgain;
   final VoidCallback onCancel;
+
+  /// Copy as text was pressed (plan 15 E2, mock-up Phone-r5 / PC-add-r5).
+  final bool copied;
+  final VoidCallback? onCopy;
 
   @override
   Widget build(BuildContext context) {
@@ -631,27 +787,61 @@ class AddDeviceView extends StatelessWidget {
         ),
       );
     }
-    final where = phone
-        ? 'On the other device, open Ownsemble, then Settings › Your devices '
-              '› Scan code from PC.'
-        : 'On the phone, open Ownsemble, then Settings › Your devices › Scan '
-              'code from PC.';
+    const bold = TextStyle(fontWeight: FontWeight.w700);
+    final where = Text.rich(
+      TextSpan(
+        children: [
+          const TextSpan(text: 'A phone: ', style: bold),
+          const TextSpan(text: 'Settings › Your devices › Scan a code.\n'),
+          TextSpan(text: phone ? 'A PC: ' : 'Another PC: ', style: bold),
+          TextSpan(
+            text: phone
+                ? 'copy this code as text, send it to the PC your own way (a '
+                      'message to yourself works), then on the PC: Settings › '
+                      'Your devices › Paste a code.'
+                : 'copy this code as text and send it there your own way, '
+                      'then Settings › Your devices › Paste a code.',
+          ),
+        ],
+      ),
+      style: const TextStyle(fontSize: 14, height: 1.5),
+    );
+    final showing = qrText != null && !expired && error == null;
+    final ok = statusOk(context);
     final text = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          error ??
-              (expired
-                  ? 'The code expired. Make a new one to add a device.'
-                  : where),
-          style: const TextStyle(fontSize: 14, height: 1.5),
-        ),
+        if (error != null || expired)
+          Text(
+            error ?? 'The code expired. Make a new one to add a device.',
+            style: const TextStyle(fontSize: 14, height: 1.5),
+          )
+        else
+          where,
+        const SizedBox(height: 12),
+        if (onCopy != null)
+          OutlinedButton.icon(
+            key: const ValueKey('devices-copy-code'),
+            style: copied
+                ? OutlinedButton.styleFrom(
+                    foregroundColor: ok,
+                    side: BorderSide(color: ok),
+                  )
+                : null,
+            onPressed: showing ? onCopy : null,
+            icon: Icon(copied ? Icons.check : Icons.copy_outlined, size: 18),
+            label: Text(copied ? 'Copied' : 'Copy as text'),
+          ),
         const SizedBox(height: 10),
         Text(
-          'The code works for 10 minutes and for one device. The key goes '
-          'from this ${deviceWord(phone: phone)} to the other device, '
-          'never through the server.',
+          copied && showing
+              ? 'Copied. Paste it on the PC within 10 minutes. Before the PC '
+                    'gets anything, this ${deviceWord(phone: phone)} asks you '
+                    'to confirm it.'
+              : 'The code works for 10 minutes and for one device. The key '
+                    'goes from this ${deviceWord(phone: phone)} to the other '
+                    'device, never through the server.',
           style: TextStyle(fontSize: 13, height: 1.5, color: colors.dim),
         ),
       ],
@@ -693,13 +883,320 @@ class AddDeviceView extends StatelessWidget {
   }
 }
 
+// ------------------------------------------------- Paste a code (a PC)
+
+/// Paste a code (mock-up PC-join-r5): a PC with sync off joins with the
+/// text another device copied in Add a device (plan 15 E2): it has no
+/// camera for the QR. While the other device asks its user, both show the
+/// same number; then the library comes, as on the phone's joining page.
+Future<void> showPasteCode(BuildContext context, DevicesController devices) =>
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => _PasteCodeDialog(devices: devices),
+    );
+
+enum _PasteStep { paste, waiting, joined, failed }
+
+class _PasteCodeDialog extends StatefulWidget {
+  const _PasteCodeDialog({required this.devices});
+
+  final DevicesController devices;
+
+  @override
+  State<_PasteCodeDialog> createState() => _PasteCodeDialogState();
+}
+
+class _PasteCodeDialogState extends State<_PasteCodeDialog> {
+  final _code = TextEditingController();
+  var _step = _PasteStep.paste;
+  String? _note;
+  String? _error;
+  String? _number;
+  bool _done = false;
+  bool _joinedFirst = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_fromClipboard(opening: true));
+  }
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  /// A code on the clipboard fills the field: when the dialog opens only if
+  /// it is one, on Paste whatever is there.
+  Future<void> _fromClipboard({required bool opening}) async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    if (!mounted || text == null || text.isEmpty) return;
+    final isCode = text.startsWith(pairPrefix);
+    if (opening && !isCode) return;
+    setState(() {
+      _code.text = text;
+      _error = null;
+      _note = opening
+          ? 'There was a code on the clipboard, so it is filled in.'
+          : null;
+    });
+  }
+
+  Future<void> _join() async {
+    final text = _code.text.trim();
+    if (text.isEmpty) return;
+    if (PairCode.parse(text) == null) {
+      setState(
+        () => _error =
+            'That is not an Ownsemble code. On the phone: Settings › Your '
+            'devices › Add a device › Copy as text.',
+      );
+      return;
+    }
+    setState(() {
+      _step = _PasteStep.waiting;
+      _number = null;
+      _error = null;
+    });
+    try {
+      await widget.devices.joinByQr(
+        text,
+        onNumber: (number) {
+          if (mounted) setState(() => _number = number);
+        },
+        onJoined: () {
+          if (mounted) setState(() => _step = _PasteStep.joined);
+        },
+      );
+      if (mounted) setState(() => _done = true);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        // Let in, but the start after it failed: the group has this PC.
+        _joinedFirst = _step == _PasteStep.joined;
+        _step = _PasteStep.failed;
+        _error = flowProblemText(error);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = OwnColors.of(context);
+    final dim = TextStyle(fontSize: 14, height: 1.5, color: colors.dim);
+    final close = Navigator.of(context).pop;
+    switch (_step) {
+      case _PasteStep.paste:
+        return AlertDialog(
+          key: const ValueKey('devices-paste'),
+          title: const Text('Join with a code from your other device'),
+          content: SizedBox(
+            width: 500,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: 'On the phone: '),
+                      TextSpan(
+                        text:
+                            'Settings › Your devices › Add a device › Copy as '
+                            'text',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      TextSpan(
+                        text:
+                            '. Send it to this PC your own way, then paste it '
+                            'here.',
+                      ),
+                    ],
+                  ),
+                  style: TextStyle(fontSize: 14, height: 1.5),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Code',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('devices-paste-clipboard'),
+                      onPressed: () =>
+                          unawaited(_fromClipboard(opening: false)),
+                      child: const Text('Paste'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const ValueKey('devices-paste-field'),
+                  controller: _code,
+                  minLines: 3,
+                  maxLines: 3,
+                  onChanged: (_) => setState(() {
+                    _note = null;
+                    _error = null;
+                  }),
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  style: const TextStyle(
+                    fontFamily: 'Consolas',
+                    fontFamilyFallback: ['Cascadia Mono', 'monospace'],
+                    fontSize: 13,
+                    height: 1.45,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: '${pairPrefix}...',
+                    filled: true,
+                    fillColor: colors.raised,
+                    border: const OutlineInputBorder(),
+                    errorText: _error,
+                    errorMaxLines: 3,
+                  ),
+                ),
+                if (_note case final note?) ...[
+                  const SizedBox(height: 8),
+                  Text(note, style: dim.copyWith(fontSize: 13)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: close, child: const Text('Cancel')),
+            FilledButton(
+              key: const ValueKey('devices-paste-join'),
+              onPressed: _code.text.trim().isEmpty ? null : _join,
+              child: const Text('Join'),
+            ),
+          ],
+        );
+      case _PasteStep.waiting:
+        final number = _number;
+        return AlertDialog(
+          key: const ValueKey('devices-paste-waiting'),
+          title: const Text('Confirm on your phone'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Your phone now asks "Add ${widget.devices.deviceName}?". '
+                  'Check that it shows this number, then tap Add there.',
+                  style: dim,
+                ),
+                const SizedBox(height: 16),
+                Center(
+                  child: number == null
+                      ? const SizedBox(
+                          height: 64,
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      : CheckNumberBox(number: number),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Waiting for the phone... up to '
+                  '${pairConfirmJoinWait.inMinutes} minutes',
+                  style: dim.copyWith(fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        );
+      case _PasteStep.joined:
+        return AlertDialog(
+          key: const ValueKey('devices-paste-joined'),
+          title: Text(_done ? 'Your library is here' : 'This PC joined'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _done
+                      ? 'New changes from your other devices follow by '
+                            'themselves.'
+                      : 'Getting your history, favorites and Stacks from the '
+                            'server, decrypted on this PC. You can use the app '
+                            'meanwhile.',
+                  style: dim,
+                ),
+                const SizedBox(height: 18),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                    minHeight: 6,
+                    value: _done ? 1 : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+              key: const ValueKey('devices-paste-ok'),
+              onPressed: close,
+              child: const Text('OK'),
+            ),
+          ],
+        );
+      case _PasteStep.failed:
+        return AlertDialog(
+          key: const ValueKey('devices-paste-failed'),
+          title: Text(
+            _joinedFirst
+                ? 'Joined, but sync did not start'
+                : 'PC was not added',
+          ),
+          content: SizedBox(
+            width: 440,
+            child: Text(
+              _error ?? '',
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.5,
+                color: statusError(context),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: close, child: const Text('Close')),
+            FilledButton(
+              key: const ValueKey('devices-paste-again'),
+              onPressed: () => setState(() {
+                _step = _PasteStep.paste;
+                _error = null;
+                _note = null;
+                _code.clear();
+              }),
+              child: const Text('Paste another code'),
+            ),
+          ],
+        );
+    }
+  }
+}
+
 // --------------------------------------------------- the phone's pages
 
 /// Text for a failed join or recovery.
 String flowProblemText(Object error) => switch (error) {
   FlowFailed(problem: FlowProblem.notACode) =>
-    'That is not an Ownsemble code. On the PC: Settings › Your devices › '
-        'Add a device.',
+    'That is not an Ownsemble code. On the other device: Settings › Your '
+        'devices › Add a device.',
   FlowFailed(problem: FlowProblem.expired) =>
     'That code expired or was used. Make a new one with Add a device.',
   FlowFailed(problem: FlowProblem.noGroup) =>
@@ -708,6 +1205,11 @@ String flowProblemText(Object error) => switch (error) {
     'Cannot reach the sync server. Check the connection and try again.',
   FlowFailed(problem: FlowProblem.refused) =>
     'The code did not check out. Make a new one and try again.',
+  FlowFailed(problem: FlowProblem.declined) =>
+    'The other device refused this one. Nothing was shared with it.',
+  FlowFailed(problem: FlowProblem.taken) =>
+    'Someone else used this code first. If your other device asks "Add '
+        '...?", tap Refuse there, then make a new code.',
   RecoveryCodeError(problem: CodeProblem.neverInCode, :final character) =>
     '"$character" is never in a code: 0 and 1 are not used, nor I and O.',
   RecoveryCodeError(problem: CodeProblem.notInCode, :final character) =>
@@ -717,7 +1219,7 @@ String flowProblemText(Object error) => switch (error) {
   _ => 'Something went wrong. Try again.',
 };
 
-/// Scan code from PC (mock-up Phone-r4 "scan"): the camera; a found code
+/// Scan a code (mock-up Phone-r4 "scan"): the camera; a found code
 /// joins the group, then Getting your library shows.
 class ScanCodePage extends StatefulWidget {
   const ScanCodePage({super.key, required this.devices, this.camera});
@@ -747,7 +1249,8 @@ class _ScanCodePageState extends State<ScanCodePage> {
         MaterialPageRoute<void>(
           builder: (_) => JoiningPage(
             devices: widget.devices,
-            join: () => widget.devices.joinByQr(text),
+            join: (onNumber) =>
+                widget.devices.joinByQr(text, onNumber: onNumber),
           ),
         ),
       ),
@@ -813,7 +1316,7 @@ class _ScanCodePageState extends State<ScanCodePage> {
               ),
               const SizedBox(height: 34),
               const Text(
-                'Point at the code on your PC',
+                'Point at the code on your other device',
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
@@ -822,7 +1325,9 @@ class _ScanCodePageState extends State<ScanCodePage> {
               ),
               const SizedBox(height: 10),
               Text(
-                _error ?? 'On the PC: Settings › Your devices › Add a device',
+                _error ??
+                    'On the other device: Settings › Your devices › Add a '
+                        'device',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontSize: 14,
@@ -845,7 +1350,10 @@ class JoiningPage extends StatefulWidget {
   const JoiningPage({super.key, required this.devices, required this.join});
 
   final DevicesController devices;
-  final Future<void> Function() join;
+
+  /// Joins; gets the check number to show if the other device asks its
+  /// user to compare it (its code was also copied as text, plan 15 E2).
+  final Future<void> Function(void Function(String number) onNumber) join;
 
   @override
   State<JoiningPage> createState() => _JoiningPageState();
@@ -853,6 +1361,18 @@ class JoiningPage extends StatefulWidget {
 
 class _JoiningPageState extends State<JoiningPage> {
   bool _done = false;
+
+  /// The check number, shown when the welcome is slow to come: the other
+  /// device then asks its user to compare it.
+  String? _number;
+  bool _slow = false;
+  Timer? _slowTimer;
+
+  @override
+  void dispose() {
+    _slowTimer?.cancel();
+    super.dispose();
+  }
 
   /// Whether the first round brought everything (not offline part way).
   bool _complete = false;
@@ -865,8 +1385,17 @@ class _JoiningPageState extends State<JoiningPage> {
   }
 
   Future<void> _run() async {
+    // Out of initState first: the join may report its number at once.
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted) return;
     try {
-      await widget.join();
+      _slowTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _slow = true);
+      });
+      await widget.join((number) {
+        if (mounted) setState(() => _number = number);
+      });
+      _slowTimer?.cancel();
       final state = widget.devices.last?.state;
       if (mounted) {
         setState(() {
@@ -920,6 +1449,20 @@ class _JoiningPageState extends State<JoiningPage> {
                               'use the app meanwhile.'),
                 style: TextStyle(fontSize: 14, height: 1.5, color: colors.dim),
               ),
+              if (_error == null && !_done && _slow && _number != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  'If the other device asks "Add ...?", check that it shows '
+                  'this number:',
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 1.5,
+                    color: colors.dim,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Center(child: CheckNumberBox(number: _number!)),
+              ],
               const SizedBox(height: 20),
               if (_error == null)
                 ClipRRect(

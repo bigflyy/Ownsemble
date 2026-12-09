@@ -403,23 +403,37 @@ class DevicesController extends ChangeNotifier {
       ShowingPairing.open(await _sodiumNow(), _api(_identity!), _identity!);
 
   /// Waits for the scanning device and lets it in; returns its name, or
-  /// null when cancelled or the code expired.
-  Future<String?> finishPairing(ShowingPairing showing) async {
-    final done = await showing.waitAndWelcome(_identity!);
+  /// null when cancelled, refused or the code expired. [confirm] asks the
+  /// user first (the code was copied as text, plan 15 E2).
+  Future<String?> finishPairing(
+    ShowingPairing showing, {
+    Future<bool> Function(String name, String number)? confirm,
+  }) async {
+    final done = await showing.waitAndWelcome(_identity!, confirm: confirm);
     if (done == null) return null;
     await _keep(done.identity, fromFlow: true);
     _notify();
     return done.name;
   }
 
-  /// Joins by a scanned QR (the phone), then starts recording and fetches
-  /// the library. Throws [FlowFailed].
-  Future<void> joinByQr(String qrText) async {
+  /// Joins by a scanned QR or a pasted code, then starts recording and
+  /// fetches the library. [onNumber] gets the check number the other
+  /// device asks its user to compare when the code was copied (plan 15
+  /// E2). [onJoined] runs once the group let this device in, before the
+  /// library comes. Throws [FlowFailed].
+  Future<void> joinByQr(
+    String qrText, {
+    void Function(String number)? onNumber,
+    VoidCallback? onJoined,
+  }) async {
     final identity = await joinByCode(
       sodium: await _sodiumNow(),
       qrText: qrText,
       deviceName: deviceName,
+      wait: pairConfirmJoinWait,
+      onNumber: onNumber,
     );
+    onJoined?.call();
     await _joined(identity);
   }
 

@@ -1,6 +1,9 @@
 // A Your devices controller for the screens' tests and shots: every state
 // set by hand, no server, no rounds.
+import 'dart:async';
 import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 
 import 'package:ownsemble/devices/recovery_code.dart';
 import 'package:ownsemble/devices/sync_engine.dart';
@@ -44,6 +47,15 @@ class FakeDevices extends DevicesController {
   int turnOnCalls = 0;
   Set<String>? removed;
   bool stopped = false;
+
+  /// What joinByQr does (plan 15 E2): gives [joinNumber], waits for
+  /// [joinWelcome] when set, throws [joinError] or says joined, then waits
+  /// for [joinLibrary] when set.
+  String joinNumber = '4821';
+  Completer<void>? joinWelcome;
+  Object? joinError;
+  Completer<void>? joinLibrary;
+  final joinedCodes = <String>[];
 
   void set({
     SyncState? state,
@@ -111,6 +123,22 @@ class FakeDevices extends DevicesController {
     if (recoveryError case final error?) throw error;
     RecoveryCode.read(typed);
     return RecoveryFound('s', 'g', Uint8List(32), const []);
+  }
+
+  @override
+  Future<void> joinByQr(
+    String qrText, {
+    void Function(String number)? onNumber,
+    VoidCallback? onJoined,
+  }) async {
+    joinedCodes.add(qrText);
+    onNumber?.call(joinNumber);
+    if (joinWelcome case final welcome?) await welcome.future;
+    if (joinError case final error?) throw error;
+    onJoined?.call();
+    if (joinLibrary case final library?) await library.future;
+    isOn = true;
+    notifyListeners();
   }
 
   @override

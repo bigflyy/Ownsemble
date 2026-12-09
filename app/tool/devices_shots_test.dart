@@ -10,14 +10,17 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/devices/pairing.dart' show PairCode;
 import 'package:ownsemble/devices/recovery_code.dart';
 import 'package:ownsemble/devices/sync_engine.dart';
+import 'package:ownsemble/devices/sync_flows.dart';
 import 'package:ownsemble/devices/sync_seal.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/track.dart';
@@ -480,6 +483,139 @@ void main() {
       }
     });
 
+    // Plan 15 E2 (mock-ups PC-join-r5, PC-add-r5): a PC joins by a pasted
+    // code; Add a device copies its code as text and asks before adding.
+    testWidgets('Paste a code: filled, not a code, waiting, joined, refused', (
+      tester,
+    ) async {
+      // A pairing text of the real form (made-up keys).
+      final pairText = PairCode(
+        server: 'https://ownsemble.example.org',
+        token: Uint8List(16)..fillRange(0, 16, 3),
+        key: Uint8List(32)..fillRange(0, 32, 5),
+        secret: Uint8List(32)..fillRange(0, 32, 7),
+      ).text;
+      var clip = pairText;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData'
+            ? <String, Object?>{'text': clip}
+            : null,
+      );
+      final devices = devicesFor('off', phone: false);
+      final boundary = await pumpScreen(
+        tester,
+        devices,
+        phone: false,
+        size: pcSize,
+      );
+      await tester.tap(find.byKey(const ValueKey('devices-paste-open')));
+      await settle(tester);
+      expect(find.text(pairText), findsOne);
+      await save(tester, boundary, 'pc-paste');
+      clip = 'https://vk.com/audios123456';
+      await tester.tap(find.byKey(const ValueKey('devices-paste-clipboard')));
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('devices-paste-join')));
+      await settle(tester);
+      await save(tester, boundary, 'pc-paste-notcode');
+      clip = pairText;
+      await tester.tap(find.byKey(const ValueKey('devices-paste-clipboard')));
+      await settle(tester);
+      devices.joinWelcome = Completer<void>();
+      devices.joinLibrary = Completer<void>();
+      await tester.tap(find.byKey(const ValueKey('devices-paste-join')));
+      await settle(tester);
+      expect(find.text('4821'), findsOne);
+      await save(tester, boundary, 'pc-paste-waiting');
+      devices.joinWelcome!.complete();
+      await settle(tester);
+      await save(tester, boundary, 'pc-paste-joined');
+      devices.joinLibrary!.complete();
+      await settle(tester);
+      await save(tester, boundary, 'pc-paste-done');
+      expect(devices.joinedCodes, [pairText]);
+      await tester.tap(find.byKey(const ValueKey('devices-paste-ok')));
+      await settle(tester);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
+    });
+
+    testWidgets('Paste a code: the phone refused', (tester) async {
+      final pairText = PairCode(
+        server: 'https://ownsemble.example.org',
+        token: Uint8List(16)..fillRange(0, 16, 3),
+        key: Uint8List(32)..fillRange(0, 32, 5),
+        secret: Uint8List(32)..fillRange(0, 32, 7),
+      ).text;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData'
+            ? <String, Object?>{'text': pairText}
+            : null,
+      );
+      final devices = devicesFor('off', phone: false)
+        ..joinError = const FlowFailed(FlowProblem.declined, '');
+      final boundary = await pumpScreen(
+        tester,
+        devices,
+        phone: false,
+        size: pcSize,
+      );
+      await tester.tap(find.byKey(const ValueKey('devices-paste-open')));
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('devices-paste-join')));
+      await settle(tester);
+      await save(tester, boundary, 'pc-paste-declined');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
+    });
+
+    testWidgets('Add a device copied, then Add PC (Windows)?', (tester) async {
+      final devices = devicesFor('on', phone: false);
+      final boundary = await pumpScreen(
+        tester,
+        devices,
+        phone: false,
+        size: pcSize,
+      );
+      final context = screenContext(tester);
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (context) => AddDeviceView(
+            qrText: _sampleQr,
+            expired: false,
+            error: null,
+            phone: false,
+            onAgain: () {},
+            onCancel: () => Navigator.of(context).pop(),
+            copied: true,
+            onCopy: () {},
+          ),
+        ),
+      );
+      await settle(tester);
+      await save(tester, boundary, 'pc-add-copied');
+      unawaited(
+        showDialog<bool>(
+          context: context,
+          builder: (context) => ConfirmJoinView(
+            name: 'PC (Windows)',
+            number: '7305',
+            phone: false,
+            onAnswer: (yes) => Navigator.of(context).pop(yes),
+          ),
+        ),
+      );
+      await settle(tester);
+      await save(tester, boundary, 'pc-confirm');
+    });
+
     testWidgets('Remove, New code and Stop ask first', (tester) async {
       final devices = devicesFor('on', phone: false);
       final boundary = await pumpScreen(
@@ -608,7 +744,7 @@ void main() {
         navigator.push(
           MaterialPageRoute<void>(
             builder: (_) =>
-                JoiningPage(devices: devices, join: () => joining.future),
+                JoiningPage(devices: devices, join: (_) => joining.future),
           ),
         ),
       );
@@ -646,6 +782,73 @@ void main() {
       );
       await settle(tester);
       await save(tester, boundary, 'phone-add');
+    });
+
+    testWidgets('Add a device copied, Add PC?, joining with a number', (
+      tester,
+    ) async {
+      final devices = devicesFor('on', phone: true);
+      final boundary = await pumpScreen(
+        tester,
+        devices,
+        phone: true,
+        size: phoneSize,
+      );
+      final context = screenContext(tester);
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (context) => AddDeviceView(
+            qrText: _sampleQr,
+            expired: false,
+            error: null,
+            phone: true,
+            onAgain: () {},
+            onCancel: () => Navigator.of(context).pop(),
+            copied: true,
+            onCopy: () {},
+          ),
+        ),
+      );
+      await settle(tester);
+      await save(tester, boundary, 'phone-add-copied');
+      unawaited(
+        showDialog<bool>(
+          context: context,
+          builder: (context) => ConfirmJoinView(
+            name: 'PC (Windows)',
+            number: '4821',
+            phone: true,
+            onAnswer: (yes) => Navigator.of(context).pop(yes),
+          ),
+        ),
+      );
+      await settle(tester);
+      await save(tester, boundary, 'phone-confirm');
+      Navigator.of(context).pop();
+      Navigator.of(context).pop();
+      await settle(tester);
+      final joining = Completer<void>();
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => JoiningPage(
+              devices: devices,
+              join: (onNumber) {
+                onNumber('4821');
+                return joining.future;
+              },
+            ),
+          ),
+        ),
+      );
+      await settle(tester); // the page opens and starts its 3 s timer
+      await tester.pump(const Duration(seconds: 4));
+      await settle(tester);
+      expect(find.text('4821'), findsOne);
+      await save(tester, boundary, 'phone-joining-number');
+      joining.complete();
+      await settle(tester);
     });
 
     testWidgets('Continue from PC', (tester) async {

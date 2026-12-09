@@ -39,7 +39,7 @@ extension _DevicesSection on _SettingsPageState {
             _SettingRow(
               label: 'Sync with your other devices',
               hint: what,
-              words: const ['Scan code from PC', 'I have a recovery code'],
+              words: const ['Scan a code', 'I have a recovery code'],
               below: Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Column(
@@ -51,7 +51,7 @@ extension _DevicesSection on _SettingsPageState {
                         minimumSize: const Size.fromHeight(48),
                       ),
                       icon: const Icon(Icons.qr_code_scanner),
-                      label: const Text('Scan code from PC'),
+                      label: const Text('Scan a code'),
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => ScanCodePage(devices: devices),
@@ -85,17 +85,38 @@ extension _DevicesSection on _SettingsPageState {
           ],
         );
       }
+      // A PC joins a group by a code copied on another device (plan 15
+      // E2, mock-up PC-join-r5): it has no camera for the QR.
       return _Section(
         title: 'Your devices',
         rows: [
           _SettingRow(
             label: 'Sync with your other devices',
             hint: what,
-            words: const ['Turn on'],
-            control: FilledButton(
-              key: const ValueKey('devices-turn-on-open'),
-              onPressed: () => showTurnOn(context, devices),
-              child: const Text('Turn on'),
+            words: const ['Turn on', 'Paste a code'],
+            below: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Already syncing on your phone? Paste a code from it. First '
+                'device? Turn on.',
+                style: TextStyle(fontSize: 13, color: colors.dim),
+              ),
+            ),
+            control: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                OutlinedButton(
+                  key: const ValueKey('devices-paste-open'),
+                  onPressed: () => showPasteCode(context, devices),
+                  child: const Text('Paste a code...'),
+                ),
+                FilledButton(
+                  key: const ValueKey('devices-turn-on-open'),
+                  onPressed: () => showTurnOn(context, devices),
+                  child: const Text('Turn on'),
+                ),
+              ],
             ),
           ),
         ],
