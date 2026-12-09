@@ -160,7 +160,12 @@ void main() {
     );
     final pcDevice = devices.identity!.device;
     await check.put('pc-device', pcDevice);
-    check.say('on: device $pcDevice, ${devices.devices().length} listed');
+    // The group id is no key; a test group on the deployed server is
+    // deleted by it afterwards (admin.sh delete-group).
+    check.say(
+      'on: device $pcDevice, group ${devices.identity!.group}, '
+      '${devices.devices().length} listed',
+    );
     await check.shot(tester, '1c-on');
 
     // The phone app is up (its first build is slow): the QR lasts 10 minutes.
