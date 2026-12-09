@@ -33,6 +33,9 @@ const pairMessage2MaxBytes = 64 * 1024;
 const deviceNameMaxLength = 100;
 
 /// What the QR carries.
+/// Hosts a QR may name over plain http: this device itself.
+const loopbackHosts = {'127.0.0.1', 'localhost', '::1', '[::1]'};
+
 class PairCode {
   PairCode({
     required this.server,
@@ -63,7 +66,7 @@ class PairCode {
 
   /// The code in [text], or null if it is not one: another prefix, another
   /// version, a field missing, twice or unknown, wrong sizes, or a server
-  /// that is not https.
+  /// that is not https (plain http only for a loopback server).
   static PairCode? parse(String text) {
     if (!text.startsWith(pairPrefix)) return null;
     final fields = <String, String>{};
@@ -79,7 +82,13 @@ class PairCode {
     try {
       final server = Uri.decodeComponent(fields['r']!);
       final uri = Uri.parse(server);
-      if (uri.scheme != 'https' || uri.host.isEmpty) return null;
+      if (uri.host.isEmpty) return null;
+      // http only for a server on this very device (the agent's real
+      // checks run a local server; the phone reaches it by adb reverse).
+      if (uri.scheme != 'https' &&
+          !(uri.scheme == 'http' && loopbackHosts.contains(uri.host))) {
+        return null;
+      }
       final token = fromB64url(fields['t']!);
       final key = fromB64url(fields['k']!);
       final secret = fromB64url(fields['s']!);

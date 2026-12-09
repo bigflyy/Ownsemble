@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'backup/backup_remote.dart';
 import 'backup/library_backup.dart';
 import 'bench/speed_bench.dart';
+import 'devices/sync_api.dart' show defaultSyncServer;
 import 'devices/sync_identity.dart';
 import 'karaoke/instrumental_job.dart';
 import 'karaoke/karaoke_audio.dart';
@@ -105,12 +106,14 @@ class AppOptions {
     this.cacheWhileStreaming = true,
     this.backupBranch,
     this.startedByWindows = false,
+    this.syncServer,
   });
 
   /// Parses `--data-dir DIR --vk-session FILE [--vk-session FILE] --vk-login-seed
   /// FILE --muted --metrics FILE
   /// --bench FILE --bench-parts a,b --bench-volume N --mpv name=value ...
-  /// --mpv-log --backup-branch NAME --autostart`. Without `--data-dir` the
+  /// --mpv-log --backup-branch NAME --autostart --sync-server URL`. Without
+  /// `--data-dir` the
   /// data folder is [defaultDataDir] (see platform_features.dart).
   factory AppOptions.parse(List<String> args, {String? defaultDataDir}) {
     String? valueOf(String name) {
@@ -138,6 +141,7 @@ class AppOptions {
       cacheWhileStreaming: !args.contains('--no-stream-cache'),
       backupBranch: valueOf('--backup-branch'),
       startedByWindows: args.contains('--autostart'),
+      syncServer: valueOf('--sync-server'),
       mpvOptions: {
         for (var i = 0; i + 1 < args.length; i++)
           if (args[i] == '--mpv' && args[i + 1].contains('='))
@@ -154,6 +158,10 @@ class AppOptions {
   /// repository instead of its main branch, so the user's backups stay
   /// apart from the test account's.
   final String? backupBranch;
+
+  /// The sync server new groups are made on, instead of the deployed one:
+  /// the agent's real checks run one on this PC (plan 15 E1g).
+  final String? syncServer;
 
   /// Started by Windows at sign-in (the start-up entry's --autostart): the
   /// window starts minimized, or hidden in the tray when that is chosen.
@@ -1226,13 +1234,22 @@ Future<void> main(List<String> args) async {
       SessionKeeping.thisRunOnly => MemoryIdentity(),
     },
     deviceName: await thisDeviceName(),
+    server: options.syncServer ?? defaultSyncServer,
     onLibraryChanged: () {
+      // Runs on the UI thread after every round that brought changes in:
+      // its time goes to perf.log, to see what a big library costs.
+      final clock = Stopwatch()..start();
       reloadLibrary();
+      final libraryMs = clock.elapsedMilliseconds;
       collections.reloadAll();
       filters.reloadViews(store.readSetting(SongFilters.viewsSetting));
       if (filters.loaded) filters.reload();
       player.versions?.reload();
       lyrics.storedChanged();
+      logPerf(
+        'sync reload ${clock.elapsedMilliseconds} ms '
+        '(library $libraryMs ms, ${library.all.length} songs)',
+      );
     },
     log: logPerf,
   );

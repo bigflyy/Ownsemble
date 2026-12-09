@@ -485,6 +485,17 @@ Future<void> showAddDevice(
   );
 }
 
+/// For the agent's real check (integration_test/sync_pc_live_test.dart):
+/// gets the text of each QR code Add a device shows, so the emulator, which
+/// has no camera pointed at this screen, can join with it.
+@visibleForTesting
+void Function(String qrText)? qrShownHook;
+
+/// For the real check on the emulator: stands in for the camera on Scan
+/// code from PC (the joining itself stays real).
+@visibleForTesting
+Widget Function(void Function(String text) found)? scanCameraHook;
+
 class _AddDeviceDialog extends StatefulWidget {
   const _AddDeviceDialog({required this.devices, required this.phone});
 
@@ -520,6 +531,7 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
         return;
       }
       setState(() => _showing = showing);
+      qrShownHook?.call(showing.qrText);
       final left = showing.expiresMs - DateTime.now().millisecondsSinceEpoch;
       _expiry?.cancel();
       _expiry = Timer(Duration(milliseconds: left.clamp(0, 600000)), () {
@@ -746,6 +758,7 @@ class _ScanCodePageState extends State<ScanCodePage> {
   Widget build(BuildContext context) {
     final camera =
         widget.camera?.call(_found) ??
+        scanCameraHook?.call(_found) ??
         MobileScanner(
           onDetect: (capture) {
             for (final code in capture.barcodes) {

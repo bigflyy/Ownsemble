@@ -543,6 +543,29 @@ void main() {
       expect(PairCode.parse('${p['qr']}&v=1'), isNull);
     });
 
+    test('plain http only for a server on this device', () {
+      String withServer(String server) => PairCode(
+        server: server,
+        token: code.token,
+        key: code.key,
+        secret: code.secret,
+      ).text;
+      for (final server in [
+        'http://127.0.0.1:18936',
+        'http://localhost:18936',
+        'http://[::1]:18936',
+      ]) {
+        expect(PairCode.parse(withServer(server))?.server, server);
+      }
+      for (final server in [
+        'http://10.0.2.2:18936',
+        'http://127.0.0.1.example.org',
+        'ftp://127.0.0.1',
+      ]) {
+        expect(PairCode.parse(withServer(server)), isNull, reason: server);
+      }
+    });
+
     test('message 1 is Python\'s byte for byte, and the PC opens it', () {
       expect(hello.toWire(), p['hello']);
       final m1 = joiner().message1(
