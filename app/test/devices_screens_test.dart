@@ -74,6 +74,28 @@ void main() {
       );
     });
 
+    test('changes held for a newer app are told after a good round', () {
+      // Found by the real check F1d: a round that went through while
+      // changes of a newer format wait unread said only "Up to date".
+      devices.set(on: true, state: SyncState.upToDate, held: 2, checkedMs: 0);
+      final status = devicesStatus(devices, phone: true);
+      expect(status.title, 'Update Ownsemble to receive 2 changes');
+      expect(status.bar, 'Update to receive changes');
+      expect(status.tone, StatusTone.warn);
+      devices.set(on: true, state: SyncState.upToDate, held: 1, checkedMs: 0);
+      expect(
+        devicesStatus(devices, phone: true).title,
+        'Update Ownsemble to receive 1 change',
+      );
+      devices.set(on: true, state: SyncState.updateApp, held: 1, checkedMs: 0);
+      expect(
+        devicesStatus(devices, phone: true).title,
+        'Update Ownsemble to receive 1 change',
+      );
+      devices.set(on: true, state: SyncState.upToDate, checkedMs: 0);
+      expect(devicesStatus(devices, phone: true).title, 'Up to date');
+    });
+
     test('a rolled-back library says so before any round', () {
       devices.rolledBack = true;
       expect(devicesStatus(devices, phone: false).tone, StatusTone.error);

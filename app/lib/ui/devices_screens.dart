@@ -114,6 +114,16 @@ DevicesStatus devicesStatus(DevicesController devices, {required bool phone}) {
   }
   final at = _hhmm(last.checkedMs);
   return switch (last.state) {
+    // Protocol section 9: changes of a newer app wait here unread.
+    SyncState.upToDate when last.held > 0 => DevicesStatus(
+      'Update Ownsemble to receive ${last.held} '
+          'change${last.held == 1 ? '' : 's'}',
+      'Checked $at. Another device has a newer version of Ownsemble; its '
+          'newer changes wait on $here until this app is updated. Everything '
+          'else syncs.',
+      'Update to receive changes',
+      StatusTone.warn,
+    ),
     SyncState.upToDate => DevicesStatus(
       'Up to date',
       'Checked $at · all changes are on the server',
@@ -135,7 +145,8 @@ DevicesStatus devicesStatus(DevicesController devices, {required bool phone}) {
     ),
     SyncState.updateApp => DevicesStatus(
       last.held > 0
-          ? 'Update Ownsemble to receive ${last.held} changes'
+          ? 'Update Ownsemble to receive ${last.held} '
+                'change${last.held == 1 ? '' : 's'}'
           : 'Update Ownsemble to go on syncing',
       'Another device has a newer version of Ownsemble. '
           '${phone ? 'This phone' : 'This PC'} still sends its own changes.',
