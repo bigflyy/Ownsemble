@@ -2263,11 +2263,13 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
 
   /// Entries of [stackId], top (newest added) first. Ordered by the add
   /// time, not the row id: an entry received from another device may get
-  /// its row after newer ones made here.
+  /// its row after newer ones made here. Entries added in the same
+  /// millisecond go by their sync id, which every device shares (the row
+  /// id last, for entries made while sync was off).
   List<StackEntry> stackEntries(int stackId) => [
     for (final row in _db.select(
       'SELECT id, track_id, added_at_ms FROM stack_entries '
-      'WHERE stack_id = ? ORDER BY added_at_ms DESC, id DESC',
+      'WHERE stack_id = ? ORDER BY added_at_ms DESC, sync_id DESC, id DESC',
       [stackId],
     ))
       StackEntry(

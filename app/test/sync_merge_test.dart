@@ -393,6 +393,21 @@ void main() {
     expect(phone.store.changes.summary()[pcId], 2, reason: 'still held');
   });
 
+  test('Stack songs added in the same millisecond keep one order', () {
+    // Found by the real check F1a: the tie went to each device's own row
+    // id, so a device that got the entries in another order (a snapshot
+    // lists them by key) showed the two songs swapped.
+    final stack = pc.store.createStack('Смесь', atMs: 1);
+    pc.store.addToStack(stack, pc.idOf('vk:-1_2'), atMs: 2);
+    pc.store.addToStack(stack, pc.idOf('vk:3_4'), atMs: 2);
+    final changes = pc.held();
+    phone.store.applyReceived([
+      ...changes.where((c) => c.kind != 'stackEntry'),
+      ...changes.where((c) => c.kind == 'stackEntry').toList().reversed,
+    ]);
+    expect(phone.state()['stacks'], pc.state()['stacks']);
+  });
+
   test('both devices end the same in any order, with repeats', () {
     final stack = pc.store.createStack('Смесь', atMs: 1);
     pc.store.addToStack(stack, pc.idOf('vk:3_4'), atMs: 2);
