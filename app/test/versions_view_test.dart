@@ -239,6 +239,39 @@ void main() {
     expect(find.text('different recording'), findsOneWidget);
   });
 
+  // The user, 2026-12-09 ("still shows 1 hour"): VK lists some reuploads
+  // as 1:04:01 that play 4:04. The row shows what the file plays.
+  testWidgets(
+    'a swapped song shows the length its file plays, the listed one on '
+    'hover',
+    (tester) async {
+      final song = swappedSong(); // listed 3:39
+      versions = VersionBook(
+        store: store,
+        find: (track, route, progress) async => [
+          upload('6_1', 226.5, listed: 226),
+        ],
+        measure: (route) async => null,
+      );
+      player.versions = versions;
+      await pumpScreen(tester);
+      expect(find.text('3:39'), findsOneWidget);
+      await versions.decide(
+        song,
+        player.ownRoutesFor(song).single,
+        const FileFacts(bytes: 9062443, seconds: 226.5),
+      );
+      // No list refresh: the cell follows the versions itself.
+      await tester.pumpAndSettle();
+      expect(find.text('3:39'), findsNothing);
+      expect(find.text('3:47'), findsOneWidget);
+      expect(
+        find.byTooltip('The file that plays lasts this long. VK lists 3:39.'),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets('the search starts when the menu opens; uploads show as VK '
       'answers, lengths as they are measured', (tester) async {
     // M1 (user, 2026-11-06): every VK song offers its versions.

@@ -2682,6 +2682,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 periodPlays: filters?.periodPlays(track.id),
                 allTimePlays: filters?.allTimePlays(track.id),
                 now: filters?.now,
+                versions: version == null
+                    ? widget.playback.player.versions
+                    : null,
                 cover: library.rowCover(track),
                 stored:
                     _storage?.stateOf(track) ??
@@ -4419,6 +4422,7 @@ class _SongRow extends StatelessWidget {
     this.outsideMeaning,
     this.tagsUnderTitle = false,
     this.playColumns = PlayColumns.none,
+    this.versions,
     this.periodPlays,
     this.allTimePlays,
     this.now,
@@ -4441,6 +4445,10 @@ class _SongRow extends StatelessWidget {
 
   /// Which play columns show (Songs only).
   final PlayColumns playColumns;
+
+  /// Where the length of the file that plays comes from, when the app
+  /// measured it (a song whose VK file was found swapped).
+  final VersionBook? versions;
 
   /// The song's plays in the page's period, and of all time.
   final SongPlays? periodPlays;
@@ -4830,24 +4838,10 @@ class _SongRow extends StatelessWidget {
                           blank: !(statsOf ?? track).inLibrary,
                         ),
                         const SizedBox(width: 14),
-                        SizedBox(
-                          width: 44,
-                          // "1:04:01" is shrunk to fit, not wrapped.
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerRight,
-                            child: Text(
-                              formatDuration(
-                                Duration(seconds: track.durationSec),
-                              ),
-                              textAlign: TextAlign.right,
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: colors.dim2,
-                              ),
-                            ),
-                          ),
+                        _LengthCell(
+                          track: track,
+                          versions: versions,
+                          color: colors.dim2,
                         ),
                         if (phone)
                           Builder(
@@ -5088,6 +5082,61 @@ class _SourceMark extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// A song row's length: the listed one, or the length of the file that
+/// really plays when the app measured it and VK's listing is off by more
+/// than a few seconds (VK lists some reuploads as 1:04:01 that play 4:04;
+/// the user, 2026-12-09: "still shows 1 hour"). The listed length is on
+/// hover then.
+class _LengthCell extends StatelessWidget {
+  const _LengthCell({
+    required this.track,
+    required this.versions,
+    required this.color,
+  });
+
+  final Track track;
+  final VersionBook? versions;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final versions = this.versions;
+    if (versions == null) return _cell(null);
+    return ListenableBuilder(
+      listenable: versions,
+      builder: (context, _) => _cell(versions.choiceFor(track)?.expectSeconds),
+    );
+  }
+
+  Widget _cell(double? played) {
+    final listedSec = track.durationSec;
+    final differs = played != null && (played - listedSec).abs() > 3;
+    final text = SizedBox(
+      width: 44,
+      // "1:04:01" is shrunk to fit, not wrapped.
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerRight,
+        child: Text(
+          formatDuration(
+            Duration(seconds: differs ? played.round() : listedSec),
+          ),
+          textAlign: TextAlign.right,
+          maxLines: 1,
+          style: TextStyle(fontSize: 13, color: color),
+        ),
+      ),
+    );
+    if (!differs) return text;
+    return Tooltip(
+      message:
+          'The file that plays lasts this long. VK lists '
+          '${formatDuration(Duration(seconds: listedSec))}.',
+      child: text,
     );
   }
 }
