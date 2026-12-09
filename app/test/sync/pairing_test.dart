@@ -743,5 +743,41 @@ void main() {
         refusedFor(SealRefusal.tag),
       );
     });
+
+    // Plan 15 E2: a code copied as text is confirmed by a number both
+    // screens show; a no goes back sealed.
+    test('both devices show the same check number, a stranger another', () {
+      final s = shower();
+      final j = joiner();
+      s.openMessage1(j.message1());
+      expect(s.checkNumber, j.checkNumber);
+      expect(s.checkNumber, matches(RegExp(r'^[0-9]{4}$')));
+      // Fixed keys give a fixed number on every build.
+      expect(j.checkNumber, joiner().checkNumber);
+      // A stranger who read the copied text joins with another key: its
+      // number differs (fixed seed, so the test never flakes).
+      final stranger = PairJoiner(
+        sodium,
+        code,
+        hello,
+        seed: Uint8List.fromList(List.filled(32, 7)),
+      );
+      final s2 = shower()..openMessage1(stranger.message1());
+      expect(s2.checkNumber, stranger.checkNumber);
+      expect(stranger.checkNumber, isNot(j.checkNumber));
+      expect(() => shower().checkNumber, throwsStateError);
+    });
+
+    test('a refusal opens as PairRefused, never as a welcome', () {
+      final s = shower();
+      final j = joiner();
+      s.openMessage1(j.message1());
+      expect(() => j.openMessage2(s.refusal()), throwsA(isA<PairRefused>()));
+      // Only the device that sent message 1 can open it.
+      final s2 = shower();
+      final j2 = PairJoiner(sodium, code, hello);
+      s2.openMessage1(j2.message1());
+      expect(() => j.openMessage2(s2.refusal()), refusedFor(SealRefusal.open));
+    });
   });
 }

@@ -82,6 +82,97 @@ void main() {
     expect(pc.store.deviceNames().values, contains('Redmi Note 14 Pro'));
   }, skip: missing);
 
+  // Plan 15 E2: a code copied as text; the device in the group asks its
+  // user, who compares the number the joining PC shows.
+  test('a pasted code joins after a yes with the same number; a no adds '
+      'nothing and the PC hears it', () async {
+    final phone = Device('Redmi Note 14 Pro');
+    await phone.turnOnAt(sodium, server.url);
+    final api = phone.api(server.url);
+
+    var showing = await ShowingPairing.open(sodium, api, phone.identity!);
+    final asked = <String>[];
+    var welcomed = showing.waitAndWelcome(
+      phone.identity!,
+      confirm: (name, number) async {
+        asked.add('$name $number');
+        return true;
+      },
+    );
+    String? shown;
+    final pcIdentity = await joinByCode(
+      sodium: sodium,
+      qrText: showing.qrText,
+      deviceName: 'PC (Windows)',
+      apiFor: local,
+      wait: pairConfirmJoinWait,
+      onNumber: (number) => shown = number,
+    );
+    final result = (await welcomed)!;
+    expect(asked, ['PC (Windows) $shown']);
+    expect(result.name, 'PC (Windows)');
+    expect(pcIdentity.lists.last.list.current(pcIdentity.device), isNotNull);
+    phone.identity = result.identity;
+
+    // A no: the joining device hears it, and the list stays as it was.
+    final listsBefore = phone.identity!.lists.length;
+    showing = await ShowingPairing.open(sodium, api, phone.identity!);
+    welcomed = showing.waitAndWelcome(
+      phone.identity!,
+      confirm: (name, number) async => false,
+    );
+    await expectLater(
+      joinByCode(
+        sodium: sodium,
+        qrText: showing.qrText,
+        deviceName: 'Stranger',
+        apiFor: local,
+        wait: pairConfirmJoinWait,
+      ),
+      throwsA(
+        isA<FlowFailed>().having((e) => e.problem, 'p', FlowProblem.declined),
+      ),
+    );
+    expect(await welcomed, isNull);
+    expect(phone.identity!.lists.length, listsBefore);
+    api.close();
+  }, skip: missing);
+
+  test('a code someone else used first says so, not "expired"', () async {
+    final phone = Device('Redmi Note 14 Pro');
+    await phone.turnOnAt(sodium, server.url);
+    final api = phone.api(server.url);
+    final showing = await ShowingPairing.open(sodium, api, phone.identity!);
+    // The stranger's hello is in; nobody answers it here.
+    final stranger = joinByCode(
+      sodium: sodium,
+      qrText: showing.qrText,
+      deviceName: 'PC (Windows)',
+      apiFor: local,
+      wait: const Duration(seconds: 2),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await expectLater(
+      joinByCode(
+        sodium: sodium,
+        qrText: showing.qrText,
+        deviceName: 'PC (Windows)',
+        apiFor: local,
+      ),
+      throwsA(
+        isA<FlowFailed>().having((e) => e.problem, 'p', FlowProblem.taken),
+      ),
+    );
+    await expectLater(
+      stranger,
+      throwsA(
+        isA<FlowFailed>().having((e) => e.problem, 'p', FlowProblem.expired),
+      ),
+    );
+    showing.cancel();
+    api.close();
+  }, skip: missing);
+
   test('not a code, and a code whose mailbox is gone', () async {
     await expectLater(
       joinByCode(sodium: sodium, qrText: 'hello', deviceName: 'X'),

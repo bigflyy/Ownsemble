@@ -35,6 +35,14 @@ enum FlowProblem {
 
   /// A message, list or code did not check out.
   refused,
+
+  /// The user of the device that showed the code refused this device
+  /// (the check number did not match, or it was not theirs).
+  declined,
+
+  /// Another device used the code first (a pasted code someone else read):
+  /// the other device's user should refuse it.
+  taken,
 }
 
 class FlowFailed implements Exception {
@@ -74,6 +82,17 @@ Future<SyncIdentity> putNextList(
 }
 
 // --------------------------------------------------------- adding a device
+
+/// How long the device in the group asks its user to compare the check
+/// number of a copied code; no answer by then counts as a no. The joining
+/// device waits [pairConfirmJoinWait] for the welcome, so it never gives
+/// up on a device that is then added.
+const pairConfirmWait = Duration(minutes: 2);
+const pairConfirmJoinWait = Duration(minutes: 3);
+
+/// Mailbox time a yes must leave for the list and the welcome; less, and
+/// the device is refused instead of added without ever getting the key.
+const pairWelcomeMargin = Duration(seconds: 30);
 
 /// The device in the group showing a QR (Your devices > Add a device).
 class ShowingPairing {
@@ -122,12 +141,24 @@ class ShowingPairing {
   /// Stops [waitAndWelcome] at its next poll.
   void cancel() => _cancelled = true;
 
+  /// Mailbox time left, by the server's clock as far as it is known.
+  Duration _left() => Duration(
+    milliseconds:
+        expiresMs -
+        DateTime.now().millisecondsSinceEpoch -
+        (_api.clockOffsetMs ?? 0),
+  );
+
   /// Waits for the joining device's message 1, adds it to the device list
   /// and sends it the welcome. Returns the identity to keep and the new
-  /// device's name; null when cancelled or the mailbox closed first.
+  /// device's name; null when cancelled, refused or the mailbox closed
+  /// first. With [confirm] (the code was copied as text, plan 15 E2) the
+  /// user first sees the joining device's name and the check number it
+  /// also shows; a no sends the sealed refusal and adds nothing.
   Future<({SyncIdentity identity, String name, String device})?> waitAndWelcome(
-    SyncIdentity identity,
-  ) async {
+    SyncIdentity identity, {
+    Future<bool> Function(String name, String number)? confirm,
+  }) async {
     try {
       Uint8List? message;
       while (message == null) {
@@ -141,10 +172,32 @@ class ShowingPairing {
       }
       if (_cancelled) return null;
       final hello = _shower.openMessage1(utf8.decode(message));
+      if (confirm != null) {
+        // The answer must leave time for the list and the welcome before
+        // the mailbox closes, or the device would be listed keyless.
+        final left = _left() - pairWelcomeMargin;
+        final yes =
+            left > Duration.zero &&
+            await confirm(hello.name, _shower.checkNumber).timeout(
+              left < pairConfirmWait ? left : pairConfirmWait,
+              onTimeout: () => false,
+            );
+        if (!yes || _cancelled || _left() < pairWelcomeMargin) {
+          try {
+            await _api.postPairMessage(
+              _token,
+              2,
+              utf8.encode(_shower.refusal()),
+            );
+          } on SyncApiError catch (error) {
+            if (error.code != 'mailbox') rethrow; // closed: nothing to tell
+          }
+          return null;
+        }
+      }
       final signer = SyncSigner.fromSeed(_sodium, identity.seed);
-      final SyncIdentity kept;
       try {
-        kept = await putNextList(
+        final kept = await putNextList(
           _sodium,
           _api,
           identity,
@@ -153,18 +206,35 @@ class ShowingPairing {
             signer,
           ),
         );
+        final welcome = _shower.message2(
+          PairWelcome(
+            group: identity.group,
+            groupKey: identity.groupKey,
+            devices: kept.lists.last,
+          ),
+        );
+        try {
+          await _api.postPairMessage(_token, 2, utf8.encode(welcome));
+        } on SyncApiError catch (error) {
+          if (error.code != 'mailbox') rethrow;
+          // The mailbox closed after the list took the device: it never
+          // gets the key, so it leaves the list again (the next round
+          // follows the server's lists).
+          await putNextList(
+            _sodium,
+            _api,
+            kept,
+            (current) => SignedDeviceList.sign(
+              current.next(by: identity.device, remove: {hello.device: 0}),
+              signer,
+            ),
+          );
+          return null;
+        }
+        return (identity: kept, name: hello.name, device: hello.device);
       } finally {
         signer.dispose();
       }
-      final welcome = _shower.message2(
-        PairWelcome(
-          group: identity.group,
-          groupKey: identity.groupKey,
-          devices: kept.lists.last,
-        ),
-      );
-      await _api.postPairMessage(_token, 2, utf8.encode(welcome));
-      return (identity: kept, name: hello.name, device: hello.device);
     } finally {
       _shower.dispose();
     }
@@ -174,13 +244,16 @@ class ShowingPairing {
 /// The joining device's side: scans [qrText], sends its hello, waits for
 /// the welcome (up to [wait]) and checks the group's whole chain of lists.
 /// Returns the new identity; the caller starts recording with it and runs
-/// the first round (which downloads the library). Throws [FlowFailed].
+/// the first round (which downloads the library). [onNumber] gets the check
+/// number once the hello is sent (a pasted code: the other device asks its
+/// user to compare it). Throws [FlowFailed].
 Future<SyncIdentity> joinByCode({
   required Sodium sodium,
   required String qrText,
   required String deviceName,
   SyncApi Function(String server, SyncAuth? auth)? apiFor,
   Duration wait = const Duration(minutes: 2),
+  void Function(String number)? onNumber,
 }) async {
   final code = PairCode.parse(qrText.trim());
   if (code == null) {
@@ -209,24 +282,37 @@ Future<SyncIdentity> joinByCode({
         1,
         utf8.encode(joiner.message1()),
       );
+      onNumber?.call(joiner.checkNumber);
       final until = DateTime.now().add(wait);
       Uint8List? message;
       while (message == null) {
         if (DateTime.now().isAfter(until)) {
           throw const FlowFailed(FlowProblem.expired, 'no welcome in time');
         }
-        message = await anonymous.takePairMessage(mailbox, 2);
+        try {
+          message = await anonymous.takePairMessage(mailbox, 2);
+        } on SyncUnreachable {
+          // A blip while the other device's user compares the number: try
+          // again until the wait is over.
+          if (DateTime.now().isAfter(until)) rethrow;
+          await Future<void>.delayed(const Duration(seconds: 2));
+        }
       }
       welcome = joiner.openMessage2(utf8.decode(message));
     } on SyncUnreachable catch (error) {
       throw FlowFailed(FlowProblem.noServer, error.reason);
     } on SyncApiError catch (error) {
-      if (error.code == 'mailbox' || error.code == 'taken') {
+      if (error.code == 'taken') {
+        throw FlowFailed(FlowProblem.taken, '$error');
+      }
+      if (error.code == 'mailbox') {
         throw FlowFailed(FlowProblem.expired, '$error');
       }
       throw FlowFailed(FlowProblem.refused, '$error');
     } on SealRefused catch (error) {
       throw FlowFailed(FlowProblem.refused, '$error');
+    } on PairRefused {
+      throw const FlowFailed(FlowProblem.declined, 'the other device refused');
     } finally {
       joiner.dispose();
     }

@@ -219,6 +219,15 @@ class PairShower {
   final PairCode code;
   final KeyPair _pair;
   SessionKeys? _keys;
+  Uint8List? _joiner;
+
+  /// The number both screens show while a copied code joins, after
+  /// [openMessage1] ([pairCheckNumber]).
+  String get checkNumber {
+    final joiner = _joiner;
+    if (joiner == null) throw StateError('message 1 was not opened');
+    return pairCheckNumber(_sodium, code, joiner);
+  }
 
   /// Checks the tag of message 1 and opens the hello. Throws [SealRefused].
   PairHello openMessage1(String text) {
@@ -241,6 +250,7 @@ class PairShower {
       clientPublicKey: joiner,
     );
     _keys = keys;
+    _joiner = joiner;
     final plain = _openPair(_sodium, sealed, nonce, keys.rx, code.token, 1);
     try {
       return PairHello.parse(utf8.decode(plain));
@@ -251,12 +261,22 @@ class PairShower {
 
   /// Seals [welcome] as message 2, after [openMessage1] (the session keys
   /// come from it). [nonce] for tests.
-  String message2(PairWelcome welcome, {Uint8List? nonce}) {
+  String message2(PairWelcome welcome, {Uint8List? nonce}) =>
+      _sealMessage2(welcome.toWire(), nonce);
+
+  /// Message 2 that says the user refused this device (plan 15 E2: the
+  /// check number did not match, or it was not theirs). Sealed like a
+  /// welcome, so only the device that sent message 1 can read it; it
+  /// carries no key. [nonce] for tests.
+  String refusal({Uint8List? nonce}) =>
+      _sealMessage2(jsonEncode({'refused': true}), nonce);
+
+  String _sealMessage2(String plain, Uint8List? nonce) {
     final keys = _keys;
     if (keys == null) throw StateError('message 1 was not opened');
     final n = nonce ?? _sodium.randombytes.buf(24);
     final sealed = _sodium.crypto.aeadXChaCha20Poly1305IETF.encrypt(
-      message: utf8.encode(welcome.toWire()),
+      message: utf8.encode(plain),
       nonce: n,
       key: keys.tx,
       additionalData: _pairData(code.token, 2),
@@ -305,6 +325,10 @@ class PairJoiner {
   final KeyPair _pair;
   final SessionKeys _keys;
 
+  /// The number both screens show while a copied code joins
+  /// ([pairCheckNumber]).
+  String get checkNumber => pairCheckNumber(_sodium, code, _pair.publicKey);
+
   /// Message 1 ([nonce] for tests).
   String message1({Uint8List? nonce}) {
     final n = nonce ?? _sodium.randombytes.buf(24);
@@ -325,7 +349,8 @@ class PairJoiner {
 
   /// Opens message 2 and checks the welcome: a list of its group, past
   /// epoch 1, holding this device exactly as its hello said, signed by
-  /// another device in it. Throws [SealRefused].
+  /// another device in it. Throws [SealRefused], or [PairRefused] when the
+  /// user of the device in the group refused this one.
   PairWelcome openMessage2(String text) {
     if (utf8.encode(text).length > pairMessage2MaxBytes) {
       throw const SealRefused(SealRefusal.form, 'message 2 too big');
@@ -340,6 +365,7 @@ class PairJoiner {
     } on FormatException catch (error) {
       throw SealRefused(SealRefusal.form, 'welcome: $error');
     }
+    if (welcome case {'refused': true}) throw const PairRefused();
     if (welcome case {
       'group': final String group,
       'groupKey': final String groupKeyText,
@@ -419,6 +445,33 @@ Uint8List _tag(Sodium sodium, PairCode code, Uint8List joiner) {
   } finally {
     key.dispose();
   }
+}
+
+/// The 4-digit number both devices show while a copied code joins (plan 15
+/// E2): BLAKE2b over a context, the token and both crypto_kx public keys.
+/// A stranger who read the copied text and joined first has another key,
+/// so the joining PC (which then fails) and the asking device never show
+/// the same number by design; the user refuses.
+String pairCheckNumber(Sodium sodium, PairCode code, Uint8List joiner) {
+  final hash = sodium.crypto.genericHash(
+    message: Uint8List.fromList([
+      ...utf8.encode('$pairContext-check'),
+      ...code.token,
+      ...code.key,
+      ...joiner,
+    ]),
+    outLen: 16,
+  );
+  final value = ByteData.sublistView(hash).getUint32(0) % 10000;
+  return value.toString().padLeft(4, '0');
+}
+
+/// Message 2 said the user of the device in the group refused this one.
+class PairRefused implements Exception {
+  const PairRefused();
+
+  @override
+  String toString() => 'PairRefused';
 }
 
 /// `ownsemble-pair`, the token and the message number as one byte.
