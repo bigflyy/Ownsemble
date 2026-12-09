@@ -672,6 +672,7 @@ extension LibraryMerge on LibraryStore {
   /// and so stopping sync for good. It stays held, so a fixed build can
   /// still apply it.
   void _applyItem(ChangeKind kind, String key) {
+    _appliedKinds.add(kind);
     _db.execute('SAVEPOINT merge_item');
     try {
       _apply(kind, key);
@@ -686,6 +687,20 @@ extension LibraryMerge on LibraryStore {
   /// Items whose winner could not be written since this library was
   /// opened, as "kind key"; for the sync status and tests.
   Set<String> get unappliedItems => _unappliedItems;
+
+  /// Kinds of received items applied (or tried) since the last
+  /// [clearAppliedKinds]: a sync round reports them, so the app reloads
+  /// only the views they touch (plan 15 E1h).
+  Set<ChangeKind> get appliedKinds => Set.of(_appliedKinds);
+
+  /// The rows whose plays the applied items added, moved or deleted, so
+  /// the app reads only their play numbers again.
+  Set<int> get appliedPlayRows => Set.of(_appliedPlayRows);
+
+  void clearAppliedKinds() {
+    _appliedKinds.clear();
+    _appliedPlayRows.clear();
+  }
 
   /// Rows "not in this library" whose songs an account of source
   /// [sourceId] now has (its sync just added them): their plays and Stack
@@ -1040,11 +1055,18 @@ extension LibraryMerge on LibraryStore {
   }
 
   void _applyPlay(String id, Map<String, Object?>? value) {
+    final before =
+        _db.select('SELECT track_id FROM history WHERE sync_id = ?', [
+              id,
+            ]).firstOrNull?['track_id']
+            as int?;
+    if (before != null) _appliedPlayRows.add(before);
     if (value == null) {
       _db.execute('DELETE FROM history WHERE sync_id = ?', [id]);
       return;
     }
     final track = _songRow(value['song'] as String);
+    _appliedPlayRows.add(track);
     final shuffle = switch (value['shuffle']) {
       true => 1,
       false => 0,

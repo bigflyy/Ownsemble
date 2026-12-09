@@ -167,6 +167,13 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   /// Received items the merge could not write (LibraryMerge.unappliedItems).
   final _unappliedItems = <String>{};
 
+  /// Kinds of received items applied since the sync round cleared it
+  /// (LibraryDevices.appliedKinds), so the app reloads only what they touch.
+  final _appliedKinds = <ChangeKind>{};
+
+  /// Rows whose plays received items added, moved or deleted since then.
+  final _appliedPlayRows = <int>{};
+
   static int _now() => DateTime.now().millisecondsSinceEpoch;
 
   /// [_transaction], for tests.

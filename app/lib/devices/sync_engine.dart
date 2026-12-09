@@ -56,6 +56,14 @@ enum SyncState {
   failed,
 }
 
+/// What a round's received items touched, so the app reloads only that
+/// (plan 15 E1h): their kinds, and the rows whose plays changed (null when
+/// there are more than [playRowsKept]: then every play number is read).
+typedef ReceivedChanges = ({Set<ChangeKind> kinds, Set<int>? playRows});
+
+/// The most rows a round names in [ReceivedChanges.playRows].
+const playRowsKept = 200;
+
 /// What one round did.
 class RoundReport {
   const RoundReport({
@@ -69,6 +77,8 @@ class RoundReport {
     this.appliedSnapshot = false,
     this.held = 0,
     this.now = const [],
+    this.kinds = const {},
+    this.playRows = const {},
   });
 
   final SyncState state;
@@ -99,6 +109,15 @@ class RoundReport {
   /// older signed message).
   final List<({String device, int number, NowPlaying now})> now;
 
+  /// The kinds of the received items this build applied, so the app
+  /// reloads only what they touch (plan 15 E1h).
+  final Set<ChangeKind> kinds;
+
+  /// The rows whose plays changed; null for more than [playRowsKept].
+  final Set<int>? playRows;
+
+  ReceivedChanges get changes => (kinds: kinds, playRows: playRows);
+
   /// The library changed, so the app reloads what it shows.
   bool get libraryChanged => received > 0;
 
@@ -113,6 +132,8 @@ class RoundReport {
     appliedSnapshot: appliedSnapshot,
     held: held,
     now: now,
+    kinds: kinds,
+    playRows: playRows,
   );
 }
 
@@ -323,6 +344,7 @@ class SyncEngine {
     final keys = SyncKeys.fromGroupKey(sodium, _identity.groupKey);
     final signer = SyncSigner.fromSeed(sodium, _identity.seed);
     final seal = SyncSeal(sodium, keys, group: _group);
+    store.clearAppliedKinds();
     RoundReport report(SyncState state, [String? detail]) {
       final own = store.changes.ownSeq;
       if (own > _identity.committedSeq) {
@@ -338,6 +360,11 @@ class SyncEngine {
         wroteSnapshot: wroteSnapshot,
         appliedSnapshot: appliedSnapshot,
         held: store.heldChanges(),
+        kinds: store.appliedKinds,
+        playRows: switch (store.appliedPlayRows) {
+          final rows when rows.length <= playRowsKept => rows,
+          _ => null,
+        },
         now: state == SyncState.upToDate || state == SyncState.behind
             ? _now
             : const [],

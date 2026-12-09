@@ -51,7 +51,7 @@ void main() {
     dbPath: ':memory:',
     keeper: keeper,
     deviceName: 'PC (Windows)',
-    onLibraryChanged: () {},
+    onLibraryChanged: (_) {},
   );
 
   test(

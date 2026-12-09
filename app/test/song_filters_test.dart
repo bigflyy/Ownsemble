@@ -136,6 +136,24 @@ void main() {
     expect(f.allTimePlays(ids[2])?.plays, 1);
   });
 
+  // Plan 15 E1h: plays from another device, several songs at once, with
+  // one notice, and an older first play.
+  test('plays of several songs from another device: one notice', () {
+    final f = filters();
+    var told = 0;
+    f.addListener(() => told++);
+    play(ids[2], DateTime(2026, 11, 7, 10));
+    play(ids[1], DateTime(2026, 11, 7, 11));
+    play(ids[2], DateTime(2020, 1, 1, 9)); // older than any other play
+    f.playsChangedOf({ids[1], ids[2]});
+    expect(told, 1);
+    expect(f.allTimePlays(ids[2])?.plays, 2);
+    expect(f.periodPlays(ids[2])?.plays, 1);
+    expect(f.firstPlayMs, DateTime(2020, 1, 1, 9).millisecondsSinceEpoch);
+    f.playsChangedOf(const {});
+    expect(told, 1);
+  });
+
   test("Stats: the period's plays, the days compared, the first play", () {
     final f = filters();
     expect(f.inPeriod.keys, unorderedEquals([ids[0], ids[1]]));

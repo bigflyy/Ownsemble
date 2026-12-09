@@ -10,6 +10,7 @@ import 'backup/backup_remote.dart';
 import 'backup/library_backup.dart';
 import 'bench/speed_bench.dart';
 import 'devices/sync_api.dart' show defaultSyncServer;
+import 'devices/sync_change.dart' show ChangeKind;
 import 'devices/sync_identity.dart';
 import 'karaoke/instrumental_job.dart';
 import 'karaoke/karaoke_audio.dart';
@@ -1235,20 +1236,69 @@ Future<void> main(List<String> args) async {
     },
     deviceName: await thisDeviceName(),
     server: options.syncServer ?? defaultSyncServer,
-    onLibraryChanged: () {
-      // Runs on the UI thread after every round that brought changes in:
-      // its time goes to perf.log, to see what a big library costs.
+    onLibraryChanged: (changes) {
+      final kinds = changes.kinds;
+      // Runs on the UI thread after every round that brought changes in,
+      // with the kinds it applied: only what they touch is read again. The
+      // listed songs never change (plan 15 E1h); a song only another device
+      // has becomes a removed row and may add a source row. The time goes
+      // to perf.log, to see what a big library costs.
+      bool any(Set<ChangeKind> of) => kinds.any(of.contains);
       final clock = Stopwatch()..start();
-      reloadLibrary();
-      final libraryMs = clock.elapsedMilliseconds;
-      collections.reloadAll();
-      filters.reloadViews(store.readSetting(SongFilters.viewsSetting));
-      if (filters.loaded) filters.reload();
-      player.versions?.reload();
-      lyrics.storedChanged();
+      final steps = <String>[];
+      void step(String name, void Function() run) {
+        final at = clock.elapsedMilliseconds;
+        run();
+        steps.add('$name ${clock.elapsedMilliseconds - at}');
+      }
+
+      const songRows = {
+        ChangeKind.song,
+        ChangeKind.play,
+        ChangeKind.favorite,
+        ChangeKind.stack,
+        ChangeKind.stackEntry,
+        ChangeKind.songVersion,
+      };
+      if (any({ChangeKind.song})) {
+        step('sources', () => sync.updateSources(store.sources()));
+      }
+      if (any({ChangeKind.favorite, ChangeKind.stack, ChangeKind.stackEntry})) {
+        step('collections', collections.reloadAll);
+      }
+      if (any({ChangeKind.savedView})) {
+        step('views', () {
+          filters.reloadViews(store.readSetting(SongFilters.viewsSetting));
+        });
+      }
+      if (any({ChangeKind.play}) && filters.loaded) {
+        // Only the songs whose plays arrived; all after a big round.
+        step('filters', () {
+          if (changes.playRows case final rows?) {
+            filters.playsChangedOf(rows);
+          } else {
+            filters.reload();
+          }
+        });
+      }
+      if (any({ChangeKind.songVersion})) {
+        step('versions', () => player.versions?.reload());
+      }
+      if (any({
+        ChangeKind.lyricsPick,
+        ChangeKind.lyricsOffset,
+        ChangeKind.lyricsFit,
+        ChangeKind.hearLanguage,
+        ChangeKind.heard,
+        ChangeKind.lyricsEdit,
+      })) {
+        step('lyrics', lyrics.storedChanged);
+      }
+      if (any(songRows)) step('lists', library.syncedDataChanged);
       logPerf(
         'sync reload ${clock.elapsedMilliseconds} ms '
-        '(library $libraryMs ms, ${library.all.length} songs)',
+        '(${library.all.length} songs; ${[for (final k in kinds) k.name].join(' ')}; '
+        '${steps.join(', ')} ms)',
       );
     },
     log: logPerf,

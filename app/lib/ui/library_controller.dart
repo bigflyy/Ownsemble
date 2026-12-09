@@ -1676,6 +1676,22 @@ class LibraryController extends ChangeNotifier {
     onTracksReplaced?.call(byId);
   }
 
+  /// After a round of Your devices brought changes in (plays, favorites,
+  /// Stacks, picked versions): the views that show them are read again.
+  /// The listed songs and their search index stay: received changes never
+  /// change them (a song this device lacks is stored as a removed row, see
+  /// LibraryStore.elsewhereSong), and reading 10,000 songs again stalled
+  /// the UI for 120-170 ms per round (plan 15 E1h). The caller reloads the
+  /// collections, filters and versions first.
+  void syncedDataChanged() {
+    _removedById = null;
+    _changedCount = null;
+    _rebuildBase();
+    _applySearch();
+    jump.clear();
+    notifyListeners();
+  }
+
   /// Set by [dispose]: an album list that arrives later is dropped.
   var _disposed = false;
 

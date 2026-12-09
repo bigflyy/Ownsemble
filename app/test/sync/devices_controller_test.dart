@@ -40,7 +40,7 @@ void main() {
           keeper: keeper,
           deviceName: 'PC (Windows)',
           server: server.url,
-          onLibraryChanged: () => reloads++,
+          onLibraryChanged: (_) => reloads++,
         );
 
         final devices = make();

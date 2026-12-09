@@ -115,8 +115,9 @@ class DevicesController extends ChangeNotifier {
   /// This device's name for the others ("PC (Windows)", the phone model).
   final String deviceName;
 
-  /// Called after a round, a join or a recovery brought changes in.
-  final VoidCallback onLibraryChanged;
+  /// Called after a round, a join or a recovery brought changes in, with
+  /// what the items it applied touched (the app reloads only that).
+  final void Function(ReceivedChanges changes) onLibraryChanged;
 
   /// The server new groups are made on.
   final String server;
@@ -326,7 +327,7 @@ class DevicesController extends ChangeNotifier {
         report.state == SyncState.noGroup) {
       _periodic?.cancel();
     }
-    if (report.libraryChanged && !_disposed) onLibraryChanged();
+    if (report.libraryChanged && !_disposed) onLibraryChanged(report.changes);
     return report;
   }
 

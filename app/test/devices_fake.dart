@@ -26,7 +26,7 @@ class FakeDevices extends DevicesController {
         dbPath: ':memory:',
         keeper: MemoryIdentity(),
         deviceName: 'PC (Windows)',
-        onLibraryChanged: () {},
+        onLibraryChanged: (_) {},
       );
 
   bool isOn = false;

@@ -234,19 +234,32 @@ class SongFilters extends ChangeNotifier {
 
   /// A play of [trackId] began or ended: its numbers are read again (all
   /// of them when the song is not known).
-  void playsChanged(int? trackId) {
-    if (_allTime == null) return;
-    if (trackId == null) return reload();
+  void playsChanged(int? trackId) =>
+      trackId == null ? reload() : playsChangedOf({trackId}, past: false);
+
+  /// Plays of [trackIds] arrived from another device (plan 15 E1h): only
+  /// their numbers are read again, with one notice. Reading every song's
+  /// numbers took 120-160 ms on the UI thread at 10,000 songs.
+  /// [past]: they may be of earlier days (another device's), so the days
+  /// compared on Stats are read again too.
+  void playsChangedOf(Set<int> trackIds, {bool past = true}) {
+    if (_allTime == null || trackIds.isEmpty) return;
     _playsVersion++;
+    if (past) _compared = null;
     void update(Map<int, SongPlays> map, DayRange? range) {
-      final fresh = _source.songPlays(range: range, trackId: trackId);
-      map.remove(trackId);
-      map.addAll(fresh);
+      for (final trackId in trackIds) {
+        final fresh = _source.songPlays(range: range, trackId: trackId);
+        map.remove(trackId);
+        map.addAll(fresh);
+      }
     }
 
-    _firstPlayMs ??= _source.firstPlayMs();
+    // Another device's plays may be older than any here.
+    _firstPlayMs = _source.firstPlayMs();
     update(_allTime!, null);
-    if (_periodLoaded) update(_inPeriod, _loadedRange);
+    if (_periodLoaded && !identical(_inPeriod, _allTime)) {
+      update(_inPeriod, _loadedRange);
+    }
     for (final MapEntry(key: period, value: map) in _own.entries) {
       update(map, period.rangeAt(now));
     }

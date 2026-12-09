@@ -11,7 +11,10 @@ import 'dart:io';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:ownsemble/devices/sync_change.dart';
+import 'package:ownsemble/devices/sync_engine.dart';
 import 'package:ownsemble/main.dart' as app;
+import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:path/path.dart' as p;
 
@@ -38,30 +41,55 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await tester.pump();
     }
-    final times = <int>[];
-    final frames = <FrameTiming>[];
-    void collect(List<FrameTiming> list) => frames.addAll(list);
-    SchedulerBinding.instance.addTimingsCallback(collect);
-    for (var round = 0; round < 7; round++) {
-      final clock = Stopwatch()..start();
-      devices.onLibraryChanged();
-      times.add(clock.elapsedMilliseconds);
+    // E1h: every kind with the songs list shown (the worst round), then a
+    // round of plays alone (the usual one: the other device plays) with the
+    // songs list and with History shown.
+    // A round of plays names the rows whose plays changed: three songs
+    // here. A big round (null) reads every play number.
+    final three = {for (final t in library.all.take(3)) t.id};
+    final ReceivedChanges allKinds = (
+      kinds: ChangeKind.values.toSet(),
+      playRows: null,
+    );
+    final ReceivedChanges plays = (kinds: {ChangeKind.play}, playRows: three);
+    final cases = [
+      ('all kinds, every play', LibraryView.songs, allKinds),
+      ('plays of 3 songs', LibraryView.songs, plays),
+      ('plays of 3 songs', const LibraryView(ViewKind.history), plays),
+    ];
+    for (final (label, view, changes) in cases) {
+      library.showView(view);
       for (var i = 0; i < 10; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
         await tester.pump();
       }
+      final times = <int>[];
+      final frames = <FrameTiming>[];
+      void collect(List<FrameTiming> list) => frames.addAll(list);
+      SchedulerBinding.instance.addTimingsCallback(collect);
+      for (var round = 0; round < 7; round++) {
+        final clock = Stopwatch()..start();
+        devices.onLibraryChanged(changes);
+        times.add(clock.elapsedMilliseconds);
+        for (var i = 0; i < 10; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await tester.pump();
+        }
+      }
+      SchedulerBinding.instance.removeTimingsCallback(collect);
+      final sorted = [...times]..sort();
+      say(
+        '$label, ${view.kind.name}, ${library.all.length} songs, '
+        '${library.visible.length} shown: onLibraryChanged '
+        '${times.join(', ')} ms (median ${sorted[sorted.length ~/ 2]}, '
+        'max ${sorted.last})',
+      );
+      final slow = frames
+          .where((f) => f.totalSpan > const Duration(milliseconds: 17))
+          .map((f) => f.totalSpan.inMilliseconds)
+          .toList();
+      say('frames ${frames.length}, over 17 ms: ${slow.length} $slow');
     }
-    SchedulerBinding.instance.removeTimingsCallback(collect);
-    final sorted = [...times]..sort();
-    say(
-      '${library.all.length} songs: onLibraryChanged ${times.join(', ')} ms '
-      '(median ${sorted[sorted.length ~/ 2]}, max ${sorted.last})',
-    );
-    final slow = frames
-        .where((f) => f.totalSpan > const Duration(milliseconds: 17))
-        .map((f) => f.totalSpan.inMilliseconds)
-        .toList();
-    say('frames ${frames.length}, over 17 ms: ${slow.length} $slow');
     for (final line in File(p.join(dataDir, 'perf.log')).readAsLinesSync()) {
       if (line.contains('sync reload')) say('perf: $line');
     }
