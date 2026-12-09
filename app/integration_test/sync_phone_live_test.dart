@@ -391,6 +391,11 @@ void main() {
       what: 'the favorite sent',
     );
     await check.put('phone-fav-after', songKeyOfTrack(after)!);
+    await check.waitFor(
+      tester,
+      'pc-saw-recovered',
+      timeout: const Duration(minutes: 5),
+    );
 
     // 7. Stop syncing here; the PC stops after.
     await openSettings();

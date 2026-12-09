@@ -384,6 +384,9 @@ void main() {
       '${clock.elapsed.inSeconds} s',
     );
     await check.shot(tester, '6b-recovered');
+    // The phone stops syncing only after this: a phone that left before
+    // this PC's next round is never listed here (seen on the Redmi).
+    await check.put('pc-saw-recovered', 'yes');
 
     // 7. Stop syncing: the phone first, then this PC (the last device).
     await check.waitFor(tester, 'phone-left');
