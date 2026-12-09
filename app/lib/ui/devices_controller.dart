@@ -342,8 +342,16 @@ class DevicesController extends ChangeNotifier {
   /// not put back the one it started from.
   int _identityChanges = 0;
 
-  /// Each device's name as it gave it ("Redmi Note 14 Pro (Android)").
-  Map<String, String> deviceNames() => store.deviceNames();
+  /// Each device's name as it gave it ("Redmi Note 14 Pro (Android)"). A
+  /// device added here goes by the name it gave in pairing until its own
+  /// name change arrives a round later.
+  Map<String, String> deviceNames() => {
+    ..._pairedNames,
+    ...store.deviceNames(),
+  };
+
+  /// Names of devices added in this run, from their pairing hello.
+  final _pairedNames = <String, String>{};
 
   /// When each device's newest change here was made.
   Map<String, int> deviceLastSeen() => store.deviceLastSeen();
@@ -411,6 +419,7 @@ class DevicesController extends ChangeNotifier {
   }) async {
     final done = await showing.waitAndWelcome(_identity!, confirm: confirm);
     if (done == null) return null;
+    _pairedNames[done.device] = done.name;
     await _keep(done.identity, fromFlow: true);
     _notify();
     return done.name;

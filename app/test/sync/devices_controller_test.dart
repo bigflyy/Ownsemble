@@ -101,4 +101,69 @@ void main() {
     skip: missing,
     timeout: const Timeout(Duration(minutes: 2)),
   );
+
+  test(
+    'a device just added is listed by the name it gave, not "Device"',
+    () async {
+      // Found on the Redmi (plan 15 F1e): "Redmi Note 14 Pro (Android) was
+      // added", while the list behind said "Device" with a PC icon until
+      // the phone's own name change came a round later.
+      final server = await LocalSyncServer.start();
+      final dir = Directory.systemTemp.createTempSync('ownsemble_devices_');
+      final opened = <LibraryStore>[];
+      final made = <DevicesController>[];
+      try {
+        DevicesController make(String name, String deviceName) {
+          final dbPath = p.join(dir.path, '$name.sqlite3');
+          final store = LibraryStore.open(dbPath);
+          opened.add(store);
+          final vk = store.ensureSource(
+            TrackSource.vk,
+            account: '1',
+            name: 'VK',
+          );
+          store.upsertAll(vk, [song('1_1', 'Кино', 'Группа крови')]);
+          final devices = DevicesController(
+            store: store,
+            dbPath: dbPath,
+            keeper: MemoryIdentity(),
+            deviceName: deviceName,
+            server: server.url,
+            onLibraryChanged: (_) {},
+          );
+          made.add(devices);
+          return devices;
+        }
+
+        final pc = make('pc', 'PC (Windows)');
+        final phone = make('phone', 'Телефон (Android)');
+        await pc.start();
+        await phone.start();
+        await pc.turnOn(localServerPass);
+        final showing = await pc.addDevice();
+        final joined = phone.joinByQr(showing.qrText);
+        final name = await pc.finishPairing(showing);
+        expect(name, 'Телефон (Android)');
+        await joined;
+        final row = pc.devices().firstWhere((r) => !r.isThis);
+        expect(row.device, phone.identity!.device);
+        expect(row.name, 'Телефон (Android)');
+      } finally {
+        for (final devices in made) {
+          devices.dispose();
+        }
+        for (final store in opened) {
+          store.close();
+        }
+        await server.stop();
+        try {
+          dir.deleteSync(recursive: true);
+        } on FileSystemException {
+          // A failed check left a library open; it is a temp folder.
+        }
+      }
+    },
+    skip: missing,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 }
