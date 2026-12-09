@@ -130,6 +130,30 @@ const defaultMpvOptions = <String, String>{
   'demuxer-lavf-o': 'fflags=+fastseek',
 };
 
+/// mpv's loadfile for [uri], starting at [startAt] when given.
+///
+/// The position is an option of this one file, never mpv's global `start`:
+/// media_kit's unload hook sets `start` back to none when the song before
+/// unloads, which happens after loadfile, so a global `start` was lost
+/// whenever another song was loaded and the song played from 0 while the
+/// app waited for its position (plan 15 E1g: Continue gave no sound for
+/// 20 s). mpv 0.38 put an index before the options.
+@visibleForTesting
+List<String> loadfileCommand(
+  String uri,
+  Duration? startAt, {
+  required String mpvVersion,
+}) {
+  final command = ['loadfile', uri, 'replace'];
+  if (startAt == null) return command;
+  final version = RegExp(r'(\d+)\.(\d+)').firstMatch(mpvVersion);
+  final major = int.tryParse(version?.group(1) ?? '') ?? 0;
+  final minor = int.tryParse(version?.group(2) ?? '') ?? 0;
+  if (major > 0 || minor >= 38) command.add('-1');
+  command.add('start=${(startAt.inMilliseconds / 1000).toStringAsFixed(3)}');
+  return command;
+}
+
 /// Plays songs with libmpv (media_kit) and measures how fast sound starts.
 class PlayerService {
   PlayerService({
@@ -171,6 +195,9 @@ class PlayerService {
 
   late final Player _player;
   late final NativePlayer _mpv;
+
+  /// "mpv 0.35.1-dirty": loadfile's arguments changed in 0.38.
+  String _mpvVersion = '';
   late final StreamProxy _proxy;
   bool _ready = false;
   IOSink? _log;
@@ -321,6 +348,7 @@ class PlayerService {
       });
     }
     _mpv = _player.platform as NativePlayer;
+    _mpvVersion = await _mpv.getProperty('mpv-version');
     for (final option in {...defaultMpvOptions, ...mpvOptions}.entries) {
       await _mpv.setProperty(option.key, option.value);
     }
@@ -579,16 +607,14 @@ class PlayerService {
         // paused load and unpausing later is slower), and again after it:
         // mpv runs with keep-open, so right after a song ended the first
         // unpause hits the old song's end again and mpv pauses once more.
-        // mpv keeps 'start' for every later file, so each play sets it.
+        // The start position goes with the file (see loadfileCommand);
+        // mpv's global 'start' stays none.
         // A pause the user asked meanwhile is kept by both (B24).
-        await _mpv.setProperty(
-          'start',
-          startAt == null
-              ? 'none'
-              : (startAt.inMilliseconds / 1000).toStringAsFixed(3),
-        );
+        await _mpv.setProperty('start', 'none');
         await _mpv.setProperty('pause', _holdPaused ? 'yes' : 'no');
-        await _mpv.command(['loadfile', uri, 'replace']);
+        await _mpv.command(
+          loadfileCommand(uri, startAt, mpvVersion: _mpvVersion),
+        );
         _fileAsked = true;
         await _mpv.setProperty('pause', _holdPaused ? 'yes' : 'no');
         opened = true;
