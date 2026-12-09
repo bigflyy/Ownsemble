@@ -15,6 +15,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/playback/player_service.dart';
+import 'package:ownsemble/ui/collections_controller.dart';
+import 'package:ownsemble/ui/devices_controller.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:path/path.dart' as p;
 
@@ -225,4 +227,62 @@ class SyncCheck {
     for (final t in library.all)
       if (t.source == TrackSource.vk && t.inLibrary && !t.isGone) t,
   ];
+}
+
+/// What sync must make equal on two devices (plan 15 F1): favorites,
+/// Stacks with their songs in order, and plays, each by song key, so the
+/// devices' own row ids do not matter. [skip]: song keys left out of the
+/// favorites (a change one side holds unread).
+Map<String, Object?> syncedState(
+  LibraryController library,
+  CollectionsController collections, {
+  Set<String> skip = const {},
+}) {
+  String keyOf(int trackId) {
+    final track = library.byId(trackId);
+    return (track == null ? null : songKeyOfTrack(track)) ?? 'row?';
+  }
+
+  return {
+    'favorites': [
+      for (final f in collections.favorites)
+        if (!skip.contains(keyOf(f.trackId))) keyOf(f.trackId),
+    ]..sort(),
+    'stacks': [
+      for (final stack in collections.stacks)
+        [
+          stack.name,
+          for (final e in collections.stackEntries(stack.id)) keyOf(e.trackId),
+        ],
+    ]..sort((a, b) => a.first.compareTo(b.first)),
+    'plays': [
+      for (final play in collections.history())
+        '${keyOf(play.trackId)}@${play.playedAtMs}',
+    ]..sort(),
+  };
+}
+
+/// Counts of [state] for the log: no keys, no names.
+String stateCounts(Map<String, Object?> state) {
+  final stacks = state['stacks']! as List;
+  return 'favorites ${(state['favorites']! as List).length}, '
+      'stacks ${stacks.length} (${[for (final s in stacks) (s as List).length - 1].join('+')} songs), '
+      'plays ${(state['plays']! as List).length}';
+}
+
+/// Where [here] and [there] differ, in counts only; empty when equal.
+String stateDifference(Map<String, Object?> here, Map<String, Object?> there) {
+  final out = <String>[];
+  for (final part in ['favorites', 'stacks', 'plays']) {
+    final a = [for (final x in here[part]! as List) jsonEncode(x)];
+    final b = [for (final x in there[part]! as List) jsonEncode(x)];
+    if (jsonEncode(a) == jsonEncode(b)) continue;
+    final onlyHere = a.toSet().difference(b.toSet()).length;
+    final onlyThere = b.toSet().difference(a.toSet()).length;
+    out.add(
+      '$part ${a.length} here vs ${b.length} there '
+      '($onlyHere only here, $onlyThere only there)',
+    );
+  }
+  return out.join('; ');
 }

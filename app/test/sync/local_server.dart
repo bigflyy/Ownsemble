@@ -85,12 +85,15 @@ class LocalSyncServer {
 
   /// Starts a server on a free port (or [port]) with an empty data folder
   /// (or [data], to start again from a copy: a server restored from a
-  /// backup).
+  /// backup). [shortLimits] (batch age, snapshot age) starts the worktree's
+  /// own launcher bin/short_limits_server.dart instead, which only this
+  /// checkout has (plan 15 F1c).
   static Future<LocalSyncServer> start({
     String pass = localServerPass,
     int maxGroups = 3,
     Directory? data,
     int? port,
+    (Duration, Duration)? shortLimits,
   }) async {
     final dir = syncServerDir()!;
     if (port == null) {
@@ -101,9 +104,18 @@ class LocalSyncServer {
     data ??= Directory.systemTemp.createTempSync('ownsemble_sync_');
     final process = await Process.start(
       _dart,
-      ['run', 'bin/server.dart'],
+      [
+        'run',
+        shortLimits == null
+            ? 'bin/server.dart'
+            : 'bin/short_limits_server.dart',
+      ],
       workingDirectory: dir,
       environment: {
+        if (shortLimits != null) ...{
+          'OWNSEMBLE_SYNC_BATCH_MAX_AGE_S': '${shortLimits.$1.inSeconds}',
+          'OWNSEMBLE_SYNC_SNAPSHOT_AGE_S': '${shortLimits.$2.inSeconds}',
+        },
         'OWNSEMBLE_SYNC_PORT': '$port',
         'OWNSEMBLE_SYNC_DATA': data.path,
         'OWNSEMBLE_SYNC_CREATE_PASS': pass,

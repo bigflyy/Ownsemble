@@ -26,6 +26,11 @@ enum ChangeKind {
   int get format => 1;
 }
 
+/// Test hook for the real check of a change from a newer build (plan 15
+/// F1d): added to the format of every change this build records, so another
+/// device holds it unread. Always 0 in the app.
+int debugFormatAhead = 0;
+
 /// One edit of one synced item (docs/SYNC-PROTOCOL.md section 2), with the
 /// exact text it travels as. A change is immutable: the same id always has
 /// the same text, so it is stored, forwarded and snapshotted as [wire].
@@ -63,7 +68,7 @@ class SyncChange {
       'seq': seq,
       'kind': kind.name,
       'key': key,
-      'format': kind.format,
+      'format': kind.format + debugFormatAhead,
       'at': {'ms': atMs, 'offset': offsetSec},
       'hlc': hlc.toJson(),
       'base': base,
@@ -75,7 +80,7 @@ class SyncChange {
       seq: seq,
       kind: kind.name,
       key: key,
-      format: kind.format,
+      format: kind.format + debugFormatAhead,
       atMs: atMs,
       offsetSec: offsetSec,
       hlc: hlc,

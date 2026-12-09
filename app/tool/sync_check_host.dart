@@ -3,7 +3,11 @@
 // this program.
 //
 //   dart run tool/sync_check_host.dart [--server URL] [--adb PATH]
-//       [--serial emulator-5660] [--minutes 60]
+//       [--serial emulator-5660] [--minutes 60] [--short-limits B,S]
+//
+// --short-limits starts the local server with batches kept B seconds and a
+// snapshot replaced after S seconds (plan 15 F1c: a phone offline "for
+// months" in minutes), through the worktree's own launcher.
 //
 // Without --server it starts the real server code (test/sync/local_server.dart)
 // on 127.0.0.1:18933 and puts two proxies in front of it, one per device, so
@@ -122,6 +126,10 @@ Future<void> main(List<String> args) async {
       r'C:\Users\User\AppData\Local\Android\Sdk\platform-tools\adb.exe';
   final serial = _arg(args, '--serial') ?? 'emulator-5660';
   final minutes = int.parse(_arg(args, '--minutes') ?? '60');
+  final short = _arg(args, '--short-limits')?.split(',').map(int.parse);
+  final shortLimits = short == null
+      ? null
+      : (Duration(seconds: short.first), Duration(seconds: short.last));
 
   Future<String> adbRun(List<String> words) async {
     final result = await Process.run(adb, ['-s', serial, ...words]);
@@ -137,9 +145,16 @@ Future<void> main(List<String> args) async {
       say('cannot start the local server: $missing');
       exit(2);
     }
-    server = await LocalSyncServer.start(port: serverPort, maxGroups: 3);
+    server = await LocalSyncServer.start(
+      port: serverPort,
+      maxGroups: 3,
+      shortLimits: shortLimits,
+    );
     pcProxy = await SwitchProxy.start('pc', pcProxyPort, serverPort);
     phoneProxy = await SwitchProxy.start('phone', phoneProxyPort, serverPort);
+    if (shortLimits != null) {
+      say(server.output.firstWhere((l) => l.contains('listening on')));
+    }
     say(
       'local server on $serverPort, PC proxy $pcProxyPort, phone proxy '
       '$phoneProxyPort; adb reverse: '
@@ -229,6 +244,11 @@ Future<void> main(List<String> args) async {
   }
   say('adb reverse removed: ${await adbRun(['reverse', '--remove-all'])}');
   if (server != null) {
+    // Pruned batches (counts only): with short limits, the proof that the
+    // server dropped batches by age.
+    for (final line in server.output) {
+      if (line.startsWith('maintenance')) say('server $line');
+    }
     final lines = server.output.where((l) => l.isNotEmpty).length;
     await server.stop();
     say('local server stopped ($lines lines of output)');

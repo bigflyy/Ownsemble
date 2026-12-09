@@ -408,6 +408,25 @@ void main() {
     expect(phone.state()['stacks'], pc.state()['stacks']);
   });
 
+  test('the newer-format test hook makes the other device hold it', () {
+    final before = pc.store.changes.ownSeq;
+    debugFormatAhead = 1;
+    addTearDown(() => debugFormatAhead = 0);
+    pc.store.addFavorite(pc.idOf('vk:-1_2'), atMs: 1);
+    debugFormatAhead = 0;
+    // The favorite, and the song change naming it when none was held.
+    final ahead = pc.store.changes.ownSeq - before;
+    expect(ahead, inInclusiveRange(1, 2));
+    pc.store.addFavorite(pc.idOf('vk:3_4'), atMs: 2);
+    phone.takeFrom(pc);
+    expect(phone.store.heldChanges(), ahead);
+    expect(
+      phone.state()['favorites'],
+      hasLength(1),
+      reason: 'the change of the current format is applied',
+    );
+  });
+
   test('both devices end the same in any order, with repeats', () {
     final stack = pc.store.createStack('Смесь', atMs: 1);
     pc.store.addToStack(stack, pc.idOf('vk:3_4'), atMs: 2);
