@@ -45,24 +45,6 @@ const sessionFile = String.fromEnvironment('OWNSEMBLE_SESSION');
 const serverOption = String.fromEnvironment('OWNSEMBLE_SYNC_SERVER');
 const passFile = String.fromEnvironment('OWNSEMBLE_SYNC_PASS_FILE');
 
-/// The creation pass: the local server's, or the one in [passFile].
-String createPass() {
-  if (passFile.isEmpty) return localServerPass;
-  for (final line in File(passFile).readAsLinesSync()) {
-    const name = 'OWNSEMBLE_SYNC_CREATE_PASS=';
-    final at = line.indexOf(name);
-    if (at < 0 || line.trimLeft().startsWith('#')) continue;
-    var value = line.substring(at + name.length).trim();
-    if (value.length >= 2 &&
-        (value.startsWith("'") && value.endsWith("'") ||
-            value.startsWith('"') && value.endsWith('"'))) {
-      value = value.substring(1, value.length - 1);
-    }
-    return value;
-  }
-  throw StateError('no OWNSEMBLE_SYNC_CREATE_PASS line in the pass file');
-}
-
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -125,7 +107,7 @@ void main() {
     await tester.pump();
     await tester.enterText(
       find.byKey(const ValueKey('devices-pass')),
-      createPass(),
+      createPass(passFile),
     );
     await check.tapKey(tester, 'devices-turn-on-confirm');
     try {

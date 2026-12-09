@@ -25,12 +25,34 @@ const localSyncServer = 'http://127.0.0.1:18936';
 /// The pass test/sync/local_server.dart creates groups with.
 const localServerPass = 'local-test-pass';
 
+/// The creation pass: the local server's, or the one in [passFile] (an env
+/// file holding OWNSEMBLE_SYNC_CREATE_PASS). Never printed.
+String createPass(String passFile) {
+  if (passFile.isEmpty) return localServerPass;
+  for (final line in File(passFile).readAsLinesSync()) {
+    const name = 'OWNSEMBLE_SYNC_CREATE_PASS=';
+    final at = line.indexOf(name);
+    if (at < 0 || line.trimLeft().startsWith('#')) continue;
+    var value = line.substring(at + name.length).trim();
+    if (value.length >= 2 &&
+        (value.startsWith("'") && value.endsWith("'") ||
+            value.startsWith('"') && value.endsWith('"'))) {
+      value = value.substring(1, value.length - 1);
+    }
+    return value;
+  }
+  throw StateError('no OWNSEMBLE_SYNC_CREATE_PASS line in the pass file');
+}
+
 class SyncCheck {
-  SyncCheck(this.side, this.shotsDir);
+  SyncCheck(this.side, this.shotsDir, {this.prefix = 'e1g'});
 
   /// "pc" or "phone": the prefix of every printed line.
   final String side;
   final String shotsDir;
+
+  /// The start of each screenshot's file name (the check it belongs to).
+  final String prefix;
 
   late LibraryController library;
   late PlayerService player;
@@ -149,7 +171,7 @@ class SyncCheck {
       pixelRatio: side == 'phone' ? 0.5 : 1,
     );
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    File(p.join(shotsDir, 'e1g-$side-$name.png'))
+    File(p.join(shotsDir, '$prefix-$side-$name.png'))
         .writeAsBytesSync(png!.buffer.asUint8List());
     say('screenshot $name');
   }
