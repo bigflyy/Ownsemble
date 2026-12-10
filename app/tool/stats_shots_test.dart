@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/devices/sync_change.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/platform/platform_features.dart';
@@ -24,12 +25,15 @@ import 'package:ownsemble/storage/cover_store.dart';
 import 'package:ownsemble/ui/albums.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/cover_tile.dart';
+import 'package:ownsemble/ui/devices_controller.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/song_filters.dart';
 import 'package:ownsemble/ui/theme.dart';
 import 'package:path/path.dart' as p;
+
+import '../test/devices_fake.dart';
 
 const shotsDir = String.fromEnvironment(
   'OWNSEMBLE_SHOTS',
@@ -122,10 +126,18 @@ void main() {
     required bool phone,
     required Size size,
     required String name,
+    bool chooseOther = false,
   }) async {
     final saved = <String, String?>{};
+    // Stats by device (plan 16): this device records as 'this', and a
+    // second one with a long name sent its plays.
+    const other = 'other';
+    final otherName = phone
+        ? 'Home desktop with a rather long name (Windows)'
+        : 'Redmi Note 14 Pro with a rather long name (Android)';
     final store = LibraryStore.open(':memory:');
     addTearDown(store.close);
+    store.changes.start(const DeviceIdentity('this'));
     final vk = store.ensureSource(TrackSource.vk, account: '1', name: 'VK');
     const songs = [
       ('Goo Goo Dolls', 'Iris'),
@@ -170,6 +182,54 @@ void main() {
         }
       }
     }
+    // The other device played the first three songs in the evenings.
+    final elsewhere = LibraryStore.open(':memory:');
+    addTearDown(elsewhere.close);
+    elsewhere.changes.start(const DeviceIdentity(other));
+    elsewhere.changes.record(ChangeKind.device, other, {'name': otherName});
+    final elsewhereIds = elsewhere.upsertAll(
+      elsewhere.ensureSource(TrackSource.vk, account: '1', name: 'VK'),
+      [
+        for (final (i, (artist, title)) in songs.indexed)
+          NewTrack(
+            sourceKey: '1_$i',
+            artist: artist,
+            title: title,
+            album: 'Album $i',
+            durationSec: 200 + i * 17,
+            addedAt: 100 - i,
+          ),
+      ],
+    );
+    for (final (i, id) in elsewhereIds.take(3).indexed) {
+      for (var day = 2; day <= 8; day += 2) {
+        final play = elsewhere.beginPlay(
+          id,
+          start: PlayStart.chosen,
+          shuffle: true,
+          atMs: DateTime(2026, 12, day, 20 + i).millisecondsSinceEpoch,
+        );
+        elsewhere.updatePlay(
+          play,
+          listenedMs: 190 * 1000,
+          ended: PlayEnd.finished,
+        );
+      }
+    }
+    store.applyReceived([
+      for (final device in elsewhere.changes.summary().keys)
+        ...elsewhere.changes.changesOf(device),
+    ]);
+    final devices = FakeDevices(store)
+      ..rows = [
+        DeviceRow(
+          device: 'this',
+          name: phone ? 'Redmi Note 14 Pro (Android)' : 'PC (Windows)',
+          isThis: true,
+        ),
+        DeviceRow(device: other, name: otherName, isThis: false),
+      ]
+      ..names = {other: otherName};
     final collections = CollectionsController(store);
     final filters = SongFilters(
       store,
@@ -218,6 +278,7 @@ void main() {
               features: PlatformFeatures.of(
                 phone ? AppPlatform.android : AppPlatform.windows,
               ),
+              devices: devices,
             ),
           ),
         ),
@@ -227,6 +288,7 @@ void main() {
     await playback.playFrom(library.visible, 0);
     await tester.pump();
     library.showView(const LibraryView(ViewKind.stats));
+    if (chooseOther) filters.setStatsDevice(other);
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 60));
     }
@@ -250,6 +312,25 @@ void main() {
       phone: false,
       size: const Size(1280, 800),
       name: 'stats-pc',
+    );
+  });
+
+  testWidgets('PC, the other device chosen', (tester) async {
+    await shoot(
+      tester,
+      phone: false,
+      size: const Size(1280, 800),
+      name: 'stats-pc-other',
+      chooseOther: true,
+    );
+  });
+
+  testWidgets('PC, small window', (tester) async {
+    await shoot(
+      tester,
+      phone: false,
+      size: const Size(760, 700),
+      name: 'stats-pc-narrow',
     );
   });
 
