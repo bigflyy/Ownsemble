@@ -83,16 +83,18 @@ void main() {
       '--bench-parts',
       parts.join(','),
     ]);
-    // The bench reads the Songs list, which is on the Library tab.
+    // The bench reads the Songs list: Classic's Library tab, or the new
+    // layout's Songs tab (plan 17 B4).
     final clock = Stopwatch()..start();
-    final libraryTab = find.byKey(const ValueKey('tab-library'));
-    while (libraryTab.evaluate().isEmpty) {
+    final classicTab = find.byKey(const ValueKey('tab-library'));
+    final songsTab = find.byKey(const ValueKey('chip-songs'));
+    while (classicTab.evaluate().isEmpty && songsTab.evaluate().isEmpty) {
       if (clock.elapsed > const Duration(seconds: 60)) {
-        fail('no Library tab after 60 s');
+        fail('no Library or Songs tab after 60 s');
       }
       await tester.pump(const Duration(milliseconds: 50));
     }
-    await tester.tap(libraryTab);
+    await tester.tap(classicTab.evaluate().isNotEmpty ? classicTab : songsTab);
     await tester.pump();
     say('Library tab tapped ${clock.elapsedMilliseconds} ms after main()');
 

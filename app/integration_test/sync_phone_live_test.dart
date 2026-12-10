@@ -23,6 +23,7 @@ import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:path/path.dart' as p;
 
+import 'phone_places.dart';
 import 'sync_live_tools.dart';
 
 /// The server the recovery code is looked up on (the QR brings it for
@@ -107,8 +108,7 @@ void main() {
         .toSet();
 
     Future<void> openSettings() async {
-      await check.tapKey(tester, 'tab-library');
-      await check.tapKey(tester, 'phone-settings');
+      await openPhoneSettings(tester, check.tapKey);
     }
 
     Future<void> openSongs() async {
@@ -116,8 +116,7 @@ void main() {
       if (find.byKey(const ValueKey('settings-page')).evaluate().isNotEmpty) {
         await check.tapKey(tester, 'phone-back');
       }
-      await check.tapKey(tester, 'tab-library');
-      await check.tapKey(tester, 'chip-songs');
+      await openPhoneSongs(tester, check.tapKey);
       await check.waitUntil(
         tester,
         () =>

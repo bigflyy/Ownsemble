@@ -21,6 +21,7 @@ import 'package:ownsemble/ui/devices_screens.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:path/path.dart' as p;
 
+import 'phone_places.dart';
 import 'sync_live_tools.dart';
 
 const serverOption = String.fromEnvironment('OWNSEMBLE_SYNC_SERVER');
@@ -112,8 +113,7 @@ void main() {
       if (find.byKey(const ValueKey('settings-page')).evaluate().isNotEmpty) {
         return;
       }
-      await check.tapKey(tester, 'tab-library');
-      await check.tapKey(tester, 'phone-settings');
+      await openPhoneSettings(tester, check.tapKey);
     }
 
     // 1. Join the PC's group by its QR (the camera stands in).

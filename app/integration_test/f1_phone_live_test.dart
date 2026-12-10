@@ -29,6 +29,7 @@ import 'package:ownsemble/ui/devices_screens.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:path/path.dart' as p;
 
+import 'phone_places.dart';
 import 'sync_live_tools.dart';
 
 const phase = String.fromEnvironment('F1_PHASE');
@@ -126,8 +127,7 @@ void main() {
     });
 
     Future<void> openSettings() async {
-      await check.tapKey(tester, 'tab-library');
-      await check.tapKey(tester, 'phone-settings');
+      await openPhoneSettings(tester, check.tapKey);
     }
 
     /// Waits until this phone's state equals [there] (rounds may still be

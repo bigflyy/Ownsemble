@@ -39,6 +39,8 @@ import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/vk/vk_sync.dart';
 import 'package:path/path.dart' as p;
 
+import 'phone_places.dart';
+
 /// How many songs must play from a tap, and how many tries that may take
 /// (VK withholds some songs from streaming; each failure is printed).
 const wantPlayed = 20;
@@ -229,7 +231,7 @@ void main() {
     expect(synced.listed, synced.declared, reason: 'VK listed every song');
     expect(source.lastSyncError, isNull);
     expect(library.all.length, greaterThanOrEqualTo(100));
-    await tapKey(tester, 'tab-library');
+    await openPhoneSongs(tester, tapKey);
     await waitUntil(
       tester,
       () => library.visible.isNotEmpty,
@@ -245,7 +247,7 @@ void main() {
         .toList();
     final searched = withWord[random.nextInt(withWord.length)];
     final word = searched.title.split(' ').firstWhere((w) => w.length >= 4);
-    await tapKey(tester, 'tab-search');
+    await openPhoneSearch(tester, tapKey);
     final searchClock = Stopwatch()..start();
     await tester.enterText(find.byKey(const ValueKey('phone-search')), word);
     await waitUntil(
@@ -272,8 +274,7 @@ void main() {
     await shot(tester, '2-search');
 
     // 3. A playlist: Library's Playlists chip, the first list card.
-    await tapKey(tester, 'tab-library');
-    await tapKey(tester, 'chip-playlists');
+    await openPhonePage(tester, tapKey, 'playlists');
     final cards = find.byWidgetPredicate(
       (w) =>
           w.key is ValueKey<String> &&
@@ -307,8 +308,7 @@ void main() {
     expect(cards.evaluate(), isNotEmpty, reason: 'back on Playlists');
 
     // 4. 20 random library songs from a tap on their row.
-    await tapKey(tester, 'tab-library');
-    await tapKey(tester, 'chip-songs');
+    await openPhoneSongs(tester, tapKey);
     await waitUntil(
       tester,
       () =>
