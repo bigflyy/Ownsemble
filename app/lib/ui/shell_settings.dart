@@ -14,6 +14,12 @@ enum PlayerDock { side, bottom }
 /// (the user, 2026-11-07: "i like the line and color").
 enum CalendarListening { line, color, off }
 
+/// How the phone lays out its places (plan 17): Classic, the bottom tabs of
+/// plan 14, or the Material You layout the user picked on 2026-12-10
+/// (Design 2: top tabs, no bottom bar). The user may switch back, so both
+/// are kept until they confirm the new one. The PC ignores it.
+enum PhoneStyle { classic, material }
+
 /// Look and layout choices of the window, kept between runs, and the
 /// simple choices the Settings page changes (plan 13). Each place that
 /// changes one (a quick button, Settings) goes through here, so all of them
@@ -37,6 +43,10 @@ class ShellSettings extends ChangeNotifier {
     _hearOnGpu = read(_hearDeviceKey) != 'cpu';
     _lyricsByWord = read(_lyricsFollowKey) != 'lines';
     _closeToTray = read(_closeKey) == 'tray';
+    // Classic until every place of the new layout is built (plan 17 C1).
+    _phoneStyle =
+        PhoneStyle.values.asNameMap()[read(_phoneLayoutKey)] ??
+        PhoneStyle.classic;
     final threads = int.tryParse(read(sttThreadsSetting) ?? '');
     _hearThreads = threads == null || threads < 1 ? autoHearThreads : threads;
   }
@@ -52,6 +62,7 @@ class ShellSettings extends ChangeNotifier {
   static const _hearDeviceKey = 'hear.device';
   static const _lyricsFollowKey = 'lyrics.follow';
   static const _closeKey = 'ui.close_button';
+  static const _phoneLayoutKey = 'ui.phone_layout';
 
   final void Function(String key, String? value) _write;
   late bool _dark;
@@ -62,6 +73,7 @@ class ShellSettings extends ChangeNotifier {
   late bool _hearOnGpu;
   late bool _lyricsByWord;
   late bool _closeToTray;
+  late PhoneStyle _phoneStyle;
   late int _hearThreads;
   final int _cores;
 
@@ -88,6 +100,16 @@ class ShellSettings extends ChangeNotifier {
     if (value == _hearThreads) return;
     _hearThreads = value;
     _write(sttThreadsSetting, '$value');
+    notifyListeners();
+  }
+
+  /// The phone's layout: Classic or the new Material one (plan 17).
+  PhoneStyle get phoneStyle => _phoneStyle;
+
+  void setPhoneStyle(PhoneStyle value) {
+    if (value == _phoneStyle) return;
+    _phoneStyle = value;
+    _write(_phoneLayoutKey, value.name);
     notifyListeners();
   }
 

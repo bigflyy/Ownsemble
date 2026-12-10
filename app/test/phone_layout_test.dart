@@ -8,7 +8,6 @@
 // The screen is LibraryScreen given Android's PlatformFeatures, as main.dart
 // gives it on Android, at phone sizes in portrait and landscape.
 
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -20,9 +19,7 @@ import 'package:ownsemble/lyrics/lyrics_controller.dart';
 import 'package:ownsemble/platform/platform_features.dart';
 import 'package:ownsemble/playback/play_queue.dart';
 import 'package:ownsemble/playback/playback_controller.dart';
-import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/storage/audio_storage.dart';
-import 'package:ownsemble/storage/cover_store.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/library_controller.dart';
@@ -33,64 +30,7 @@ import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/sidebar.dart';
 import 'package:ownsemble/ui/theme.dart';
 
-/// A player that takes songs without opening any audio, so the mini player
-/// and the full player show a song as they do in the app. It never reports
-/// sound: a playing song starts the controller's 5 s save timer, which would
-/// outlive the test.
-class _PhonePlayer extends PlayerService {
-  _PhonePlayer({super.storage}) : super(muted: true, dataDir: '.');
-
-  Track? _track;
-  final _changes = StreamController<Track?>.broadcast();
-  final played = <int>[];
-  var pauseToggles = 0;
-
-  @override
-  bool get isReady => true;
-  @override
-  Track? get current => _track;
-  @override
-  bool get currentLoaded => _track != null;
-  @override
-  Stream<Duration> get positions => const Stream.empty();
-  @override
-  Duration get position => const Duration(seconds: 20);
-  @override
-  Duration get duration => const Duration(seconds: 200);
-  @override
-  Stream<Track?> get currentStream => _changes.stream;
-
-  @override
-  Future<PlayTiming> play(Track track, {Duration? from}) async {
-    _track = track;
-    played.add(track.id);
-    _changes.add(track);
-    return const PlayTiming(ok: true, cached: true, resolveMs: 0, toSoundMs: 1);
-  }
-
-  @override
-  Future<void> playOrPause() async => pauseToggles++;
-
-  @override
-  Future<void> seekBy(Duration offset) async {}
-  @override
-  Future<void> seek(Duration to) async {}
-  @override
-  Future<void> setVolume(double volume) async {}
-  @override
-  Future<void> setMuted(bool mute) async {}
-}
-
-/// A cover store with nothing stored that never answers: no network.
-class _SilentCovers extends CoverStore {
-  _SilentCovers() : super(dataDir: '.');
-
-  @override
-  String? storedPath(String url) => null;
-
-  @override
-  CoverRequest? fetch(String url, void Function(String? path) onDone) => null;
-}
+import 'phone_support.dart';
 
 /// A phone size: the logical size and the pixel ratio of a real phone, with
 /// its status bar on top and the gesture bar below.
@@ -151,7 +91,8 @@ void main() {
     ]);
     collections = CollectionsController(store);
     library = LibraryController(store.loadAll(), collections: collections);
-    settings = ShellSettings.inMemory();
+    // Classic, the bottom tabs, whatever the default is (plan 17 B2).
+    settings = ShellSettings.inMemory()..setPhoneStyle(PhoneStyle.classic);
   });
   tearDown(() {
     store.close();
@@ -172,7 +113,7 @@ void main() {
   /// Pumps the screen as main.dart builds it on Android: Android's features
   /// and none of the parts Android lacks (Hear the words, Fit, karaoke,
   /// readable files, Backup, Start with Windows).
-  Future<_PhonePlayer> pumpPhone(
+  Future<PhonePlayer> pumpPhone(
     WidgetTester tester, {
     _Phone phone = _portrait,
     bool playing = true,
@@ -188,13 +129,13 @@ void main() {
       bottom: _gestureBar * phone.ratio,
     );
     addTearDown(tester.view.reset);
-    final player = _PhonePlayer(
+    final player = PhonePlayer(
       storage: AudioStorage(dataDir: dir.path, store: store),
     );
     final playback = PlaybackController(player: player, plays: collections);
     await tester.pumpWidget(
       CoverScope(
-        store: _SilentCovers(),
+        store: SilentCovers(),
         child: ListenableBuilder(
           listenable: settings,
           builder: (context, _) => MaterialApp(
@@ -993,7 +934,7 @@ void main() {
         MaterialApp(
           home: LibraryScreen(
             library: library,
-            playback: PlaybackController(player: _PhonePlayer()),
+            playback: PlaybackController(player: PhonePlayer()),
             settings: settings,
             features: PlatformFeatures.of(AppPlatform.windows),
           ),

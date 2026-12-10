@@ -82,6 +82,8 @@ import 'phone_player.dart';
 import 'vk_accounts.dart';
 
 part 'library_screen_phone.dart';
+part 'library_screen_phone_classic.dart';
+part 'library_screen_phone_material.dart';
 
 /// Narrower than this, the side panel gives way to the bottom bar.
 const sidePanelMinWidth = 980.0;
@@ -280,8 +282,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
   var _phoneLastTab = PhoneTab.library;
   final _phoneTabPages = <PhoneTab, LibraryView>{};
 
-  /// Whether this is the phone's layout: tabs, mini and full player.
+  /// Whether this is the phone's layout, either style: tabs, mini and full
+  /// player.
   bool get _phone => widget.offered.phoneLayout;
+
+  /// The phone's layout style (plan 17), read once per build of a place;
+  /// null on the PC.
+  PhoneStyle? get _phoneStyle => _phone ? _settings.phoneStyle : null;
 
   /// What the search box holds while Settings is open: settings, not songs,
   /// so the song search waits for the songs (the user, 2026-12-05: "it
@@ -1270,7 +1277,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (_phone) {
       return ListenableBuilder(
         listenable: _settings,
-        builder: (context, _) => _phoneScreen(context),
+        builder: (context, _) => switch (_settings.phoneStyle) {
+          PhoneStyle.classic => _classicPhoneScreen(context),
+          PhoneStyle.material => _materialPhoneScreen(context),
+        },
       );
     }
     return ListenableBuilder(
@@ -2707,7 +2717,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   (remover?.leaving.contains(track.id) ?? false),
               flashing: remover?.flashing == track.id,
               child: _SongRow(
-                phone: _phone,
+                phone: _phoneStyle,
                 number: index + 1,
                 dragHandle: handle,
                 track: track,
@@ -3026,7 +3036,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           leaving: remover?.leaving.contains(track.id) ?? false,
           flashing: remover?.flashing == track.id,
           child: _SongRow(
-            phone: _phone,
+            phone: _phoneStyle,
             number: number,
             track: track,
             periodPlays: filters?.periodPlays(track.id),
@@ -3103,7 +3113,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final copy = part.libraryCopyOf(track.id);
     final filters = library.filters;
     return _SongRow(
-      phone: _phone,
+      phone: _phoneStyle,
       key: ValueKey('found-${track.id}'),
       number: index + 1,
       track: track,
@@ -4427,7 +4437,7 @@ class _LaterPage extends StatelessWidget {
 
 class _SongRow extends StatelessWidget {
   const _SongRow({
-    this.phone = false,
+    this.phone,
     super.key,
     required this.number,
     this.dragHandle,
@@ -4469,8 +4479,12 @@ class _SongRow extends StatelessWidget {
   final Widget? action;
 
   /// The phone's row (plan 14 C2): tighter, no heart, and a menu button at
-  /// the end, since a finger has no right click.
-  final bool phone;
+  /// the end, since a finger has no right click. Null on the PC; otherwise
+  /// the phone's layout (plan 17), whose rows differ.
+  final PhoneStyle? phone;
+
+  /// Whether this is a phone's row, in either layout.
+  bool get _onPhone => phone != null;
 
   /// The mark instead of the stored-audio one: a found song's globe, or
   /// the cloud once it is added.
@@ -4681,8 +4695,8 @@ class _SongRow extends StatelessWidget {
                   opacity: unplayable ? 0.5 : 1,
                   child: Padding(
                     padding: EdgeInsets.only(
-                      left: dragHandle == null ? (phone ? 8 : 14) : 0,
-                      right: phone ? 0 : 14,
+                      left: dragHandle == null ? (_onPhone ? 8 : 14) : 0,
+                      right: _onPhone ? 0 : 14,
                     ),
                     child: Row(
                       children: [
@@ -4814,7 +4828,7 @@ class _SongRow extends StatelessWidget {
                           ),
                         ] else if (!tagsUnderTitle)
                           ...tags(compact: true),
-                        if (!phone || action != null) ...[
+                        if (!_onPhone || action != null) ...[
                           const SizedBox(width: _heartGap),
                           SizedBox(
                             width: _heartWidth,
@@ -4833,7 +4847,7 @@ class _SongRow extends StatelessWidget {
                                   ),
                           ),
                         ],
-                        SizedBox(width: phone ? 8 : 14),
+                        SizedBox(width: _onPhone ? 8 : 14),
                         if (mark != null)
                           SizedBox(width: 18, child: mark)
                         else
@@ -4876,7 +4890,7 @@ class _SongRow extends StatelessWidget {
                           versions: versions,
                           color: colors.dim2,
                         ),
-                        if (phone)
+                        if (_onPhone)
                           Builder(
                             builder: (button) => IconButton(
                               key: ValueKey('row-more-${track.id}'),

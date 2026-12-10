@@ -642,7 +642,9 @@ void main() {
               playback: playback,
               catalog: catalog,
               forYou: forYou,
-              settings: ShellSettings.inMemory(),
+              // Classic's bottom tabs (plan 17 B2).
+              settings: ShellSettings.inMemory()
+                ..setPhoneStyle(PhoneStyle.classic),
               features: PlatformFeatures.of(AppPlatform.android),
             ),
           ),
