@@ -7,9 +7,21 @@
 // their colors are combined with "screen" (the colors light each other up),
 // so the middle where all three meet is nearly white.
 //
+// It also writes the Android launcher icons (session 107; until then the
+// Android app showed Flutter's template icon): ic_launcher.png, the whole
+// rounded square for Android 7 (no adaptive icons there), and for Android 8
+// and later the adaptive icon's layers: ic_launcher_foreground.png (the
+// circles only) and ic_launcher_monochrome.png (their outline in white, for
+// Android 13 themed icons) on a 108 x 108 canvas. The launcher shows the
+// middle 72 x 72 of that canvas in its own shape, so the 64 grid is scaled
+// to those 72 units, and every circle stays inside the 66-unit safe circle.
+// The background layer is the square's color (res/values/ic_launcher_colors.xml)
+// and res/mipmap-anydpi-v26/ic_launcher.xml puts the layers together.
+//
 // Run from app/:
 //   dart run tool/make_icon.dart [--out windows/runner/resources/app_icon.ico]
 //       [--png-dir DIR]  (also writes each size as a PNG file, to look at)
+//       [--android-res android/app/src/main/res]  (default; 'none' skips it)
 
 // ignore_for_file: avoid_print
 
@@ -56,9 +68,49 @@ bool _insideSquare(double x, double y) {
   return dx * dx + dy * dy <= _cornerRadius * _cornerRadius;
 }
 
+/// What [renderIcon] draws.
+enum IconLayer {
+  /// The whole icon: circles on the rounded square, on the 64 grid.
+  whole,
+
+  /// Android's adaptive foreground: the circles only, on a 108 canvas.
+  foreground,
+
+  /// Android's themed-icon layer: where any circle is, in white, on a 108
+  /// canvas.
+  monochrome,
+}
+
+/// Adaptive icon canvas: 108 units, of which the launcher shows the middle
+/// 72, so the 64 design grid is scaled by 72 / 64 and moved in by 18.
+const _adaptiveCanvas = 108.0;
+const _adaptiveScale = 72 / 64;
+const _adaptiveInset = 18.0;
+
+/// Color of the design point (x, y) of [layer], or null where it is
+/// transparent.
+Rgb? _layerColorAt(IconLayer layer, double x, double y) {
+  switch (layer) {
+    case IconLayer.whole:
+      return _colorAt(x, y);
+    case IconLayer.foreground:
+    case IconLayer.monochrome:
+      final gx = (x - _adaptiveInset) / _adaptiveScale;
+      final gy = (y - _adaptiveInset) / _adaptiveScale;
+      final color = _circlesColorAt(gx, gy);
+      if (color == null || layer == IconLayer.foreground) return color;
+      return (1.0, 1.0, 1.0);
+  }
+}
+
 /// Color of the design point (x, y), or null outside the icon.
 Rgb? _colorAt(double x, double y) {
   if (!_insideSquare(x, y)) return null;
+  return _circlesColorAt(x, y) ?? _background;
+}
+
+/// The circles' color at the grid point (x, y), or null where no circle is.
+Rgb? _circlesColorAt(double x, double y) {
   // "Screen": 1 - (1 - a)(1 - b) per channel, over the circles that cover
   // the point. The circles blend only with each other (the design isolates
   // them), so a single circle shows its own color, not one mixed with the
@@ -74,20 +126,25 @@ Rgb? _colorAt(double x, double y) {
     g *= 1 - circle.color.$2;
     b *= 1 - circle.color.$3;
   }
-  return covered ? (1 - r, 1 - g, 1 - b) : _background;
+  return covered ? (1 - r, 1 - g, 1 - b) : null;
 }
 
 /// The icon drawn at [size] x [size] pixels as RGBA bytes. Each pixel
 /// averages 16 x 16 samples so edges stay smooth at 16 px too.
-Uint8List renderIcon(int size, {int samples = 16}) {
+Uint8List renderIcon(
+  int size, {
+  int samples = 16,
+  IconLayer layer = IconLayer.whole,
+}) {
   final pixels = Uint8List(size * size * 4);
-  final scale = 64 / size;
+  final scale = (layer == IconLayer.whole ? 64 : _adaptiveCanvas) / size;
   for (var py = 0; py < size; py++) {
     for (var px = 0; px < size; px++) {
       var (r, g, b, a) = (0.0, 0.0, 0.0, 0.0);
       for (var sy = 0; sy < samples; sy++) {
         for (var sx = 0; sx < samples; sx++) {
-          final color = _colorAt(
+          final color = _layerColorAt(
+            layer,
             (px + (sx + 0.5) / samples) * scale,
             (py + (sy + 0.5) / samples) * scale,
           );
@@ -216,4 +273,44 @@ void main(List<String> args) {
     'Wrote $out: ${iconSizes.join(', ')} px, ${ico.length} bytes '
     '($total in images).',
   );
+  final androidRes = valueOf('--android-res') ?? 'android/app/src/main/res';
+  if (androidRes != 'none') writeAndroidIcons(androidRes);
+}
+
+/// Android screen densities and the launcher icon size at each: 48 dp for
+/// the whole icon, 108 dp for the adaptive layers.
+const androidDensities = {
+  'mdpi': 1.0,
+  'hdpi': 1.5,
+  'xhdpi': 2.0,
+  'xxhdpi': 3.0,
+  'xxxhdpi': 4.0,
+};
+
+/// Writes the launcher PNGs into the mipmap folders under [resDir].
+void writeAndroidIcons(String resDir) {
+  final written = <String>[];
+  for (final MapEntry(key: density, value: factor)
+      in androidDensities.entries) {
+    final dir = Directory(p.join(resDir, 'mipmap-$density'))
+      ..createSync(recursive: true);
+    final whole = (48 * factor).round();
+    final layer = (108 * factor).round();
+    final files = {
+      'ic_launcher.png': encodePng(whole, renderIcon(whole)),
+      'ic_launcher_foreground.png': encodePng(
+        layer,
+        renderIcon(layer, layer: IconLayer.foreground),
+      ),
+      'ic_launcher_monochrome.png': encodePng(
+        layer,
+        renderIcon(layer, layer: IconLayer.monochrome),
+      ),
+    };
+    for (final MapEntry(key: name, value: png) in files.entries) {
+      File(p.join(dir.path, name)).writeAsBytesSync(png);
+    }
+    written.add('$density $whole/$layer px');
+  }
+  print('Wrote Android launcher icons in $resDir: ${written.join(', ')}.');
 }

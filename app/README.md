@@ -70,9 +70,11 @@ dart run tool/close_check.dart --exe build/windows/x64/runner/Release/ownsemble.
     --data-dir ../.local/v2-test/close-check-old --runs 20
 ```
 
-The Windows icon (`windows/runner/resources/app_icon.ico`) is drawn by
+The Windows icon (`windows/runner/resources/app_icon.ico`) and the Android
+launcher icons (`android/app/src/main/res/mipmap-*`: the whole icon, and the
+adaptive icon's foreground and themed layers) are drawn by
 `dart run tool/make_icon.dart` from the "Overlap" design (add `--png-dir DIR`
-to also get each size as a PNG file).
+to also get each Windows size as a PNG file).
 
 Screenshots of the main window with made-up songs (real fonts, dark, light,
 bottom bar, narrow), to check the look without opening the app:

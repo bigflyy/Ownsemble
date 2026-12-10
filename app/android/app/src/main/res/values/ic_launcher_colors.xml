@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Overlap icon's rounded-square color (tool/make_icon.dart). -->
+    <color name="ic_launcher_background">#1A1D25</color>
+</resources>
