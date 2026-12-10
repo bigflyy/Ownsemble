@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:ownsemble/devices/sync_engine.dart';
+import 'package:ownsemble/library/library_records.dart';
 import 'package:ownsemble/main.dart' as app;
 import 'package:ownsemble/platform/platform_features.dart';
 import 'package:ownsemble/ui/devices_controller.dart';
@@ -270,6 +271,20 @@ void main() {
       );
       collections.setFavorite(mine, true);
       check.say('favorite row ${mine.id} while offline');
+      // And a song heard to its end while offline (plan 16 C1): the PC
+      // must show it as this phone's.
+      final heard = check.playable().firstWhere((t) => t.id != mine.id);
+      final play = collections.beginPlay(
+        heard.id,
+        start: PlayStart.chosen,
+        shuffle: false,
+      );
+      collections.updatePlay(
+        play,
+        listenedMs: heard.durationSec * 1000,
+        ended: PlayEnd.finished,
+      );
+      check.say('a play of row ${heard.id} while offline');
       await check.put('phone-offline-fav', songKeyOfTrack(mine)!);
       final pcAway = await check.waitFor(
         tester,

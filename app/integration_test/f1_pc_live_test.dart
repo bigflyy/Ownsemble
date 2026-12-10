@@ -319,6 +319,24 @@ void main() {
       "the phone's offline favorite arrived ${clock.elapsed.inSeconds} s "
       'after it was let back',
     );
+    // Its offline play comes as the phone's (plan 16 C1).
+    await check.waitUntil(
+      tester,
+      () => collections.history().any((h) => h.device == phoneA),
+      timeout: const Duration(minutes: 4),
+      what: "the phone's offline play",
+    );
+    final byDevice = <String, int>{};
+    for (final h in collections.history()) {
+      final who = h.device == phoneA
+          ? 'phone'
+          : h.device == pcDevice
+          ? 'this PC'
+          : '${h.device}';
+      byDevice[who] = (byDevice[who] ?? 0) + 1;
+    }
+    check.say('plays by device: $byDevice');
+    expect(byDevice.keys.toSet(), {'this PC', 'phone'});
     final stateC = syncedState(library, collections, skip: {newerKey});
     check.say('state after the long offline: ${stateCounts(stateC)}');
     await check.put('pc-state-c', jsonEncode(stateC));

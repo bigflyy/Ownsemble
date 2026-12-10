@@ -255,9 +255,10 @@ Map<String, Object?> syncedState(
           for (final e in collections.stackEntries(stack.id)) keyOf(e.trackId),
         ],
     ]..sort((a, b) => a.first.compareTo(b.first)),
+    // With the device it was heard on (plan 16): both sides must agree.
     'plays': [
       for (final play in collections.history())
-        '${keyOf(play.trackId)}@${play.playedAtMs}',
+        '${keyOf(play.trackId)}@${play.playedAtMs}@${play.device}',
     ]..sort(),
   };
 }
