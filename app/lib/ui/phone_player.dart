@@ -505,7 +505,7 @@ class FullPlayer extends StatelessWidget {
         button(
           'full-lyrics',
           'Lyrics',
-          Icons.lyrics_outlined,
+          Icons.mic_none,
           track == null ? null : onLyrics,
         ),
         button(
