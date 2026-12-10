@@ -223,6 +223,153 @@ ThemeData buildTheme(OwnColors colors) {
   );
 }
 
+/// The phone's new layout's colors (plan 17 B3, Design 2): Material 3's
+/// baseline violet scheme, dark (as drawn in the mock-ups) and light, with
+/// the surface tones listed explicitly so the screens use tones in place of
+/// outlines. The PC's [buildTheme] and the phone's Classic layout do not use
+/// it.
+ColorScheme phoneColorScheme({required bool dark}) => dark
+    ? const ColorScheme(
+        brightness: Brightness.dark,
+        primary: Color(0xFFD0BCFF),
+        onPrimary: Color(0xFF381E72),
+        primaryContainer: Color(0xFF4F378B),
+        onPrimaryContainer: Color(0xFFEADDFF),
+        secondary: Color(0xFFCCC2DC),
+        onSecondary: Color(0xFF332D41),
+        secondaryContainer: Color(0xFF4A4458),
+        onSecondaryContainer: Color(0xFFE8DEF8),
+        tertiary: Color(0xFFEFB8C8),
+        onTertiary: Color(0xFF492532),
+        tertiaryContainer: Color(0xFF633B48),
+        onTertiaryContainer: Color(0xFFFFD8E4),
+        error: Color(0xFFF2B8B5),
+        onError: Color(0xFF601410),
+        errorContainer: Color(0xFF8C1D18),
+        onErrorContainer: Color(0xFFF9DEDC),
+        surface: Color(0xFF141218),
+        onSurface: Color(0xFFE6E0E9),
+        onSurfaceVariant: Color(0xFFCAC4D0),
+        surfaceDim: Color(0xFF141218),
+        surfaceBright: Color(0xFF3B383E),
+        surfaceContainerLowest: Color(0xFF0F0D13),
+        surfaceContainerLow: Color(0xFF1D1B20),
+        surfaceContainer: Color(0xFF211F26),
+        surfaceContainerHigh: Color(0xFF2B2930),
+        surfaceContainerHighest: Color(0xFF36343B),
+        outline: Color(0xFF938F99),
+        outlineVariant: Color(0xFF49454F),
+        inverseSurface: Color(0xFFE6E0E9),
+        onInverseSurface: Color(0xFF322F35),
+        inversePrimary: Color(0xFF6750A4),
+        shadow: Color(0xFF000000),
+        scrim: Color(0xFF000000),
+        surfaceTint: Color(0xFFD0BCFF),
+      )
+    : const ColorScheme(
+        brightness: Brightness.light,
+        primary: Color(0xFF6750A4),
+        onPrimary: Color(0xFFFFFFFF),
+        primaryContainer: Color(0xFFEADDFF),
+        onPrimaryContainer: Color(0xFF4F378B),
+        secondary: Color(0xFF625B71),
+        onSecondary: Color(0xFFFFFFFF),
+        secondaryContainer: Color(0xFFE8DEF8),
+        onSecondaryContainer: Color(0xFF4A4458),
+        tertiary: Color(0xFF7D5260),
+        onTertiary: Color(0xFFFFFFFF),
+        tertiaryContainer: Color(0xFFFFD8E4),
+        onTertiaryContainer: Color(0xFF633B48),
+        error: Color(0xFFB3261E),
+        onError: Color(0xFFFFFFFF),
+        errorContainer: Color(0xFFF9DEDC),
+        onErrorContainer: Color(0xFF8C1D18),
+        surface: Color(0xFFFEF7FF),
+        onSurface: Color(0xFF1D1B20),
+        onSurfaceVariant: Color(0xFF49454F),
+        surfaceDim: Color(0xFFDED8E1),
+        surfaceBright: Color(0xFFFEF7FF),
+        surfaceContainerLowest: Color(0xFFFFFFFF),
+        surfaceContainerLow: Color(0xFFF7F2FA),
+        surfaceContainer: Color(0xFFF3EDF7),
+        surfaceContainerHigh: Color(0xFFECE6F0),
+        surfaceContainerHighest: Color(0xFFE6E0E9),
+        outline: Color(0xFF79747E),
+        outlineVariant: Color(0xFFCAC4D0),
+        inverseSurface: Color(0xFF322F35),
+        onInverseSurface: Color(0xFFF5EFF7),
+        inversePrimary: Color(0xFFD0BCFF),
+        shadow: Color(0xFF000000),
+        scrim: Color(0xFF000000),
+        surfaceTint: Color(0xFF6750A4),
+      );
+
+/// The app's own color names filled from the phone's [scheme], so the
+/// places shared with the PC (rows, pages, the player) take the new tones
+/// without changes of their own. Source colors stay the app's.
+OwnColors phoneOwnColors(ColorScheme scheme) {
+  final dark = scheme.brightness == Brightness.dark;
+  final sources = dark ? OwnColors.dark : OwnColors.light;
+  return OwnColors(
+    bg: scheme.surface,
+    surface: scheme.surfaceContainer,
+    raised: scheme.surfaceContainerHigh,
+    line: scheme.outlineVariant,
+    text: scheme.onSurface,
+    dim: scheme.onSurfaceVariant,
+    dim2: scheme.outline,
+    hover: scheme.surfaceContainerHigh,
+    accent: scheme.primary,
+    // The strong accent for the current row's text: lighter in dark,
+    // darker in light, as on the PC.
+    accentStrong: scheme.onPrimaryContainer,
+    accentBg: scheme.secondaryContainer,
+    onAccent: scheme.onPrimary,
+    source1: sources.source1,
+    source2: sources.source2,
+    source3: sources.source3,
+    source4: sources.source4,
+    source5: sources.source5,
+    source6: sources.source6,
+    shadow: sources.shadow,
+    isDark: dark,
+  );
+}
+
+/// The theme of the phone's new layout (plan 17 B3): the app's theme on
+/// [phoneOwnColors], with Material 3's explicit [phoneColorScheme] in place
+/// of one made from a seed, and menus, sheets and dialogs on tones without
+/// outlines.
+ThemeData buildPhoneTheme({required bool dark}) {
+  final scheme = phoneColorScheme(dark: dark);
+  final base = buildTheme(phoneOwnColors(scheme));
+  return base.copyWith(
+    colorScheme: scheme,
+    scaffoldBackgroundColor: scheme.surface,
+    canvasColor: scheme.surface,
+    iconTheme: IconThemeData(color: scheme.onSurfaceVariant, size: 24),
+    popupMenuTheme: base.popupMenuTheme.copyWith(
+      color: scheme.surfaceContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: scheme.surfaceContainerLow,
+      surfaceTintColor: Colors.transparent,
+      showDragHandle: true,
+      dragHandleColor: scheme.onSurfaceVariant,
+      dragHandleSize: const Size(32, 4),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: scheme.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+    ),
+  );
+}
+
 /// A stand-in tile for a song without a cover: two initials on a color
 /// derived from [name] (album, else artist), as in the design.
 ({Color bg, Color fg, String initials}) standInTile(

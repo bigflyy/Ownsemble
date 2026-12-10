@@ -64,6 +64,48 @@ void main() {
     });
   });
 
+  group('the colors (B3)', () {
+    test('Material 3 violet tones, dark as in the mock-ups and light', () {
+      final dark = buildPhoneTheme(dark: true);
+      expect(dark.colorScheme.surface, const Color(0xFF141218));
+      expect(dark.colorScheme.primary, const Color(0xFFD0BCFF));
+      expect(dark.colorScheme.secondaryContainer, const Color(0xFF4A4458));
+      expect(dark.colorScheme.surfaceContainer, const Color(0xFF211F26));
+      expect(dark.scaffoldBackgroundColor, const Color(0xFF141218));
+      final light = buildPhoneTheme(dark: false);
+      expect(light.colorScheme.brightness, Brightness.light);
+      expect(light.colorScheme.surface, const Color(0xFFFEF7FF));
+      expect(light.colorScheme.primary, const Color(0xFF6750A4));
+    });
+
+    test("the app's color names follow the scheme; sources stay", () {
+      for (final dark in [true, false]) {
+        final theme = buildPhoneTheme(dark: dark);
+        final own = theme.extension<OwnColors>()!;
+        final scheme = theme.colorScheme;
+        final app = dark ? OwnColors.dark : OwnColors.light;
+        expect(own.isDark, dark);
+        expect(own.bg, scheme.surface);
+        expect(own.text, scheme.onSurface);
+        expect(own.dim, scheme.onSurfaceVariant);
+        expect(own.accent, scheme.primary);
+        expect(own.line, scheme.outlineVariant);
+        expect(own.source1, app.source1);
+        expect(own.source6, app.source6);
+      }
+    });
+
+    test("the PC's and Classic's colors are unchanged", () {
+      final dark = buildTheme(OwnColors.dark);
+      expect(dark.extension<OwnColors>(), same(OwnColors.dark));
+      expect(dark.scaffoldBackgroundColor, const Color(0xFF0F1115));
+      expect(dark.colorScheme.primary, const Color(0xFFA594FF));
+      final light = buildTheme(OwnColors.light);
+      expect(light.scaffoldBackgroundColor, const Color(0xFFF4F5F8));
+      expect(light.colorScheme.primary, const Color(0xFF5B45D6));
+    });
+  });
+
   group('the screen', () {
     late Directory dir;
     late LibraryStore store;
@@ -87,8 +129,7 @@ void main() {
       ]);
       collections = CollectionsController(store);
       library = LibraryController(store.loadAll(), collections: collections);
-      settings = ShellSettings.inMemory()
-        ..setPhoneStyle(PhoneStyle.material);
+      settings = ShellSettings.inMemory()..setPhoneStyle(PhoneStyle.material);
     });
     tearDown(() {
       store.close();
@@ -121,7 +162,11 @@ void main() {
         CoverScope(
           store: SilentCovers(),
           child: MaterialApp(
-            theme: buildTheme(OwnColors.dark),
+            theme:
+                platform == AppPlatform.android &&
+                    settings.phoneStyle == PhoneStyle.material
+                ? buildPhoneTheme(dark: true)
+                : buildTheme(OwnColors.dark),
             home: LibraryScreen(
               library: library,
               playback: playback,
