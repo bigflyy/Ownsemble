@@ -7,6 +7,11 @@
 // Run from app/:
 //   flutter test tool/phone_shots_test.dart \
 //       --dart-define=OWNSEMBLE_SHOTS=<folder>
+//       [--dart-define=OWNSEMBLE_PHONE_STYLE=material]
+//
+// OWNSEMBLE_PHONE_STYLE picks the phone's layout (plan 17): classic (the
+// default, today's bottom tabs) or material (the new layout, its colors and
+// top tabs; also a shot on its side).
 
 import 'dart:async';
 import 'dart:io';
@@ -39,6 +44,13 @@ const shotsDir = String.fromEnvironment(
   'OWNSEMBLE_SHOTS',
   defaultValue: 'build/shots-phone',
 );
+
+/// The phone layout shot: classic or material (plan 17).
+const _style = String.fromEnvironment(
+  'OWNSEMBLE_PHONE_STYLE',
+  defaultValue: 'classic',
+);
+const _material = _style == 'material';
 
 class _ShotPlayer extends PlayerService {
   _ShotPlayer() : super(muted: true, dataDir: '.');
@@ -151,8 +163,9 @@ void main() {
     )
     open,
     bool dark = true,
+    Size size = size,
   }) async {
-    final saved = <String, String?>{};
+    final saved = <String, String?>{'ui.phone_layout': _style};
     final store = LibraryStore.open(':memory:');
     addTearDown(store.close);
     store.changes.start(const DeviceIdentity('this'));
@@ -233,7 +246,9 @@ void main() {
           store: _SilentCovers(),
           child: MaterialApp(
             debugShowCheckedModeBanner: false,
-            theme: buildTheme(dark ? OwnColors.dark : OwnColors.light),
+            theme: _material
+                ? buildPhoneTheme(dark: dark)
+                : buildTheme(dark ? OwnColors.dark : OwnColors.light),
             home: LibraryScreen(
               library: library,
               playback: playback,
@@ -270,8 +285,20 @@ void main() {
   Future<void> view(LibraryController library, ViewKind kind) async =>
       library.showView(LibraryView(kind));
 
+  /// Opens Classic's bottom tab [tab]; in the new layout its top tab
+  /// (Library's is Songs) or, for Search, the app bar's Search.
   Future<void> tapTab(WidgetTester tester, String tab) async {
-    await tester.tap(find.byKey(ValueKey('tab-$tab')));
+    final key = !_material
+        ? 'tab-$tab'
+        : switch (tab) {
+            'library' => 'chip-songs',
+            'search' => 'phone-open-search',
+            _ => 'chip-$tab',
+          };
+    // A top tab may be past the edge of its row.
+    await tester.ensureVisible(find.byKey(ValueKey(key)));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byKey(ValueKey(key)));
     await tester.pump(const Duration(milliseconds: 300));
   }
 
@@ -294,6 +321,54 @@ void main() {
         open: (tester, library) async {
           await tester.tap(find.byKey(const ValueKey('mini-player')));
           await tester.pump(const Duration(milliseconds: 400));
+        },
+      );
+    });
+  }
+
+  if (_material) {
+    testWidgets('library on its side', (tester) async {
+      await shoot(
+        tester,
+        name: 'library-side-dark',
+        size: const Size(915, 412),
+        open: (tester, library) => tapTab(tester, 'library'),
+      );
+    });
+
+    testWidgets('song menu sheet', (tester) async {
+      await shoot(
+        tester,
+        name: 'menu-dark',
+        open: (tester, library) async {
+          await tapTab(tester, 'library');
+          await tester.tap(
+            find.byKey(ValueKey('row-more-${library.visible[2].id}')),
+          );
+          await tester.pump(const Duration(milliseconds: 400));
+        },
+      );
+    });
+
+    testWidgets('filter sheet', (tester) async {
+      await shoot(
+        tester,
+        name: 'filter-dark',
+        open: (tester, library) async {
+          await tapTab(tester, 'library');
+          await tester.tap(find.byKey(const ValueKey('list-filter')));
+          await tester.pump(const Duration(milliseconds: 400));
+        },
+      );
+    });
+
+    testWidgets('a place opened from a tab', (tester) async {
+      await shoot(
+        tester,
+        name: 'album-dark',
+        open: (tester, library) async {
+          await tapTab(tester, 'library');
+          library.openAlbum(library.visible.first);
         },
       );
     });
@@ -359,7 +434,7 @@ void main() {
       tester,
       name: 'settings-dark',
       open: (tester, library) async {
-        await tapTab(tester, 'library');
+        if (!_material) await tapTab(tester, 'library');
         await tester.tap(find.byKey(const ValueKey('phone-settings')));
         await tester.pump(const Duration(milliseconds: 300));
       },
