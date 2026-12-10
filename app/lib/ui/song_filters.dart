@@ -24,6 +24,19 @@ enum SongSort {
   length,
 }
 
+/// [sort]'s name as the PC's column titles say it; the library's own order
+/// is "Recently added" (the phone's Order choices and its songs line).
+String songSortName(SongSort sort) => switch (sort) {
+  SongSort.library => 'Recently added',
+  SongSort.title => 'Title',
+  SongSort.album => 'Album',
+  SongSort.plays => 'Plays',
+  SongSort.listened => 'Listened',
+  SongSort.lastPlayed => 'Last played',
+  SongSort.added => 'Added',
+  SongSort.length => 'Length',
+};
+
 /// A filter the user saved, in the sidebar under Views.
 class SavedView {
   const SavedView({

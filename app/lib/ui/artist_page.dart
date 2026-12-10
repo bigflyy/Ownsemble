@@ -395,7 +395,7 @@ class _ArtistPageState extends State<ArtistPage> {
       ),
       for (final (i, track) in songs.take(artistSongsShown).indexed)
         SizedBox(
-          height: rowHeight,
+          height: widget.library.rowExtent,
           child: widget.songRow(
             track,
             number: i + 1,
@@ -551,7 +551,7 @@ class _ArtistPageState extends State<ArtistPage> {
         ),
         for (final (i, track) in popular.take(artistPopularShown).indexed)
           SizedBox(
-            height: rowHeight,
+            height: widget.library.rowExtent,
             child: widget.songRow(
               track,
               number: i + 1,

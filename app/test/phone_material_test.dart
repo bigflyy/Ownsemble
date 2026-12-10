@@ -17,9 +17,11 @@ import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/library_controller.dart';
+import 'package:ownsemble/ui/filter_bar.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/sidebar.dart';
+import 'package:ownsemble/ui/song_filters.dart';
 import 'package:ownsemble/ui/theme.dart';
 
 import 'phone_support.dart';
@@ -143,10 +145,18 @@ void main() {
     Future<PlaybackController> pumpScreen(
       WidgetTester tester, {
       AppPlatform platform = AppPlatform.android,
+      bool sideways = false,
     }) async {
       if (platform == AppPlatform.android) {
         tester.view.devicePixelRatio = 2.625;
-        tester.view.physicalSize = const Size(412 * 2.625, 915 * 2.625);
+        tester.view.physicalSize = sideways
+            ? const Size(915 * 2.625, 412 * 2.625)
+            : const Size(412 * 2.625, 915 * 2.625);
+        // The status bar on top and the gesture bar below, as on a phone.
+        tester.view.padding = const FakeViewPadding(
+          top: 24 * 2.625,
+          bottom: _gestureBar * 2.625,
+        );
       } else {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(1400, 900);
@@ -209,6 +219,446 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    /// Taps the widget with [key] and lets it finish.
+    Future<void> tapKey(WidgetTester tester, String key) async {
+      // A top tab may be past the edge of its row, as on a real phone.
+      await tester.ensureVisible(find.byKey(ValueKey(key)));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(ValueKey(key)));
+      await settle(tester);
+    }
+
+    /// Presses the system Back button; true when the app used it.
+    Future<bool> pressBack(WidgetTester tester) async {
+      final used = await tester.binding.handlePopRoute();
+      await settle(tester);
+      return used;
+    }
+
+    /// Whether the top tab [key] shows as the place on screen.
+    bool tabOn(WidgetTester tester, String key) =>
+        tester
+            .widget<Semantics>(
+              find
+                  .descendant(
+                    of: find.byKey(ValueKey('chip-$key')),
+                    matching: find.byType(Semantics),
+                  )
+                  .first,
+            )
+            .properties
+            .selected ??
+        false;
+
+    testWidgets('B4: the app bar and top tabs, no bottom tab bar', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      expect(find.text('Ownsemble'), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-open-search')), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-settings')), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byKey(const ValueKey('tab-library')), findsNothing);
+      for (final key in [
+        'forYou',
+        'songs',
+        'favorites',
+        'stacks',
+        'downloads',
+        'history',
+      ]) {
+        expect(find.byKey(ValueKey('chip-$key')), findsOneWidget, reason: key);
+      }
+      expect(library.view.kind, ViewKind.songs);
+      expect(tabOn(tester, 'songs'), isTrue);
+      expect(tabOn(tester, 'favorites'), isFalse);
+
+      // Every tab 48 dp tall to touch, its pill 32 dp.
+      expect(
+        tester.getSize(find.byKey(const ValueKey('chip-songs'))).height,
+        48,
+      );
+
+      await tapKey(tester, 'chip-favorites');
+      expect(library.view.kind, ViewKind.favorites);
+      expect(tabOn(tester, 'favorites'), isTrue);
+      expect(tabOn(tester, 'songs'), isFalse);
+      expect(await pressBack(tester), isTrue);
+      expect(
+        library.view.kind,
+        ViewKind.songs,
+        reason: 'Back to the tab before',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('B4: the last tab scrolls into sight and lights', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      library.goTo(const LibraryView(ViewKind.history));
+      await settle(tester);
+      // The row scrolls over a few frames.
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final row = tester.getRect(find.byKey(const ValueKey('phone-tabs')));
+      final tab = tester.getRect(find.byKey(const ValueKey('chip-history')));
+      expect(tab.right, lessThanOrEqualTo(row.right + 0.5));
+      expect(tab.left, greaterThanOrEqualTo(row.left - 0.5));
+      expect(tabOn(tester, 'history'), isTrue);
+    });
+
+    testWidgets('B4: History has Played and Stats from the start', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      await tapKey(tester, 'chip-history');
+      expect(library.view.kind, ViewKind.history);
+      expect(find.byKey(const ValueKey('history-switch')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('history-stats')));
+      await settle(tester);
+      expect(library.view.kind, ViewKind.stats);
+      expect(tabOn(tester, 'history'), isTrue, reason: 'Stats is History\'s');
+      // A tap on History's tab from Stats goes back to the plays.
+      await tapKey(tester, 'chip-history');
+      expect(library.view.kind, ViewKind.history);
+      // Other tabs have no switch.
+      await tapKey(tester, 'chip-songs');
+      expect(find.byKey(const ValueKey('history-switch')), findsNothing);
+    });
+
+    testWidgets('B4: Search opens a search bar; Back returns to the tab', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      await tapKey(tester, 'chip-favorites');
+      await tapKey(tester, 'phone-open-search');
+      expect(find.byKey(const ValueKey('phone-search')), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-tabs')), findsNothing);
+      expect(find.text('Ownsemble'), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('phone-search')),
+        'Песня 3',
+      );
+      await settle(tester);
+      expect(library.visible.map((t) => t.title), ['Песня 3']);
+      await tapKey(tester, 'phone-search-clear');
+      expect(library.searchText.text, isEmpty);
+      // Back leaves Search for the tab it was opened from.
+      await tapKey(tester, 'phone-back');
+      expect(find.byKey(const ValueKey('phone-search')), findsNothing);
+      expect(find.byKey(const ValueKey('phone-tabs')), findsOneWidget);
+      expect(library.view.kind, ViewKind.favorites);
+    });
+
+    testWidgets('B4: Settings and inner places have Back and their name', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      await tapKey(tester, 'phone-settings');
+      expect(library.view.kind, ViewKind.settings);
+      expect(find.byKey(const ValueKey('phone-back')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('phone-title')),
+          matching: find.text('Settings'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('phone-tabs')), findsNothing);
+      expect(await pressBack(tester), isTrue);
+      expect(library.view.kind, ViewKind.songs);
+      expect(find.byKey(const ValueKey('phone-tabs')), findsOneWidget);
+
+      // A Stack, opened from the Stacks tab.
+      final stack = collections.createStack('Вечер');
+      library.goTo(LibraryView(ViewKind.stack, stackId: stack));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('phone-back')), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-tabs')), findsNothing);
+      expect(await pressBack(tester), isTrue);
+      expect(library.view.kind, ViewKind.songs);
+    });
+
+    testWidgets('B4: the gesture bar has its room with no song loaded', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('phone-bottom'))).height,
+        _gestureBar,
+      );
+      final screen = tester.getSize(find.byType(Scaffold).first);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('phone-bottom'))).bottom,
+        screen.height,
+      );
+    });
+
+    testWidgets('B4: on its side the app bar and tabs share one line', (
+      tester,
+    ) async {
+      await pumpScreen(tester, sideways: true);
+      expect(find.text('Ownsemble'), findsNothing);
+      expect(find.byKey(const ValueKey('phone-tabs')), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-open-search')), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-settings')), findsOneWidget);
+      final tabs = tester.getRect(find.byKey(const ValueKey('phone-tabs')));
+      final search = tester.getRect(
+        find.byKey(const ValueKey('phone-open-search')),
+      );
+      expect(search.center.dy, closeTo(tabs.center.dy, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'B5: the mini player is a flush tonal bar over the gesture bar',
+      (tester) async {
+        final playback = await pumpScreen(tester);
+        final player = playback.player as PhonePlayer;
+        await playback.playFrom(library.visible, 1);
+        await settle(tester);
+        final mini = find.byKey(const ValueKey('mini-player'));
+        expect(mini, findsOneWidget);
+        expect(tester.getSize(mini).height, 64);
+        final screen = tester.getSize(find.byType(Scaffold).first);
+        // Edge to edge, right above the gesture bar's room in its tone.
+        expect(tester.getRect(mini).left, 0);
+        expect(tester.getRect(mini).width, screen.width);
+        expect(tester.getRect(mini).bottom, screen.height - _gestureBar);
+        expect(
+          tester.getSize(find.byKey(const ValueKey('phone-bottom'))).height,
+          64 + _gestureBar,
+        );
+        expect(
+          find.descendant(of: mini, matching: find.text('Песня 1')),
+          findsOneWidget,
+        );
+
+        await tapKey(tester, 'mini-play-pause');
+        expect(player.pauseToggles, 1);
+        final before = player.played.length;
+        await tapKey(tester, 'mini-next');
+        expect(player.played.length, before + 1);
+
+        await tester.tap(mini);
+        await settle(tester);
+        expect(find.byKey(const ValueKey('full-player')), findsOneWidget);
+        expect(await pressBack(tester), isTrue);
+        expect(find.byKey(const ValueKey('full-player')), findsNothing);
+
+        // A swipe up opens the player too.
+        await tester.fling(mini, const Offset(0, -120), 800);
+        await settle(tester);
+        expect(find.byKey(const ValueKey('full-player')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'B6: 64 dp rows: cover, two lines, one menu; no heart, length or cloud',
+      (tester) async {
+        // One song downloaded: only it carries a mark.
+        final kept = library.all[1];
+        final file = File('${dir.path}/kept.mp3')..writeAsBytesSync([1, 2, 3]);
+        store.saveAudioFile(kept.id, file.path, 3, pinned: true);
+        library = LibraryController(store.loadAll(), collections: collections);
+        await pumpScreen(tester);
+        final first = library.visible.first;
+        final row = find.byKey(ValueKey('song-${first.id}'));
+        expect(row, findsOneWidget);
+        expect(tester.getSize(row).height, 64);
+        expect(tester.getRect(row).left, 0, reason: 'rows run edge to edge');
+        expect(find.byKey(ValueKey('row-more-${first.id}')), findsOneWidget);
+        expect(find.byKey(ValueKey('heart-${first.id}')), findsNothing);
+        expect(
+          find.descendant(of: row, matching: find.text('3:20')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: row, matching: find.byIcon(Icons.cloud_outlined)),
+          findsNothing,
+        );
+        final keptRow = find.byKey(ValueKey('song-${kept.id}'));
+        expect(
+          find.descendant(
+            of: keptRow,
+            matching: find.byIcon(Icons.download_done),
+          ),
+          findsOneWidget,
+        );
+        // 16 dp margin, 48 dp cover.
+        final cover = find.descendant(
+          of: row,
+          matching: find.byType(TrackTile),
+        );
+        expect(tester.getRect(cover).left, 16);
+        expect(tester.getSize(cover), const Size(48, 48));
+        expect(library.rowExtent, phoneRowHeight);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('B6: going to song 1,000 lands on its row', (tester) async {
+      final vk = store.ensureSource(TrackSource.vk, account: '1', name: 'VK');
+      store.upsertAll(vk, [
+        for (var i = 6; i < 1206; i++)
+          NewTrack(
+            sourceKey: '1_$i',
+            artist: 'Артист $i',
+            title: 'Песня $i',
+            durationSec: 200,
+            addedAt: 100 - i,
+          ),
+      ]);
+      library = LibraryController(store.loadAll(), collections: collections);
+      final playback = await pumpScreen(tester);
+      await playback.playFrom(library.visible, 1000);
+      final target = library.visible[1000];
+      library.goToSong(target);
+      await settle(tester);
+      final row = find.byKey(ValueKey('song-${target.id}'));
+      expect(row, findsOneWidget);
+      final list = tester.getRect(find.byType(ListView).first);
+      final rect = tester.getRect(row);
+      expect(rect.top, greaterThanOrEqualTo(list.top - 0.5));
+      expect(rect.bottom, lessThanOrEqualTo(list.bottom + 0.5));
+      // A third of the way down, as on the PC.
+      expect(rect.top - list.top, closeTo(list.height / 3, phoneRowHeight));
+    });
+
+    testWidgets(
+      'B6: Songs has one line with Filter and Shuffle; the filters are in a sheet',
+      (tester) async {
+        final filters = SongFilters(
+          store,
+          readSetting: (_) => null,
+          writeSetting: (_, _) {},
+          clock: () => DateTime(2026, 12, 10, 14),
+        );
+        library = LibraryController(
+          store.loadAll(),
+          collections: collections,
+          filters: filters,
+        );
+        final playback = await pumpScreen(tester);
+        final line = find.byKey(const ValueKey('phone-list-line'));
+        expect(line, findsOneWidget);
+        expect(
+          find.descendant(
+            of: line,
+            matching: find.text('6 songs · Recently added'),
+          ),
+          findsOneWidget,
+        );
+        // Nothing else above the first row: no period picker or filter bar.
+        expect(find.byType(FilterBar), findsNothing);
+        final first = find.byKey(ValueKey('song-${library.visible.first.id}'));
+        expect(tester.getRect(first).top, tester.getRect(line).bottom);
+
+        await tapKey(tester, 'list-filter');
+        expect(find.byKey(const ValueKey('filter-sheet')), findsOneWidget);
+        expect(find.byType(FilterBar), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('sort-title')));
+        await settle(tester);
+        expect(filters.sort, SongSort.title);
+        expect(library.visible.first.title, 'Песня 0');
+        await tester.tapAt(const Offset(200, 60));
+        await settle(tester);
+        expect(find.byKey(const ValueKey('filter-sheet')), findsNothing);
+        expect(
+          find.descendant(of: line, matching: find.text('6 songs · Title')),
+          findsOneWidget,
+        );
+
+        await tapKey(tester, 'list-shuffle');
+        expect(playback.shuffle, isTrue);
+        expect(playback.player.current, isNotNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('B7: a song menu is a bottom sheet; Stacks open a second one', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      final first = library.visible.first;
+      await tapKey(tester, 'row-more-${first.id}');
+      final sheet = find.byKey(const ValueKey('menu-sheet'));
+      expect(sheet, findsOneWidget);
+      expect(find.byType(PopupMenuItem<Object>), findsNothing);
+      final head = find.byKey(const ValueKey('menu-sheet-song'));
+      expect(
+        find.descendant(of: head, matching: find.text(first.title)),
+        findsOneWidget,
+      );
+      // The sheet sits on the bottom edge, its rows 56 dp.
+      final screen = tester.getSize(find.byType(Scaffold).first);
+      expect(
+        tester.getRect(find.byType(BottomSheet)).bottom,
+        closeTo(screen.height, 1),
+      );
+      expect(
+        tester.getSize(find.byKey(const ValueKey('menu-play-next'))).height,
+        56,
+      );
+      expect(find.byKey(const ValueKey('new-stack')), findsNothing);
+      await tapKey(tester, 'menu-stack');
+      expect(find.byKey(const ValueKey('new-stack')), findsOneWidget);
+      expect(find.byKey(const ValueKey('menu-play-next')), findsNothing);
+      // Closing the second sheet leaves nothing open.
+      await tester.tapAt(const Offset(200, 80));
+      await settle(tester);
+      expect(find.byType(BottomSheet), findsNothing);
+
+      // A choice in the sheet does what the PC's menu does.
+      await tapKey(tester, 'row-more-${first.id}');
+      await tapKey(tester, 'menu-favorite');
+      expect(collections.isFavorite(first.id), isTrue);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Settings switches the layout both ways', (tester) async {
+      await pumpScreen(tester);
+      await tapKey(tester, 'phone-settings');
+      final classic = find.byKey(
+        const ValueKey('setting-phone-layout-classic'),
+      );
+      await tester.scrollUntilVisible(
+        classic,
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const ValueKey('settings-page')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(classic);
+      await settle(tester);
+      expect(settings.phoneStyle, PhoneStyle.classic);
+      expect(find.byKey(const ValueKey('tab-library')), findsOneWidget);
+      expect(library.view.kind, ViewKind.settings);
+      final again = find.byKey(const ValueKey('setting-phone-layout-new'));
+      await tester.scrollUntilVisible(
+        again,
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const ValueKey('settings-page')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(again);
+      await settle(tester);
+      expect(settings.phoneStyle, PhoneStyle.material);
+      expect(find.byKey(const ValueKey('tab-library')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('the PC ignores the phone layout', (tester) async {
       await pumpScreen(tester, platform: AppPlatform.windows);
       expect(find.byType(Sidebar), findsOneWidget);
@@ -217,3 +667,6 @@ void main() {
     });
   });
 }
+
+/// The gesture bar's height, in logical pixels.
+const _gestureBar = 16.0;

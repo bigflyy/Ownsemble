@@ -54,6 +54,7 @@ import 'lyrics_choices_page.dart';
 import 'lyrics_edit_page.dart';
 import 'lyrics_fit_button.dart';
 import 'lyrics_page.dart';
+import 'menu_sheet.dart';
 import 'outside_songs.dart';
 import 'playing_mark.dart';
 import 'player_bar.dart';
@@ -282,9 +283,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
   var _phoneLastTab = PhoneTab.library;
   final _phoneTabPages = <PhoneTab, LibraryView>{};
 
+  /// The place the new layout's Search was opened over; Back from Search
+  /// returns there (plan 17 B4).
+  LibraryView? _beforePhoneSearch;
+
   /// Whether this is the phone's layout, either style: tabs, mini and full
   /// player.
   bool get _phone => widget.offered.phoneLayout;
+
+  /// The song lists' padding: the new phone layout's rows run edge to edge
+  /// with their own 16 dp margin (plan 17 B6); elsewhere 8 at the sides.
+  EdgeInsets get _listPadding => _phoneStyle == PhoneStyle.material
+      ? const EdgeInsets.only(bottom: 12)
+      : const EdgeInsets.fromLTRB(8, 0, 8, 12);
 
   /// The phone's layout style (plan 17), read once per build of a place;
   /// null on the PC.
@@ -907,14 +918,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final choice = versions.choiceFor(row);
     final inUse = versionInUse(choice, version);
     final picked = choice?.state == VersionState.picked;
-    final action = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
+    final action = await _showMenuAt<String>(
+      position,
+      song: track,
       items: [
         if (!inUse)
           const PopupMenuItem(
@@ -995,14 +1001,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _showPicksMenu(Offset position) async {
     final count = library.picks.count;
     final karaoke = _karaokeOfPicks();
-    final choice = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
+    final choice = await _showMenuAt<String>(
+      position,
       items: [
         PopupMenuItem(
           key: const ValueKey('menu-picks-karaoke'),
@@ -1088,14 +1088,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         inLibrary &&
         widget.lyrics?.shownKey != null &&
         widget.lyrics?.track?.id == track.id;
-    final choice = await showMenu<Object>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
+    final choice = await _showMenuAt<Object>(
+      position,
+      song: track,
       items: [
         // A song VK gives no file for cannot play: greyed, nothing queued.
         PopupMenuItem(
@@ -1190,7 +1185,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         if (collections != null && inLibrary) ...[
           const PopupMenuDivider(),
-          ...stackMenuItems(collections),
+          // The phone's sheet asks for the Stack in a second sheet: the
+          // Stacks would make the first one long (plan 17 B7).
+          if (_menusAsSheets)
+            const PopupMenuItem(
+              key: ValueKey('menu-stack'),
+              value: 'stack',
+              child: Text('Put on top of a Stack...'),
+            )
+          else
+            ...stackMenuItems(collections),
         ],
         ..._accountMenuItems(track),
       ],
@@ -1244,6 +1248,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           playlists: playlists!,
           track: track,
           position: position,
+          sheet: _menusAsSheets,
         );
       case 'remove-from-playlist':
         removeFromPlaylist(
@@ -1252,10 +1257,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ref: playlistRef!,
           songKey: entryKey!,
         );
+      case 'stack':
+        final stackChoice = await _showMenuAt<int>(
+          position,
+          song: track,
+          items: stackMenuItems(collections!),
+        );
+        if (!mounted || stackChoice == null) return;
+        await addToStackChoice(context, collections, track, stackChoice);
       case final int stackChoice:
         await addToStackChoice(context, collections!, track, stackChoice);
     }
   }
+
+  /// Whether menus open as bottom sheets: the phone's new layout (plan 17
+  /// B7). Classic and the PC keep popup menus.
+  bool get _menusAsSheets => _phoneStyle == PhoneStyle.material;
+
+  /// A menu at [position]: a popup menu, or a bottom sheet headed by [song]
+  /// in the phone's new layout (lib/ui/menu_sheet.dart).
+  Future<T?> _showMenuAt<T>(
+    Offset position, {
+    required List<PopupMenuEntry<T>> items,
+    Track? song,
+  }) => showMenuAt<T>(
+    context,
+    position: position,
+    items: items,
+    sheet: _menusAsSheets,
+    song: song,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -1277,9 +1308,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (_phone) {
       return ListenableBuilder(
         listenable: _settings,
-        builder: (context, _) => switch (_settings.phoneStyle) {
-          PhoneStyle.classic => _classicPhoneScreen(context),
-          PhoneStyle.material => _materialPhoneScreen(context),
+        builder: (context, _) {
+          // The row height scrolling to a song counts with (plan 17 B6).
+          library.rowExtent = _settings.phoneStyle == PhoneStyle.material
+              ? phoneRowHeight
+              : rowHeight;
+          return switch (_settings.phoneStyle) {
+            PhoneStyle.classic => _classicPhoneScreen(context),
+            PhoneStyle.material => _materialPhoneScreen(context),
+          };
         },
       );
     }
@@ -1610,12 +1647,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
               );
         final artists = widget.artists;
+        // The new phone layout's song lists of a tab: one "N songs . sort"
+        // line with Filter and Shuffle in place of the heading and the
+        // filter bar, which move into the Filter sheet (plan 17 B6).
+        final phoneLine =
+            _phoneStyle == PhoneStyle.material &&
+            !view.isPage &&
+            _isPhoneTabPage(view);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (phoneLine)
+              _underPicksBar(
+                library.picks.active && _canPick,
+                listWidth: listWidth,
+                child: _phoneListLine(
+                  filters: filters,
+                  sourceChips: sourceChips,
+                  listWidth: listWidth,
+                ),
+              )
             // An artist's page draws its own heading: photo, name,
             // Play (plan 09, D2).
-            if (view.kind != ViewKind.artist || artists == null)
+            else if (view.kind != ViewKind.artist || artists == null)
               _underPicksBar(
                 tight && library.picks.active && _canPick,
                 listWidth: listWidth,
@@ -1791,7 +1845,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   filterTakesRoom: view.followsSource,
                 ),
               ),
-            if (filterBar != null && !tight)
+            if (filterBar != null && !tight && !phoneLine)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
                 child: filterBar,
@@ -1799,7 +1853,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             // In the column titles' place, at their height, so the
             // rows stay under the mouse when picking starts; a short
             // window has no titles: the bar covers the heading there.
-            if (!tight && library.picks.active && _canPick)
+            if (!tight && !phoneLine && library.picks.active && _canPick)
               _underPicksBar(
                 true,
                 listWidth: listWidth,
@@ -1988,6 +2042,153 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// "12 songs", "1 song", or "3 of 12 songs" while a search filters them
   /// ("versions" for a song's versions).
+  /// The new phone layout's line over a tab's songs (plan 17 B6): how many
+  /// songs and their order, Filter (the period, the filters, the accounts
+  /// and the order, in a sheet) and Shuffle.
+  Widget _phoneListLine({
+    required SongFilters? filters,
+    required Widget? sourceChips,
+    required double listWidth,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final sort = filters == null ? null : songSortName(filters.sort);
+    final filtered = filters != null && filters.filter != const SongFilter();
+    return SizedBox(
+      key: const ValueKey('phone-list-line'),
+      height: 48,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16, right: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                sort == null ? _countLabel() : '${_countLabel()} · $sort',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
+              ),
+            ),
+            if (filters != null || sourceChips != null)
+              IconButton(
+                key: const ValueKey('list-filter'),
+                tooltip: 'Filter and sort',
+                isSelected: filtered || library.sourceFilter != null,
+                selectedIcon: Icon(Icons.filter_list, color: scheme.primary),
+                onPressed: () => _showFilterSheet(filters, listWidth),
+                icon: const Icon(Icons.filter_list),
+              ),
+            IconButton(
+              key: const ValueKey('list-shuffle'),
+              tooltip: 'Shuffle',
+              onPressed: library.visible.isEmpty ? null : _shuffleShown,
+              icon: const Icon(Icons.shuffle),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Plays the songs shown in a random order: shuffle on, from a random
+  /// song.
+  void _shuffleShown() {
+    final count = library.visible.length;
+    if (count == 0) return;
+    if (!widget.playback.shuffle) widget.playback.toggleShuffle();
+    _play(Random().nextInt(count));
+  }
+
+  /// The Filter sheet of the new phone layout: what the PC shows over its
+  /// song list (the period, the filter chips, the accounts) and the order
+  /// its column titles set.
+  void _showFilterSheet(SongFilters? filters, double listWidth) {
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (sheet) => ListenableBuilder(
+          listenable: Listenable.merge([library, ?filters]),
+          builder: (sheet, _) {
+            final sources = library.filterSources.length < 2
+                ? null
+                : _SourceFilter(library: library, tight: false);
+            final scheme = Theme.of(sheet).colorScheme;
+            Widget heading(String text) => Padding(
+              padding: const EdgeInsets.fromLTRB(0, 16, 0, 8),
+              child: Text(
+                text,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: scheme.primary,
+                ),
+              ),
+            );
+            return SingleChildScrollView(
+              key: const ValueKey('filter-sheet'),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (filters != null) ...[
+                    heading('Period'),
+                    // Wider than a small phone's sheet with a long period
+                    // name: it scrolls sideways rather than overflow.
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: PeriodControls(
+                        filters: filters,
+                        settings: _settings,
+                        narrow: true,
+                      ),
+                    ),
+                    heading('Order'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final sort in SongSort.values)
+                          ChoiceChip(
+                            key: ValueKey('sort-${sort.name}'),
+                            label: Text(songSortName(sort)),
+                            selected: filters.sort == sort,
+                            onSelected: (_) => sort == SongSort.library
+                                ? filters.resetSort()
+                                : filters.sortBy(sort),
+                            avatar:
+                                filters.sort == sort && sort != SongSort.library
+                                ? Icon(
+                                    filters.descending
+                                        ? Icons.arrow_downward
+                                        : Icons.arrow_upward,
+                                    size: 18,
+                                  )
+                                : null,
+                            showCheckmark: false,
+                          ),
+                      ],
+                    ),
+                    heading('Filters'),
+                    FilterBar(
+                      filters: filters,
+                      songs: library.all,
+                      settings: _settings,
+                      narrow: true,
+                      sources: null,
+                      period: null,
+                    ),
+                  ],
+                  if (sources != null) ...[heading('Accounts'), sources],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   String _countLabel() {
     final all = library.viewCount;
     final noun = library.view.kind == ViewKind.versions ? 'version' : 'song';
@@ -2551,7 +2752,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           } ??
           'Artist',
     ViewKind.downloads => 'Downloads',
-    ViewKind.stored => 'On this computer',
+    ViewKind.stored => _phone ? 'On this phone' : 'On this computer',
     ViewKind.changed => 'Changed on VK',
     ViewKind.stack =>
       widget.collections?.stacks
@@ -2610,9 +2811,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
           : filtered != null
           ? 'None of these songs are from ${filtered.name}.'
           : switch (library.view.kind) {
+              // A finger has no right click and the phone's rows no
+              // heart (plan 17 B6): the phone's words name its menu.
+              ViewKind.favorites when _phone =>
+                "No favorites yet. A song's menu or the heart in the "
+                    'player keeps it here.',
               ViewKind.favorites =>
                 'No favorites yet. Click the heart on a song, or in the '
                     'player, to keep it here.',
+              ViewKind.downloads when _phone =>
+                "No downloads yet. Choose Download in a song's menu to "
+                    'keep it on this phone.',
               ViewKind.downloads =>
                 'No downloads yet. Right-click a song and choose Download '
                     'to keep it on this computer.',
@@ -2626,7 +2835,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ViewKind.history => 'Songs you play show up here.',
               ViewKind.stack =>
                 'Put songs on top of a Stack from the player or a song\'s '
-                    'right-click menu.',
+                    '${_phone ? '' : 'right-click '}menu.',
               ViewKind.album => switch (library.albumStatus?.load) {
                 AlbumLoad.loading => 'Loading the album from VK...',
                 _ => 'No songs of this album to show.',
@@ -2827,8 +3036,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               child: ReorderableListView.builder(
                 key: const ValueKey('playlist-reorder'),
                 scrollController: library.scroll,
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-                itemExtent: rowHeight,
+                padding: _listPadding,
+                itemExtent: library.rowExtent,
                 buildDefaultDragHandles: false,
                 proxyDecorator: (child, index, animation) =>
                     _DraggedRow(animation: animation, child: child),
@@ -2848,8 +3057,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             controller: library.scroll,
             child: ListView.builder(
               controller: library.scroll,
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-              itemExtent: rowHeight,
+              padding: _listPadding,
+              itemExtent: library.rowExtent,
               itemCount: lead + shownOwn + extras.length,
               itemBuilder: (context, item) {
                 if (item < lead) {
@@ -3697,14 +3906,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final album = library.albumOf(track);
     // A found song the library has removes the library's copy.
     final copy = widget.catalog?.libraryCopyOf(track.id);
-    final action = await showMenu<Object>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
+    final action = await _showMenuAt<Object>(
+      position,
+      song: track,
       items: [
         const PopupMenuItem(
           key: ValueKey('menu-play-next'),
@@ -4587,6 +4791,7 @@ class _SongRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (phone == PhoneStyle.material) return _materialRow(context);
     final colors = OwnColors.of(context);
     // A song gone from VK without stored audio cannot play: shown faded.
     final unplayable = track.isGone && stored.path == null;
@@ -4918,6 +5123,224 @@ class _SongRow extends StatelessWidget {
       ),
     );
   }
+}
+
+extension on _SongRow {
+  /// The phone's new layout's row (plan 17 B6, Design 2): 64 dp, a 48 dp
+  /// cover, the title over the artist, one menu button. No heart, no length
+  /// and no cloud on every row: a small mark only on downloaded songs (and
+  /// on songs outside the library), the gone, likely and filler tags as
+  /// icons on the second line, the playing song in the primary color with
+  /// its moving mark.
+  Widget _materialRow(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = OwnColors.of(context);
+    final unplayable = track.isGone && stored.path == null;
+    final second = TextStyle(
+      fontSize: 14,
+      height: 20 / 14,
+      color: scheme.onSurfaceVariant,
+    );
+    // The one mark a row may carry before the artist.
+    final (IconData, String)? lead = switch (stored) {
+      _ when downloading => (Icons.download_outlined, 'Downloading'),
+      (path: String _, pinned: true) => (
+        Icons.download_done,
+        'Downloaded: kept until you remove it',
+      ),
+      _ when !track.inLibrary => (
+        Icons.public,
+        outsideMeaning ?? 'Not in your library: streams from VK',
+      ),
+      _ => null,
+    };
+    final selected = picking ? picked : isCurrent;
+    return GestureDetector(
+      supportedDevices: const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.stylus,
+      },
+      onLongPress: onLongPress,
+      child: Material(
+        color: selected
+            ? scheme.secondaryContainer.withValues(alpha: picking ? 1 : 0.55)
+            : Colors.transparent,
+        animationDuration: Duration.zero,
+        shape: isJump
+            ? RoundedRectangleBorder(
+                side: BorderSide(color: scheme.primary, width: 1.5),
+              )
+            : null,
+        child: InkWell(
+          onTap: onTap,
+          child: AbsorbPointer(
+            absorbing: linksOff,
+            child: Opacity(
+              opacity: unplayable ? 0.5 : 1,
+              child: Padding(
+                padding: EdgeInsets.only(left: dragHandle == null ? 16 : 0),
+                child: Row(
+                  children: [
+                    ?dragHandle,
+                    SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: picked
+                          ? _PickedMark(
+                              key: ValueKey('picked-${track.id}'),
+                              cover: thumbnails ? cover : null,
+                            )
+                          : thumbnails
+                          ? TrackTile(track: cover, size: 48, radius: 8)
+                          : Center(
+                              child: Text(
+                                '$number',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 16,
+                              height: 24 / 16,
+                              fontWeight: FontWeight.w500,
+                              color: isCurrent
+                                  ? scheme.primary
+                                  : scheme.onSurface,
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              if (lead case (final icon, final meaning))
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 4),
+                                  child: Tooltip(
+                                    message: meaning,
+                                    child: Icon(
+                                      icon,
+                                      key: ValueKey(
+                                        'mark-${track.id}-${icon.codePoint}',
+                                      ),
+                                      size: 16,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              Flexible(
+                                child: ArtistAlbumLine(
+                                  key: ValueKey('artist-line-${track.id}'),
+                                  artist: track.artist,
+                                  album: '',
+                                  style: second,
+                                  albumStyle: second,
+                                  track: track,
+                                ),
+                              ),
+                              if (track.mergedLikely)
+                                _rowTagIcon(
+                                  ValueKey('likely-tag-${track.id}'),
+                                  Icons.join_inner,
+                                  'Likely the same recording as another of your '
+                                  'accounts\' songs',
+                                  scheme,
+                                ),
+                              if (track.isGone)
+                                _rowTagIcon(
+                                  const ValueKey('gone-tag'),
+                                  Icons.cloud_off_outlined,
+                                  stored.path != null
+                                      ? 'Gone from VK: plays from the stored copy'
+                                      : 'Gone from VK, and no stored copy to play',
+                                  scheme,
+                                ),
+                              if (track.source == TrackSource.generated)
+                                _rowTagIcon(
+                                  const ValueKey('filler-tag'),
+                                  Icons.science_outlined,
+                                  'Generated speed-test song',
+                                  scheme,
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (isCurrent && !picking)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: PlayingMark(
+                          playing: playing,
+                          size: 20,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ?action,
+                    if (storage != null && saving)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: FillingIcon(
+                          key: ValueKey('filling-${track.id}'),
+                          storage: storage!,
+                          track: track,
+                          icon: Icons.cloud_outlined,
+                          filled: Icons.cloud,
+                          size: 16,
+                          color: colors.dim,
+                        ),
+                      ),
+                    Builder(
+                      builder: (button) => IconButton(
+                        key: ValueKey('row-more-${track.id}'),
+                        tooltip: 'More for ${track.title}',
+                        color: scheme.onSurfaceVariant,
+                        onPressed: () {
+                          final box = button.findRenderObject() as RenderBox;
+                          onMenu(
+                            box.localToGlobal(
+                              box.size.bottomRight(Offset.zero),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.more_vert),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A tag as a small icon after the artist, its meaning on a long press.
+  Widget _rowTagIcon(
+    Key key,
+    IconData icon,
+    String meaning,
+    ColorScheme scheme,
+  ) => Padding(
+    padding: const EdgeInsets.only(left: 6),
+    child: Tooltip(
+      key: key,
+      message: meaning,
+      child: Icon(icon, size: 16, color: scheme.onSurfaceVariant),
+    ),
+  );
 }
 
 /// The list width below which the picks bar's buttons are icons.

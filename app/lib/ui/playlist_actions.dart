@@ -16,6 +16,7 @@ import '../vk/vk_playlists.dart';
 import 'albums.dart';
 import 'playlists.dart';
 import 'sources_scope.dart';
+import 'menu_sheet.dart';
 
 /// How long an Undo bar of a playlist edit stays, as removing a song's.
 const playlistUndoTime = Duration(seconds: 6);
@@ -74,25 +75,23 @@ bool canAddToPlaylist(VkPlaylists? playlists, Track track) =>
 /// The second menu of "Add to playlist...", at [position]: New playlist...
 /// and the made playlists of each account (a heading per account when
 /// there are two), one that has [track] greyed with "already in". Says in
-/// the bar what happened.
+/// the bar what happened. With [sheet] (the phone's new layout, plan 17 B7)
+/// it is a second bottom sheet.
 Future<void> showAddToPlaylist(
   BuildContext context, {
   required VkPlaylists playlists,
   required Track track,
   required Offset position,
+  bool sheet = false,
 }) async {
   final accounts = _editingAccounts(playlists);
   final several = accounts.length > 1;
   final messenger = ScaffoldMessenger.of(context);
-  final choice = await showMenu<({int sourceId, String? key})>(
-    context: context,
-    position: RelativeRect.fromLTRB(
-      position.dx,
-      position.dy,
-      position.dx,
-      position.dy,
-    ),
-    constraints: const BoxConstraints(minWidth: 220, maxWidth: 360),
+  final choice = await showMenuAt<({int sourceId, String? key})>(
+    context,
+    position: position,
+    sheet: sheet,
+    song: sheet ? track : null,
     items: [
       const PopupMenuItem(enabled: false, height: 28, child: Text('Add to')),
       for (final account in accounts) ...[

@@ -106,11 +106,192 @@ class MiniPlayer extends StatelessWidget {
   }
 }
 
-/// How far the song is, as a thin line along the top of the bar.
-class _Progress extends StatelessWidget {
-  const _Progress({required this.playback});
+/// The new phone layout's mini player (plan 17 B5, Design 2): a flush bar
+/// in the surface container's tone at the bottom of the screen, the cover,
+/// title and artist, a tonal rounded-square Pause and Next, and how far the
+/// song is as a 2 dp line on its bottom edge. A tap or a swipe up opens the
+/// full player. The gesture bar's room under it ([bottomInset]) takes its
+/// tone; with no song loaded only that room is left.
+class TonalMiniPlayer extends StatelessWidget {
+  const TonalMiniPlayer({
+    super.key,
+    required this.playback,
+    required this.onOpen,
+    this.bottomInset = 0,
+  });
 
   final PlaybackController playback;
+
+  /// Opens the full player.
+  final VoidCallback onOpen;
+
+  /// The gesture bar's height under the bar.
+  final double bottomInset;
+
+  /// The bar's height without the gesture bar's room.
+  static const height = 64.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final player = playback.player;
+    return ListenableBuilder(
+      listenable: playback,
+      builder: (context, _) => StreamBuilder<Track?>(
+        stream: player.currentStream,
+        initialData: player.current,
+        builder: (context, snapshot) {
+          final track = snapshot.data ?? player.current;
+          if (track == null) return SizedBox(height: bottomInset);
+          return ColoredBox(
+            color: scheme.surfaceContainer,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  // A swipe up opens the player, as in other music apps.
+                  onVerticalDragEnd: (details) {
+                    if ((details.primaryVelocity ?? 0) < -200) onOpen();
+                  },
+                  child: Material(
+                    key: const ValueKey('mini-player'),
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: onOpen,
+                      child: SizedBox(
+                        height: height,
+                        child: Stack(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: 16,
+                                right: 4,
+                              ),
+                              child: Row(
+                                children: [
+                                  TrackTile(track: track, size: 44, radius: 8),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: _TonalTitleLines(
+                                      track: track,
+                                      scheme: scheme,
+                                    ),
+                                  ),
+                                  ValueListenableBuilder(
+                                    valueListenable: player.playing,
+                                    builder: (context, playing, _) =>
+                                        IconButton.filledTonal(
+                                          key: const ValueKey(
+                                            'mini-play-pause',
+                                          ),
+                                          tooltip: playing ? 'Pause' : 'Play',
+                                          onPressed: playback.playOrPause,
+                                          style: IconButton.styleFrom(
+                                            backgroundColor:
+                                                scheme.primaryContainer,
+                                            foregroundColor:
+                                                scheme.onPrimaryContainer,
+                                            fixedSize: const Size(40, 40),
+                                            minimumSize: const Size(40, 40),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                          ),
+                                          icon: Icon(
+                                            playing
+                                                ? Icons.pause_rounded
+                                                : Icons.play_arrow_rounded,
+                                            size: 24,
+                                          ),
+                                        ),
+                                  ),
+                                  IconButton(
+                                    key: const ValueKey('mini-next'),
+                                    tooltip: 'Next',
+                                    onPressed: playback.next,
+                                    color: scheme.onSurface,
+                                    icon: const Icon(
+                                      Icons.skip_next_rounded,
+                                      size: 26,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: _Progress(
+                                playback: playback,
+                                track: scheme.outlineVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(height: bottomInset),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Title and artist in the tonal mini player's type roles: Title Small
+/// 14/20 and 13/18 in the variant tone.
+class _TonalTitleLines extends StatelessWidget {
+  const _TonalTitleLines({required this.track, required this.scheme});
+
+  final Track track;
+  final ColorScheme scheme;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        track.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 14,
+          height: 20 / 14,
+          fontWeight: FontWeight.w500,
+          color: scheme.onSurface,
+        ),
+      ),
+      if (track.artist.isNotEmpty)
+        Text(
+          track.artist,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 13,
+            height: 18 / 13,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+    ],
+  );
+}
+
+/// How far the song is, as a thin line along the top of the bar.
+class _Progress extends StatelessWidget {
+  const _Progress({required this.playback, this.track});
+
+  final PlaybackController playback;
+
+  /// The line's unplayed part; none when null.
+  final Color? track;
 
   @override
   Widget build(BuildContext context) {
@@ -123,8 +304,9 @@ class _Progress extends StatelessWidget {
         final share = total <= 0
             ? 0.0
             : (player.position.inMilliseconds / total).clamp(0.0, 1.0);
-        return SizedBox(
+        return Container(
           height: 2,
+          color: track,
           child: Align(
             alignment: Alignment.centerLeft,
             child: FractionallySizedBox(

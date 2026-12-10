@@ -24,6 +24,10 @@ import 'type_jump.dart';
 /// Height of one song row; fixed so the list can skip layout of hidden rows.
 const rowHeight = 58.0;
 
+/// Height of one song row in the phone's new layout (plan 17 B6): Material
+/// 3's 64 dp row with a 48 dp cover.
+const phoneRowHeight = 64.0;
+
 /// The views of the sidebar. Stats is a page of numbers, not a list.
 ///
 /// Downloads holds the songs kept for good; stored holds everything that
@@ -643,6 +647,11 @@ class LibraryController extends ChangeNotifier {
   /// real place.
   int Function()? countRowsAbove;
   int get rowsAbove => countRowsAbove?.call() ?? 0;
+
+  /// The height of one song row in the shown layout: [rowHeight], or
+  /// [phoneRowHeight] in the phone's new layout, whose frame sets it.
+  /// Scrolling to a song and typing to jump count rows with it.
+  double rowExtent = rowHeight;
 
   /// Makes the songs seen before a row is scrolled to: unfolds folded own
   /// songs in search (CatalogSearch). Returns whether it changed the list,
@@ -1395,9 +1404,9 @@ class LibraryController extends ChangeNotifier {
   bool _rowInSight(int index) {
     if (!scroll.hasClients) return false;
     final position = scroll.position;
-    final top = (index + rowsAbove) * rowHeight;
+    final top = (index + rowsAbove) * rowExtent;
     return top >= position.pixels &&
-        top + rowHeight <= position.pixels + position.viewportDimension;
+        top + rowExtent <= position.pixels + position.viewportDimension;
   }
 
   /// Scrolls row [index] into view: not at all if it is fully visible, else
@@ -1410,7 +1419,7 @@ class LibraryController extends ChangeNotifier {
     if (!scroll.hasClients || _rowInSight(index)) return;
     final position = scroll.position;
     scroll.jumpTo(
-      ((index + rowsAbove) * rowHeight - position.viewportDimension / 3).clamp(
+      ((index + rowsAbove) * rowExtent - position.viewportDimension / 3).clamp(
         position.minScrollExtent,
         position.maxScrollExtent,
       ),

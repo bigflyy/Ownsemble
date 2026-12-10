@@ -130,41 +130,7 @@ extension _ClassicPhoneScreen on _LibraryScreenState {
                   ],
                 ),
               ),
-              if (_fullPlayerOpen.value)
-                Positioned.fill(
-                  child: FullPlayer(
-                    playback: widget.playback,
-                    collections: widget.collections,
-                    onClose: () => _fullPlayerOpen.value = false,
-                    onUpNext: () => showUpNextSheet(
-                      context,
-                      playback: widget.playback,
-                      thumbnails: _settings.thumbnails,
-                    ),
-                    onLyrics: widget.lyrics == null
-                        ? null
-                        : _openLyricsFromPlayer,
-                    similarOf: (track) => canFindSimilar(widget.forYou, track)
-                        ? () {
-                            _fullPlayerOpen.value = false;
-                            unawaited(
-                              openSimilar(
-                                context,
-                                widget.forYou!,
-                                library,
-                                track,
-                              ),
-                            );
-                          }
-                        : null,
-                    onOpenFrom: () {
-                      _fullPlayerOpen.value = false;
-                      // The list's own tab shows, not an empty Search box.
-                      _phoneSearchOpen.value = false;
-                      _openPlayedFrom();
-                    },
-                  ),
-                ),
+              if (_fullPlayerOpen.value) _phoneFullPlayer(context),
             ],
           ),
         );

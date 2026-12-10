@@ -70,6 +70,18 @@ extension _PhoneScreen on _LibraryScreenState {
       _fullPlayerOpen.value = false;
       return;
     }
+    if (_settings.phoneStyle == PhoneStyle.material &&
+        _phoneTab == PhoneTab.search &&
+        library.view.kind == ViewKind.songs) {
+      // The new layout's Search is a bar over the place it was opened
+      // from (plan 17 B4): Back closes it and goes back there.
+      _phoneSearchOpen.value = false;
+      library.jump.clear();
+      library.searchText.clear();
+      library.goTo(_beforePhoneSearch ?? LibraryView.songs);
+      _beforePhoneSearch = null;
+      return;
+    }
     if (library.view.kind == ViewKind.lyrics && _lyricsFromPlayer) {
       _lyricsFromPlayer = false;
       library.jump.clear();
@@ -172,6 +184,34 @@ extension _PhoneScreen on _LibraryScreenState {
     if (!library.view.showsLyrics) library.toggleLyrics();
     _lyricsFromPlayer = library.view.showsLyrics;
   }
+
+  /// The full player over the whole screen, opened from the mini player;
+  /// both layouts show it the same way until plan 17 B10.
+  Widget _phoneFullPlayer(BuildContext context) => Positioned.fill(
+    child: FullPlayer(
+      playback: widget.playback,
+      collections: widget.collections,
+      onClose: () => _fullPlayerOpen.value = false,
+      onUpNext: () => showUpNextSheet(
+        context,
+        playback: widget.playback,
+        thumbnails: _settings.thumbnails,
+      ),
+      onLyrics: widget.lyrics == null ? null : _openLyricsFromPlayer,
+      similarOf: (track) => canFindSimilar(widget.forYou, track)
+          ? () {
+              _fullPlayerOpen.value = false;
+              unawaited(openSimilar(context, widget.forYou!, library, track));
+            }
+          : null,
+      onOpenFrom: () {
+        _fullPlayerOpen.value = false;
+        // The list's own tab shows, not an empty Search box.
+        _phoneSearchOpen.value = false;
+        _openPlayedFrom();
+      },
+    ),
+  );
 
   /// Every Stack, the Stacks chip's page; a tap opens one as a list.
   Widget _stacksPage(OwnColors colors) {
