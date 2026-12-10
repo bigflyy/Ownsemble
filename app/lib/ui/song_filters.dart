@@ -174,6 +174,49 @@ class SongFilters extends ChangeNotifier {
     _bump();
   }
 
+  /// The device Stats shows, by sync id; null is every device (plan 16).
+  /// Only the Stats place follows it: the Songs list counts every device.
+  /// Not kept between runs: Stats opens on every device.
+  String? get statsDevice => _statsDevice;
+  String? _statsDevice;
+
+  void setStatsDevice(String? device) {
+    if (device == _statsDevice) return;
+    _statsDevice = device;
+    _playsVersion++;
+    _compared = null;
+    _bump();
+  }
+
+  /// Every song's plays in the page's period on [statsDevice] (all of them
+  /// with no device chosen); what the Stats lists and tiles count.
+  Map<int, SongPlays> get statsInPeriod {
+    final device = _statsDevice;
+    if (device == null) return inPeriod;
+    final key = (_loadedRange, device, _playsVersion);
+    if (_statsKept?.key != key) {
+      _statsKept = (
+        key: key,
+        plays: _source.songPlays(range: _loadedRange, device: device),
+      );
+    }
+    return _statsKept!.plays;
+  }
+
+  ({(DayRange?, String, int) key, Map<int, SongPlays> plays})? _statsKept;
+
+  /// Counted plays and time heard on each device in the page's period, for
+  /// "Where you listen" (see [PlayStatsSource.listeningByDevice]).
+  Map<String?, DeviceListening> get devicesInPeriod {
+    final key = (_loadedRange, _playsVersion);
+    if (_devicesKept?.key != key) {
+      _devicesKept = (key: key, split: _source.listeningByDevice(_loadedRange));
+    }
+    return _devicesKept!.split;
+  }
+
+  ({(DayRange?, int) key, Map<String?, DeviceListening> split})? _devicesKept;
+
   bool get descending => _descending;
   List<SavedView> get views => _views;
 
@@ -196,14 +239,18 @@ class SongFilters extends ChangeNotifier {
   Map<int, SongPlays> get inPeriod => UnmodifiableMapView(_inPeriod);
 
   /// What the Stats tiles compare the period with: the days of
-  /// [comparedRange] and their plays; null for all time. Read once per
-  /// range: those days are over, new plays do not change them.
+  /// [comparedRange] and their plays on [statsDevice]; null for all time.
+  /// Read once per range: those days are over, new plays do not change
+  /// them.
   ({DayRange range, Map<int, SongPlays> plays})? compared() {
     final range = comparedRange(_period, now);
     if (range == null) return null;
     final kept = _compared;
     if (kept != null && kept.range == range) return kept;
-    return _compared = (range: range, plays: _source.songPlays(range: range));
+    return _compared = (
+      range: range,
+      plays: _source.songPlays(range: range, device: _statsDevice),
+    );
   }
 
   ({DayRange range, Map<int, SongPlays> plays})? _compared;
@@ -478,15 +525,20 @@ class SongFilters extends ChangeNotifier {
   int get playsVersion => _playsVersion;
   int _playsVersion = 0;
 
-  /// For the Calendar tab (plan 04, D2); see [PlayStatsSource].
-  List<PlayMoment> playsIn(DayRange? range) => _source.playsIn(range);
-  List<int> heardByDay(DayRange range) => _source.heardByDay(range);
-  List<int> heardByWeekHour(DayRange? range) => _source.heardByWeekHour(range);
+  /// For the Calendar tab (plan 04, D2) and the year report, on
+  /// [statsDevice]; see [PlayStatsSource].
+  List<PlayMoment> playsIn(DayRange? range) =>
+      _source.playsIn(range, device: _statsDevice);
+  List<int> heardByDay(DayRange range) =>
+      _source.heardByDay(range, device: _statsDevice);
+  List<int> heardByWeekHour(DayRange? range) =>
+      _source.heardByWeekHour(range, device: _statsDevice);
 
-  /// For the year report: plays of [range] (null: all time) by song, and
-  /// every song's of all time (empty until [load]).
+  /// For the year report and the year tile on Stats: plays of [range]
+  /// (null: all time) by song on [statsDevice], and every song's of all
+  /// time (empty until [load]).
   Map<int, SongPlays> songPlaysIn(DayRange? range) =>
-      _source.songPlays(range: range);
+      _source.songPlays(range: range, device: _statsDevice);
   Map<int, SongPlays> get allTime => UnmodifiableMapView(_allTime ?? const {});
 
   void _changed() {

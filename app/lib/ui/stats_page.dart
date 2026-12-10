@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../library/day_range.dart';
+import '../library/play_period.dart';
+import '../library/play_stats.dart';
 import '../library/listening_stats.dart';
 import '../library/track.dart';
 import 'cover_tile.dart';
@@ -10,6 +12,7 @@ import 'playing_mark.dart';
 import 'song_filters.dart';
 import 'stat_text.dart';
 import 'stats_calendar.dart';
+import 'stats_devices.dart';
 import 'theme.dart';
 
 /// The Stats place (plan 04, D1, mockup A picked in B3): four tiles for the
@@ -31,7 +34,12 @@ class StatsPage extends StatefulWidget {
     required this.onOpenAlbum,
     this.onOpenYear,
     this.artistsOf,
+    this.devices,
   });
+
+  /// The user's devices, for Stats by device (plan 16); null or a single
+  /// device shows no device buttons.
+  final StatsDevices? devices;
 
   final SongFilters filters;
 
@@ -108,7 +116,7 @@ class _StatsPageState extends State<StatsPage> {
     final now = filters.now;
     final stats = ListeningStats(
       byId,
-      filters.inPeriod,
+      filters.statsInPeriod,
       artistsOf: widget.artistsOf,
     );
     final compared = filters.compared();
@@ -180,10 +188,33 @@ class _StatsPageState extends State<StatsPage> {
             onOpen: () => openYear!(year),
           );
 
+    final devices = widget.devices;
+    final split = devices == null
+        ? const <String?, DeviceListening>{}
+        : filters.devicesInPeriod;
+    final deviceList = devices == null
+        ? const <String>[]
+        : statsDeviceList(devices, split);
+    if (deviceList.isEmpty && filters.statsDevice != null) {
+      // The device chosen is not offered any more (sync turned off).
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => filters.setStatsDevice(null),
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final narrow = constraints.maxWidth < _narrowWidth;
         final head = <Widget>[
+          if (deviceList.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: StatsDeviceButtons(
+                filters: filters,
+                devices: devices!,
+                list: deviceList,
+              ),
+            ),
           if (banner != null)
             Padding(padding: const EdgeInsets.only(bottom: 14), child: banner),
           if (narrow)
@@ -202,6 +233,19 @@ class _StatsPageState extends State<StatsPage> {
                   tile,
                 ],
               ],
+            ),
+          if (deviceList.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: WhereYouListen(
+                filters: filters,
+                devices: devices!,
+                split: split,
+                periodName: periodRange == null
+                    ? 'all time'
+                    : PlayPeriod.rangeLabel(periodRange),
+                narrow: narrow,
+              ),
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(2, 10, 2, 6),

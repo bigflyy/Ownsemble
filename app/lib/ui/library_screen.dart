@@ -69,6 +69,7 @@ import 'song_picks.dart';
 import 'song_remover.dart';
 import 'source_editor.dart';
 import 'sources_scope.dart';
+import 'stats_devices.dart';
 import 'stats_page.dart';
 import 'stat_text.dart';
 import 'sync_controller.dart';
@@ -235,6 +236,36 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   final _searchFocus = FocusNode();
+
+  /// The user's devices as Stats shows them (plan 16); null while sync
+  /// is off.
+  /// The name of the device Stats shows, when one is chosen.
+  String? _statsDeviceName(SongFilters filters) {
+    final chosen = filters.statsDevice;
+    final devices = _statsDevices();
+    if (chosen != null && devices == null) {
+      // Sync went off: the report counts every device again.
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => filters.setStatsDevice(null),
+      );
+    }
+    if (chosen == null || devices == null) return null;
+    return statsDeviceName(chosen, devices);
+  }
+
+  StatsDevices? _statsDevices() {
+    final devices = widget.devices;
+    // The id the library records as now: none while rolled back, when the
+    // identity is kept but nothing is recorded.
+    final self = devices?.store.changes.device;
+    if (devices == null || self == null) return null;
+    return (
+      self: self,
+      group: [for (final row in devices.devices()) row.device],
+      names: devices.deviceNames(),
+      phone: widget.offered.phoneLayout,
+    );
+  }
 
   /// The phone's own state (plan 14 C2), read by library_screen_phone.dart:
   /// whether the full player is open, whether the Search tab's box is open
@@ -1863,6 +1894,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         artistsOf: _songArtists,
                         onOpenAlbum: library.openAlbum,
                         onOpenYear: library.openYearReport,
+                        devices: _statsDevices(),
                       ),
                     )
                   : view.kind == ViewKind.yearReport && library.filters != null
@@ -1876,6 +1908,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             widget.playback.playFrom(list, index),
                         onOpenArtist: _openArtistRow,
                         artistsOf: _songArtists,
+                        deviceName: _statsDeviceName(library.filters!),
                       ),
                     )
                   : view.kind == ViewKind.forYou && widget.forYou != null

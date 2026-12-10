@@ -31,7 +31,12 @@ class YearReportPage extends StatefulWidget {
     required this.onPlay,
     required this.onOpenArtist,
     this.artistsOf,
+    this.deviceName,
   });
+
+  /// The device Stats was showing when the report opened ("This phone"),
+  /// whose plays alone it counts (plan 16); null: every device.
+  final String? deviceName;
 
   final SongFilters filters;
   final List<Track> songs;
@@ -128,6 +133,16 @@ class _YearReportPageState extends State<YearReportPage> {
         ),
       );
     } else {
+      if (widget.deviceName case final device?) {
+        sections.add(
+          _Note(
+            key: const ValueKey('year-device'),
+            text:
+                'Only what you heard on $device. Pick All devices on Stats '
+                'to count every device.',
+          ),
+        );
+      }
       if (firstDay != null && firstDay.year == year) {
         sections.add(
           _Note(
