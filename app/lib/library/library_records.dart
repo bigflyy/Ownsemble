@@ -84,6 +84,7 @@ class HistoryEntry {
     this.shuffle,
     this.listenedMs,
     this.ended,
+    this.device,
   });
 
   final int id;
@@ -104,6 +105,10 @@ class HistoryEntry {
 
   /// Null while the play goes on, after a crash, or before schema 9.
   final PlayEnd? ended;
+
+  /// The sync id of the device the song was heard on (plan 16); null is
+  /// this device (sync never turned on, or a play from before Turn on).
+  final String? device;
 }
 
 /// Where the player writes its plays: the History table in the app, a

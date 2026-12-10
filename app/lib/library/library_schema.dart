@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// Schema version this build reads and writes (`PRAGMA user_version`).
 ///
 /// 0 is the speed-gate build's single `tracks` table (or an empty file).
-const librarySchemaVersion = 29;
+const librarySchemaVersion = 30;
 
 /// How many colors sources can have; the theme has one per slot, from 1.
 const sourceColorCount = 6;
@@ -69,6 +69,7 @@ void migrateLibrary(Database db, {String? dataDir}) {
     if (version < 27) _addFitPlacedRows(db);
     if (version < 28) _addReadableFiles(db);
     if (version < 29) _addChangeLog(db);
+    if (version < 30) _addPlayDevices(db);
     db.execute('PRAGMA user_version = $librarySchemaVersion');
     db.execute('COMMIT');
   } catch (_) {
@@ -764,6 +765,47 @@ void _addChangeLog(Database db) {
       'ALTER TABLE tracks ADD COLUMN elsewhere INTEGER NOT NULL DEFAULT 0',
     );
   }
+}
+
+/// Version 30 (plan 16): which device each play was heard on, for Stats by
+/// device. Null is this device: sync never turned on, or a play from before
+/// Turn on (Turn on stamps it). A synced play gets the device of its winning
+/// change: only the device that began a play ever records changes about it,
+/// so that is the device that played it. Both play indexes end with the
+/// device, so Stats for one device still reads plays from an index alone.
+/// `sync_own_devices` keeps every id this library recorded as: Turn on
+/// again or joining another group gives a new id, and the plays heard here
+/// under an old one stay this device's.
+void _addPlayDevices(Database db) {
+  db.execute(
+    'CREATE TABLE IF NOT EXISTS sync_own_devices (device TEXT PRIMARY KEY)',
+  );
+  db.execute(
+    'INSERT OR IGNORE INTO sync_own_devices (device) '
+    'SELECT device FROM sync_self',
+  );
+  final columns = db.select('PRAGMA table_info(history)');
+  if (!columns.any((column) => column['name'] == 'device')) {
+    db.execute('ALTER TABLE history ADD COLUMN device TEXT');
+  }
+  db.execute('DROP INDEX IF EXISTS history_by_time');
+  db.execute(
+    'CREATE INDEX history_by_time '
+    'ON history (played_at_ms, track_id, listened_ms, ended, device)',
+  );
+  db.execute('DROP INDEX IF EXISTS history_by_track');
+  db.execute(
+    'CREATE INDEX history_by_track '
+    'ON history (track_id, played_at_ms, listened_ms, ended, device)',
+  );
+  db.execute('''
+    UPDATE history SET device = (
+      SELECT c.device FROM sync_changes c
+      WHERE c.kind = 'play' AND c.key = history.sync_id
+      ORDER BY c.hlc_ms DESC, c.hlc_n DESC, c.device ASC, c.seq ASC
+      LIMIT 1
+    ) WHERE sync_id IS NOT NULL
+  ''');
 }
 
 /// The `account` of the hidden source that holds songs only another device

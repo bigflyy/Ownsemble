@@ -2013,7 +2013,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   List<HistoryEntry> _plays({String where = '', required int limit}) => [
     for (final row in _db.select(
       'SELECT h.id, h.track_id, h.played_at_ms, h.started, h.shuffle, '
-      'h.listened_ms, h.ended FROM history h $where '
+      'h.listened_ms, h.ended, h.device FROM history h $where '
       'ORDER BY h.played_at_ms DESC, h.id DESC LIMIT ?',
       [limit],
     ))
@@ -2028,6 +2028,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
         },
         listenedMs: row['listened_ms'] as int?,
         ended: PlayEnd.values.asNameMap()[row['ended']],
+        device: row['device'] as String?,
       ),
   ];
 
@@ -2039,11 +2040,19 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   ///
   /// With [trackId], only that song (in the map when it has a play there).
   @override
-  Map<int, SongPlays> songPlays({DayRange? range, int? trackId}) {
-    final rows = _db.select(_songPlaysSql(range, oneSong: trackId != null), [
-      ?trackId,
-      if (range != null) ...[range.startMs, range.endMs],
-    ]);
+  Map<int, SongPlays> songPlays({
+    DayRange? range,
+    int? trackId,
+    String? device,
+  }) {
+    final rows = _db.select(
+      _songPlaysSql(range, oneSong: trackId != null, device: device),
+      [
+        ?trackId,
+        if (range != null) ...[range.startMs, range.endMs],
+        ..._deviceArgs(device),
+      ],
+    );
     return {
       for (final row in rows)
         row['track_id'] as int: SongPlays(
@@ -2057,7 +2066,28 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     };
   }
 
-  static String _songPlaysSql(DayRange? range, {bool oneSong = false}) =>
+  /// Which device a play of `history` was heard on, by the id Stats
+  /// shows (plan 16): a play with no device, or one this library recorded
+  /// under an id it had before (sync turned on again, another group), is
+  /// this device's. Takes this device's id as its one argument; while sync
+  /// is off that is null, and so is the device of this one's plays.
+  static String _whoSql({String table = 'h.'}) =>
+      'CASE WHEN ${table}device IS NULL OR ${table}device IN '
+      '(SELECT device FROM sync_own_devices) THEN ? ELSE ${table}device END';
+
+  /// Keeps only device [device]'s plays (null: every device's).
+  static String _deviceSql(String? device, {String table = 'h.'}) =>
+      device == null ? '' : 'AND ${_whoSql(table: table)} = ?';
+
+  /// The arguments of [_deviceSql].
+  List<Object?> _deviceArgs(String? device) =>
+      device == null ? const [] : [changes.device, device];
+
+  static String _songPlaysSql(
+    DayRange? range, {
+    bool oneSong = false,
+    String? device,
+  }) =>
       '''
       SELECT h.track_id,
              sum($countedPlaySql) AS plays,
@@ -2071,6 +2101,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       JOIN tracks t ON t.id = h.track_id
       WHERE ${oneSong ? 'h.track_id = ?' : '1'}
         ${range == null ? '' : 'AND h.played_at_ms >= ? AND h.played_at_ms < ?'}
+        ${_deviceSql(device)}
       GROUP BY h.track_id
       ''';
 
@@ -2084,25 +2115,32 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       range == null || oneSong || range.dayCount > 62;
 
   /// The query plan of [songPlays] for [range], for tests.
-  String explainSongPlays({DayRange? range}) => _db
-      .select('EXPLAIN QUERY PLAN ${_songPlaysSql(range)}', [
+  String explainSongPlays({DayRange? range, String? device}) => _db
+      .select('EXPLAIN QUERY PLAN ${_songPlaysSql(range, device: device)}', [
         if (range != null) ...[range.startMs, range.endMs],
+        ..._deviceArgs(device),
       ])
       .map((row) => row['detail'])
       .join('\n');
 
   /// Time heard in each of [ranges], in the same order, milliseconds.
   @override
-  List<int> listenedIn(List<DayRange> ranges) {
+  List<int> listenedIn(List<DayRange> ranges, {String? device}) {
     if (ranges.isEmpty) return const [];
     final statement = _db.prepare(
       'SELECT coalesce(sum(listened_ms), 0) FROM history '
-      'WHERE played_at_ms >= ? AND played_at_ms < ?',
+      'WHERE played_at_ms >= ? AND played_at_ms < ? '
+      '${_deviceSql(device, table: '')}',
     );
+    final deviceArgs = _deviceArgs(device);
     try {
       return [
         for (final range in ranges)
-          statement.select([range.startMs, range.endMs]).first.values.first
+          statement
+                  .select([range.startMs, range.endMs, ...deviceArgs])
+                  .first
+                  .values
+                  .first
               as int,
       ];
     } finally {
@@ -2111,7 +2149,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   }
 
   @override
-  List<PlayMoment> playsIn(DayRange? range) => [
+  List<PlayMoment> playsIn(DayRange? range, {String? device}) => [
     for (final row in _db.select(
       '''
       SELECT h.track_id, h.played_at_ms, coalesce(h.listened_ms, 0) AS heard,
@@ -2119,11 +2157,14 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
              h.listened_ms IS NOT NULL AS timed
       FROM history h INDEXED BY history_by_time
       JOIN tracks t ON t.id = h.track_id
-      ${range == null ? '' : 'WHERE h.played_at_ms >= ? AND h.played_at_ms < ?'}
+      WHERE 1
+        ${range == null ? '' : 'AND h.played_at_ms >= ? AND h.played_at_ms < ?'}
+        ${_deviceSql(device)}
       ORDER BY h.played_at_ms, h.id
       ''',
       [
         if (range != null) ...[range.startMs, range.endMs],
+        ..._deviceArgs(device),
       ],
     ))
       PlayMoment(
@@ -2137,11 +2178,12 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   ];
 
   @override
-  List<int> heardByDay(DayRange range) =>
-      listenedIn([for (final day in range.days) DayRange.day(day)]);
+  List<int> heardByDay(DayRange range, {String? device}) => listenedIn([
+    for (final day in range.days) DayRange.day(day),
+  ], device: device);
 
   @override
-  List<int> heardByWeekHour(DayRange? range) {
+  List<int> heardByWeekHour(DayRange? range, {String? device}) {
     final grid = List.filled(7 * 24, 0);
     // strftime's %w counts from Sunday (0); localtime is the computer's
     // time zone, as Dart's DateTime uses.
@@ -2153,10 +2195,12 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       FROM history INDEXED BY history_by_time
       WHERE listened_ms > 0
         ${range == null ? '' : 'AND played_at_ms >= ? AND played_at_ms < ?'}
+        ${_deviceSql(device, table: '')}
       GROUP BY slot
       ''',
       [
         if (range != null) ...[range.startMs, range.endMs],
+        ..._deviceArgs(device),
       ],
     )) {
       final slot = (row['slot'] as String).split(' ');
@@ -2176,6 +2220,29 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
         [playId],
       ).firstOrNull?['counts'] ==
       1;
+
+  @override
+  Map<String?, DeviceListening> listeningByDevice(DayRange? range) => {
+    for (final row in _db.select(
+      '''
+      SELECT ${_whoSql()} AS device,
+             sum($countedPlaySql) AS plays,
+             coalesce(sum(h.listened_ms), 0) AS listened
+      FROM history h INDEXED BY history_by_time
+      JOIN tracks t ON t.id = h.track_id
+      ${range == null ? '' : 'WHERE h.played_at_ms >= ? AND h.played_at_ms < ?'}
+      GROUP BY 1
+      ''',
+      [
+        changes.device,
+        if (range != null) ...[range.startMs, range.endMs],
+      ],
+    ))
+      row['device'] as String?: (
+        plays: row['plays'] as int,
+        listenedMs: row['listened'] as int,
+      ),
+  };
 
   @override
   int? firstPlayMs() =>

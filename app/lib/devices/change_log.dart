@@ -495,5 +495,9 @@ class ChangeLog {
       'VALUES (1, ?, ?, ?, ?, ?)',
       [device, seq, clock.ms, clock.n, offsetMs],
     );
+    // Plays heard under this id stay this device's after a new one (plan 16).
+    _db.execute('INSERT OR IGNORE INTO sync_own_devices (device) VALUES (?)', [
+      device,
+    ]);
   }
 }

@@ -6,24 +6,43 @@ export 'listening_calendar.dart' show PlayMoment, heatLevels, weekHour;
 
 /// Where play numbers come from: the library database, a stand-in in
 /// tests.
+///
+/// [device] (plan 16): only the plays heard on that device, by its sync id;
+/// null is every device. A play with no device is this device's (sync never
+/// turned on, or from before Turn on), and so is one heard under an id this
+/// library had before.
 abstract interface class PlayStatsSource {
-  Map<int, SongPlays> songPlays({DayRange? range, int? trackId});
-  List<int> listenedIn(List<DayRange> ranges);
+  Map<int, SongPlays> songPlays({
+    DayRange? range,
+    int? trackId,
+    String? device,
+  });
+  List<int> listenedIn(List<DayRange> ranges, {String? device});
 
   /// Start of the earliest recorded play, Unix milliseconds; null when
   /// nothing was played yet.
   int? firstPlayMs();
 
   /// Every play in [range] (null: all time), oldest first.
-  List<PlayMoment> playsIn(DayRange? range);
+  List<PlayMoment> playsIn(DayRange? range, {String? device});
 
   /// Time heard on each day of [range], in order, milliseconds.
-  List<int> heardByDay(DayRange range);
+  List<int> heardByDay(DayRange range, {String? device});
 
   /// Time heard by the local weekday and hour plays started in [range]
   /// (null: all time): 7 x 24 values, indexed by [weekHour].
-  List<int> heardByWeekHour(DayRange? range);
+  List<int> heardByWeekHour(DayRange? range, {String? device});
+
+  /// Counted plays and time heard in [range] (null: all time) on each
+  /// device, by sync id; this device's plays (from before sync, or under an
+  /// id it had before) are under its id, or under null while sync is off.
+  /// "Where you listen" on Stats (plan 16).
+  Map<String?, DeviceListening> listeningByDevice(DayRange? range);
 }
+
+/// What one device's plays add up to (see
+/// [PlayStatsSource.listeningByDevice]).
+typedef DeviceListening = ({int plays, int listenedMs});
 
 /// What one song's plays add up to over some days (or all time).
 ///

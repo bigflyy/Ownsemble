@@ -232,7 +232,15 @@ extension LibraryDevices on LibraryStore {
 
   /// The plays part of [recordExistingRows], in one pass over History: a
   /// library may hold 100,000 plays, so nothing is read twice.
-  void _recordPlaysBeforeSync() => changes.recordAll(_playsBeforeSync());
+  /// The plays this device heard before Turn on become its own (plan 16):
+  /// every play without a device is one, since a received play always has
+  /// its author's.
+  void _recordPlaysBeforeSync() {
+    changes.recordAll(_playsBeforeSync());
+    _db.execute('UPDATE history SET device = ? WHERE device IS NULL', [
+      changes.device,
+    ]);
+  }
 
   Iterable<
     ({ChangeKind kind, String key, Map<String, Object?> value, Hlc stamp})
@@ -529,6 +537,11 @@ extension _Recording on LibraryStore {
       }
       _db.execute('UPDATE history SET sync_id = ? WHERE id = ?', [id, playId]);
     }
+    // Only the device that began a play records it, so it is this one's.
+    _db.execute(
+      'UPDATE history SET device = ? WHERE id = ? AND device IS NULL',
+      [changes.device, playId],
+    );
     changes.record(ChangeKind.play, id, {
       'song': song,
       'atMs': atMs,
@@ -928,7 +941,7 @@ extension LibraryMerge on LibraryStore {
           durationSec: value['durationSec'] as int? ?? 0,
         );
       case ChangeKind.play:
-        _applyPlay(key, value);
+        _applyPlay(key, value, device: winner.device);
       case ChangeKind.favorite:
         if (value?['on'] == true) {
           final track = _songRow(key);
@@ -1054,7 +1067,13 @@ extension LibraryMerge on LibraryStore {
     return (_refOf(key.substring(0, slash)), key.substring(slash + 1));
   }
 
-  void _applyPlay(String id, Map<String, Object?>? value) {
+  /// Puts play [id] as [value] says; [device] is who recorded it, which is
+  /// the device that played it (plan 16).
+  void _applyPlay(
+    String id,
+    Map<String, Object?>? value, {
+    required String device,
+  }) {
     final before =
         _db.select('SELECT track_id FROM history WHERE sync_id = ?', [
               id,
@@ -1079,17 +1098,19 @@ extension LibraryMerge on LibraryStore {
       shuffle,
       value['heardMs'],
       value['ended'],
+      device,
       id,
     ];
     _db.execute(
       'UPDATE history SET track_id = ?, played_at_ms = ?, started = ?, '
-      'shuffle = ?, listened_ms = ?, ended = ? WHERE sync_id = ?',
+      'shuffle = ?, listened_ms = ?, ended = ?, device = ? WHERE sync_id = ?',
       args,
     );
     if (_db.updatedRows == 0) {
       _db.execute(
         'INSERT INTO history (track_id, played_at_ms, started, shuffle, '
-        'listened_ms, ended, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'listened_ms, ended, device, sync_id) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         args,
       );
     }
