@@ -1931,6 +1931,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       search: _settingsSearch,
                       autoStart: widget.autoStart,
                       devices: widget.devices,
+                      // Groups that open pages on the new phone layout
+                      // (plan 17 B13).
+                      phoneGroups: _phoneStyle == PhoneStyle.material,
                       // The song playing and the songs being heard,
                       // fitted or made into karaoke keep their files
                       // (plan 13 C1, review).

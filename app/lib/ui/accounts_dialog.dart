@@ -33,13 +33,48 @@ Future<void> showAccountsDialog(
   ),
 );
 
+/// The accounts as a page's part, for the VK accounts page of the phone's
+/// Settings (plan 17 B13): the same rows, Merge likely copies and Add VK
+/// account, without the dialog's title and Close.
+class AccountsPanel extends StatelessWidget {
+  const AccountsPanel({
+    super.key,
+    required this.accounts,
+    required this.sync,
+    required this.sources,
+  });
+
+  final VkAccounts accounts;
+  final SyncController sync;
+  final SourceEditor? sources;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([accounts, sync, ?sources]),
+    builder: (context, _) => _AccountList(
+      key: const ValueKey('accounts-panel'),
+      accounts: accounts,
+      sync: sync,
+      sources: sources,
+      onOpenSettings: null,
+      page: true,
+    ),
+  );
+}
+
 class _AccountList extends StatelessWidget {
   const _AccountList({
+    super.key,
     required this.accounts,
     required this.sync,
     required this.sources,
     required this.onOpenSettings,
+    this.page = false,
   });
+
+  /// Part of a page ([AccountsPanel]): no title, no Close, and the rows
+  /// in the page's own scroll.
+  final bool page;
 
   final VkAccounts accounts;
   final SyncController sync;
@@ -57,17 +92,37 @@ class _AccountList extends StatelessWidget {
         if (!sync.isBeingAdded(source.account)) source,
     ];
     final adding = sync.newAccounts;
+    final rows = [
+      for (final source in known)
+        _AccountRow(
+          key: ValueKey('account-${source.id}'),
+          source: source,
+          accounts: accounts,
+          sync: sync,
+          sources: sources,
+        ),
+      for (final added in adding)
+        _NewAccountRow(
+          key: ValueKey('account-new-${added.account}'),
+          added: added,
+          accounts: accounts,
+        ),
+    ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+      padding: page
+          ? const EdgeInsets.fromLTRB(24, 8, 24, 8)
+          : const EdgeInsets.fromLTRB(20, 18, 20, 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'VK accounts',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
+          if (!page) ...[
+            const Text(
+              'VK accounts',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+          ],
           Text(
             'Each account syncs into one library. A song in several accounts '
             'shows once when VK gives them the very same file.',
@@ -84,28 +139,10 @@ class _AccountList extends StatelessWidget {
                 style: TextStyle(fontSize: 14, color: colors.dim),
               ),
             )
+          else if (page)
+            ...rows
           else
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final source in known)
-                    _AccountRow(
-                      key: ValueKey('account-${source.id}'),
-                      source: source,
-                      accounts: accounts,
-                      sync: sync,
-                      sources: sources,
-                    ),
-                  for (final added in adding)
-                    _NewAccountRow(
-                      key: ValueKey('account-new-${added.account}'),
-                      added: added,
-                      accounts: accounts,
-                    ),
-                ],
-              ),
-            ),
+            Flexible(child: ListView(shrinkWrap: true, children: rows)),
           // Shown greyed out with one account (user, 2026-11-06), so the
           // setting can be found before a second account is added.
           if (known.isNotEmpty && sources != null) ...[
@@ -121,22 +158,24 @@ class _AccountList extends StatelessWidget {
                 label: 'Add VK account',
               ),
               const Spacer(),
-              // An icon: three buttons with words overflow the dialog.
-              if (onOpenSettings case final open?)
-                IconButton(
-                  key: const ValueKey('accounts-settings'),
-                  tooltip: 'All settings',
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    open();
-                  },
-                  icon: const Icon(Icons.settings_outlined),
+              if (!page) ...[
+                // An icon: three buttons with words overflow the dialog.
+                if (onOpenSettings case final open?)
+                  IconButton(
+                    key: const ValueKey('accounts-settings'),
+                    tooltip: 'All settings',
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      open();
+                    },
+                    icon: const Icon(Icons.settings_outlined),
+                  ),
+                TextButton(
+                  key: const ValueKey('accounts-close'),
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Close'),
                 ),
-              TextButton(
-                key: const ValueKey('accounts-close'),
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Close'),
-              ),
+              ],
             ],
           ),
         ],

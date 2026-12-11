@@ -60,9 +60,22 @@ class SettingsPage extends StatefulWidget {
     this.autoStart,
     this.features,
     this.devices,
+    this.phoneGroups = false,
+    this.group,
   });
 
   final ShellSettings settings;
+
+  /// The phone's new layout (plan 17 B13, Design 2): the page lists the
+  /// groups (Your devices, VK accounts, Look, Lyrics, Storage), one row each
+  /// with an icon and a line saying where it stands, and each opens a page
+  /// of its own. Its rows put switches at their end and a setting of a few
+  /// choices as a row with the chosen one, which opens them in a dialog.
+  final bool phoneGroups;
+
+  /// With [phoneGroups]: the group this page shows ([SettingsGroup.id]);
+  /// null is the list of groups.
+  final String? group;
 
   /// Your devices (plan 15); no such section without it.
   final DevicesController? devices;
@@ -133,6 +146,39 @@ class _SettingsPageState extends State<SettingsPage> {
     if (mounted) setState(() => _mergeAsked = null);
   }
 
+  /// This page showing only [group]: the page a group's row opens.
+  SettingsPage _withGroup(String group) => SettingsPage(
+    settings: widget.settings,
+    sync: widget.sync,
+    accounts: widget.accounts,
+    sources: widget.sources,
+    catalog: widget.catalog,
+    storage: widget.storage,
+    readable: widget.readable,
+    pickFolder: widget.pickFolder,
+    inUse: widget.inUse,
+    openFolder: widget.openFolder,
+    backup: widget.backup,
+    openLink: widget.openLink,
+    clock: widget.clock,
+    autoStart: widget.autoStart,
+    features: widget.features,
+    devices: widget.devices,
+    phoneGroups: true,
+    group: group,
+  );
+
+  /// Every section, in the page's order.
+  List<_Section> _sections(BuildContext context) => [
+    ?_devices(context),
+    _look(),
+    _lyrics(),
+    ?_library(context),
+    ?_storage(context),
+    ?_backup(context),
+    ?_windows(context),
+  ];
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
@@ -149,18 +195,16 @@ class _SettingsPageState extends State<SettingsPage> {
     ]),
     builder: (context, _) {
       final typed = widget.search?.value.text.trim() ?? '';
+      if (widget.phoneGroups && typed.isEmpty) {
+        return _PhoneRows(
+          child: widget.group == null
+              ? _phoneGroups(context)
+              : _phoneGroup(context, widget.group!),
+        );
+      }
       final words = searchWords(typed);
       final shown = [
-        for (final section in [
-          ?_devices(context),
-          _look(),
-          _lyrics(),
-          ?_library(context),
-          ?_storage(context),
-          ?_backup(context),
-          ?_windows(context),
-        ])
-          ?section.found(words),
+        for (final section in _sections(context)) ?section.found(words),
       ];
       return ListView(
         key: const ValueKey('settings-page'),
@@ -209,6 +253,134 @@ class _SettingsPageState extends State<SettingsPage> {
     },
   );
 
+  /// The phone's list of groups: icon, name and where it stands.
+  Widget _phoneGroups(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListView(
+      key: const ValueKey('settings-page'),
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        for (final section in _sections(context))
+          ListTile(
+            key: ValueKey('settings-group-${section.id}'),
+            minTileHeight: 72,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            leading: Icon(section.icon, color: scheme.onSurfaceVariant),
+            title: Text(
+              section.title,
+              style: TextStyle(fontSize: 16, color: scheme.onSurface),
+            ),
+            subtitle: switch (_summary(context, section.id)) {
+              final line? => Text(
+                line,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
+              ),
+              null => null,
+            },
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(
+                    // The title where every place's title is (56 dp in).
+                    titleSpacing: 0,
+                    leading: const BackButton(
+                      key: ValueKey('settings-group-back'),
+                    ),
+                    title: Text(section.title),
+                  ),
+                  body: _withGroup(section.id),
+                ),
+              ),
+            ),
+          ),
+        if (widget._offered.phoneLayout)
+          Padding(
+            key: const ValueKey('settings-phone-note'),
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+            child: Text(
+              'Not on the phone in the first version: Hear the words, '
+              'karaoke videos, readable song files, Backup, the tray and '
+              'Start with Windows.',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// The line under a group's name on the phone: where it stands.
+  String? _summary(BuildContext context, String id) {
+    final s = widget.settings;
+    switch (id) {
+      case 'devices':
+        final devices = widget.devices;
+        if (devices == null || !devices.loaded) return null;
+        if (!devices.on && !devices.rolledBack && !devices.unreadable) {
+          return 'Off';
+        }
+        return devicesStatus(devices, phone: widget._offered.phoneLayout).title;
+      case 'look':
+        return [
+          s.dark ? 'Dark' : 'Light',
+          s.thumbnails ? 'covers in lists' : 'no covers',
+          if (widget._offered.phoneLayout)
+            s.phoneStyle == PhoneStyle.material
+                ? 'new layout'
+                : 'classic layout',
+        ].join(' · ');
+      case 'lyrics':
+        return 'Follow the singing ${s.lyricsByWord ? 'by word' : 'by line'}';
+      case 'library':
+        final sync = widget.sync;
+        if (sync == null) return null;
+        final n = sync.syncedSources.length;
+        return [
+          n == 0 ? 'No account yet' : (n == 1 ? '1 account' : '$n accounts'),
+          if (sync.syncing) 'syncing',
+        ].join(' · ');
+      case 'storage':
+        final storage = widget.storage;
+        if (storage == null) return null;
+        final limit = storage.limitBytes;
+        return 'Song cache ${sizeText(storage.cachedBytes)} of '
+            '${limit == null ? 'no limit' : sizeText(limit)}';
+      default:
+        return null;
+    }
+  }
+
+  /// One group's page on the phone: its rows, and for VK accounts the
+  /// accounts themselves (the PC's dialog, here a page: plan 17 B8/B13).
+  Widget _phoneGroup(BuildContext context, String id) {
+    final section = _sections(context).where((s) => s.id == id).firstOrNull;
+    final accounts = widget.accounts;
+    final sync = widget.sync;
+    final panel = id == 'library' && accounts != null && sync != null;
+    final rows = [
+      for (final row in section?.rows ?? const <_SettingRow>[])
+        // The panel lists the accounts and has the merge switch.
+        if (!panel ||
+            (row.label != 'VK accounts' &&
+                row.label != 'Also merge likely copies'))
+          row,
+    ];
+    return ListView(
+      key: ValueKey('settings-group-page-$id'),
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        if (panel)
+          AccountsPanel(
+            accounts: accounts,
+            sync: sync,
+            sources: widget.sources,
+          ),
+        ...rows,
+      ],
+    );
+  }
+
   _Section _look() {
     final s = widget.settings;
     return _Section(
@@ -226,7 +398,9 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         _SettingRow(
           label: 'Song covers in lists',
-          hint: 'Off shows plain rows, a little faster on old computers',
+          hint:
+              'Off shows plain rows, a little faster on old '
+              '${widget._offered.phoneLayout ? 'phones' : 'computers'}',
           control: Switch(
             key: const ValueKey('setting-covers'),
             value: s.thumbnails,
@@ -1054,6 +1228,25 @@ class _Section extends StatelessWidget {
   final String title;
   final List<_SettingRow> rows;
 
+  /// The group's name in keys: devices, look, lyrics, library, storage,
+  /// backup, windows.
+  String get id => switch (title) {
+    'Your devices' => 'devices',
+    'Library and accounts' => 'library',
+    _ => title.toLowerCase(),
+  };
+
+  /// The group's icon in the phone's list of groups.
+  IconData get icon => switch (id) {
+    'devices' => Icons.devices_outlined,
+    'look' => Icons.palette_outlined,
+    'lyrics' => Icons.lyrics_outlined,
+    'library' => Icons.person_outline,
+    'storage' => Icons.storage_outlined,
+    'backup' => Icons.cloud_upload_outlined,
+    _ => Icons.settings_outlined,
+  };
+
   /// This section with only the rows that hold every word of [words]; all
   /// of it when there are none or its title holds them; null when nothing
   /// is left.
@@ -1071,6 +1264,26 @@ class _Section extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = OwnColors.of(context);
+    if (_PhoneRows.on(context)) {
+      // A group of the phone's search results: a small heading.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
+          ...rows,
+        ],
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 18, bottom: 8),
       child: Column(
@@ -1137,6 +1350,7 @@ class _SettingRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (_PhoneRows.on(context)) return _phone(context);
     final colors = OwnColors.of(context);
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1205,6 +1419,170 @@ class _SettingRow extends StatelessWidget {
       ),
     );
   }
+}
+
+extension on _SettingRow {
+  /// The row on the phone's new layout (plan 17 B13): 24 dp sides, no
+  /// lines between rows; a switch at the row's end (the whole row flips
+  /// it); a few choices as the chosen one under the name, opening the
+  /// choices in a dialog; buttons under the text.
+  Widget _phone(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final control = this.control;
+    final title = Row(
+      children: [
+        if (dot case final dot?)
+          Container(
+            width: 9,
+            height: 9,
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+          ),
+        Flexible(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 16,
+              height: 24 / 16,
+              color: scheme.onSurface,
+            ),
+          ),
+        ),
+      ],
+    );
+    final line = TextStyle(
+      fontSize: 14,
+      height: 20 / 14,
+      color: scheme.onSurfaceVariant,
+    );
+    if (control is _Choices) {
+      final chosen = control.options.where((o) => o.selected).firstOrNull;
+      return InkWell(
+        key: ValueKey('setting-choices-$label'),
+        onTap: () => _chooseIn(context, control),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              title,
+              if (chosen != null) Text(chosen.text, style: line),
+              ?below,
+            ],
+          ),
+        ),
+      );
+    }
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        title,
+        if (hint case final hint?) Text(hint, style: line),
+        ?below,
+      ],
+    );
+    if (control is Switch) {
+      final flip = control.onChanged;
+      return InkWell(
+        onTap: flip == null ? null : () => flip(!control.value),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 12, 16, 12),
+          child: Row(
+            children: [
+              Expanded(child: text),
+              const SizedBox(width: 16),
+              control,
+            ],
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          text,
+          if (control != null) ...[
+            const SizedBox(height: 12),
+            Align(alignment: Alignment.centerLeft, child: control),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// The choices of [control] in a dialog, the chosen one marked; a tap
+  /// picks one and closes it. Each choice keeps the segment's key.
+  Future<void> _chooseIn(BuildContext context, _Choices control) =>
+      showDialog<void>(
+        context: context,
+        builder: (dialog) {
+          final scheme = Theme.of(dialog).colorScheme;
+          return AlertDialog(
+            title: Text(label),
+            contentPadding: const EdgeInsets.only(top: 16, bottom: 8),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (hint case final hint?)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                      child: Text(
+                        hint,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  for (final option in control.options)
+                    ListTile(
+                      key: ValueKey('setting-${option.key}'),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                      ),
+                      leading: Icon(
+                        option.selected
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        color: option.selected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      title: Text(option.text),
+                      selected: option.selected,
+                      onTap: () {
+                        Navigator.of(dialog).pop();
+                        if (!option.selected) option.onTap();
+                      },
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialog).pop(),
+                child: const Text('Cancel'),
+              ),
+            ],
+          );
+        },
+      );
+}
+
+/// Marks the rows under it as the phone's new layout's (see
+/// [SettingsPage.phoneGroups]).
+class _PhoneRows extends InheritedWidget {
+  const _PhoneRows({required super.child});
+
+  static bool on(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_PhoneRows>() != null;
+
+  @override
+  bool updateShouldNotify(_PhoneRows oldWidget) => false;
 }
 
 /// One option of a [_Choices] row.

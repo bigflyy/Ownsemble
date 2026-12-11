@@ -1047,25 +1047,65 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('B13: Settings lists its groups; a group opens a page with '
+        'switches at the end and choices in a dialog', (tester) async {
+      await pumpScreen(tester);
+      await tapKey(tester, 'phone-settings');
+      expect(library.view.kind, ViewKind.settings);
+      // Groups with where they stand; no Playback group.
+      for (final group in ['look', 'lyrics']) {
+        expect(
+          find.byKey(ValueKey('settings-group-$group')),
+          findsOneWidget,
+          reason: group,
+        );
+      }
+      expect(find.text('Playback'), findsNothing);
+      expect(find.text('Dark · covers in lists · new layout'), findsOneWidget);
+      expect(find.text('Follow the singing by word'), findsOneWidget);
+      // No PC-style form on the list of groups.
+      expect(find.byKey(const ValueKey('setting-covers')), findsNothing);
+      await tapKey(tester, 'settings-group-look');
+      expect(find.byKey(const ValueKey('settings-group-page-look')), findsOne);
+      // The switch is at the row's end and the whole row flips it.
+      final covers = find.byKey(const ValueKey('setting-covers'));
+      final row = find.text('Song covers in lists');
+      expect(
+        tester.getCenter(covers).dx,
+        greaterThan(tester.getCenter(row).dx + 150),
+      );
+      expect(settings.thumbnails, isTrue);
+      await tester.tap(row);
+      await settle(tester);
+      expect(settings.thumbnails, isFalse);
+      // A setting of a few choices shows the chosen one and opens a dialog.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('setting-choices-Theme')),
+          matching: find.text('Dark'),
+        ),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'setting-choices-Theme');
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tapKey(tester, 'setting-theme-light');
+      expect(settings.dark, isFalse);
+      expect(find.byType(AlertDialog), findsNothing);
+      // Back returns to the list of groups, which says so.
+      await tapKey(tester, 'settings-group-back');
+      expect(find.text('Light · no covers · new layout'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('Settings switches the layout both ways', (tester) async {
       await pumpScreen(tester);
       await tapKey(tester, 'phone-settings');
-      final classic = find.byKey(
-        const ValueKey('setting-phone-layout-classic'),
-      );
-      await tester.scrollUntilVisible(
-        classic,
-        200,
-        scrollable: find
-            .descendant(
-              of: find.byKey(const ValueKey('settings-page')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
-      await tester.tap(classic);
-      await settle(tester);
+      await tapKey(tester, 'settings-group-look');
+      await tapKey(tester, 'setting-choices-Phone layout');
+      await tapKey(tester, 'setting-phone-layout-classic');
       expect(settings.phoneStyle, PhoneStyle.classic);
+      // Back from the group's page shows Classic's Settings.
+      expect(await pressBack(tester), isTrue);
       expect(find.byKey(const ValueKey('tab-library')), findsOneWidget);
       expect(library.view.kind, ViewKind.settings);
       final again = find.byKey(const ValueKey('setting-phone-layout-new'));
@@ -1083,6 +1123,7 @@ void main() {
       await settle(tester);
       expect(settings.phoneStyle, PhoneStyle.material);
       expect(find.byKey(const ValueKey('tab-library')), findsNothing);
+      expect(find.byKey(const ValueKey('settings-group-look')), findsOne);
       expect(tester.takeException(), isNull);
     });
 

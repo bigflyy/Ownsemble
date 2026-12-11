@@ -557,6 +557,38 @@ void main() {
       },
     );
   });
+
+  testWidgets('settings look page', (tester) async {
+    if (!_material) return;
+    await shoot(
+      tester,
+      name: 'settings-look-dark',
+      open: (tester, library) async {
+        await tester.tap(find.byKey(const ValueKey('phone-settings')));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(const ValueKey('settings-group-look')));
+        await tester.pumpAndSettle();
+      },
+    );
+  });
+
+  testWidgets('settings choice dialog', (tester) async {
+    if (!_material) return;
+    await shoot(
+      tester,
+      name: 'settings-choice-dark',
+      open: (tester, library) async {
+        await tester.tap(find.byKey(const ValueKey('phone-settings')));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(const ValueKey('settings-group-look')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('setting-choices-Listening in calendars')),
+        );
+        await tester.pumpAndSettle();
+      },
+    );
+  });
 }
 
 /// LRCLIB with nothing new to say: the shots use the lines kept before.

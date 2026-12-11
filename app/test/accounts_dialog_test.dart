@@ -7,6 +7,7 @@ import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/search_index.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/sync/background_sync.dart';
+import 'package:ownsemble/ui/accounts_dialog.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/player_bar.dart';
 import 'package:ownsemble/ui/source_editor.dart';
@@ -270,6 +271,28 @@ void main() {
     await tapKey(tester, 'accounts-settings');
     expect(opened, 1);
     expect(find.byKey(const ValueKey('accounts-close')), findsNothing);
+  });
+
+  testWidgets('as a page (the phone\'s Settings, plan 17 B13): the same '
+      'accounts and switch, no title or Close', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              AccountsPanel(accounts: accounts, sync: sync, sources: editor),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(ValueKey('account-$first')), findsOneWidget);
+    expect(find.byKey(ValueKey('account-$second')), findsOneWidget);
+    expect(find.byKey(const ValueKey('vk-add-account')), findsOneWidget);
+    expect(find.byKey(const ValueKey('merge-likely')), findsOneWidget);
+    expect(find.byKey(const ValueKey('accounts-close')), findsNothing);
+    expect(find.text('VK accounts'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('without a way to Settings the dialog has no link', (
