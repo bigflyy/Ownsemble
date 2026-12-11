@@ -2078,6 +2078,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         playlists: widget.playlists!,
                         library: library,
                         playback: widget.playback,
+                        phone: _phoneStyle == PhoneStyle.material,
                       ),
                     )
                   : view.isLater || view.kind == ViewKind.playlists

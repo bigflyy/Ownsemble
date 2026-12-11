@@ -50,11 +50,16 @@ class PlaylistsPage extends StatefulWidget {
     required this.playlists,
     required this.library,
     required this.playback,
+    this.phone = false,
   });
 
   final VkPlaylists playlists;
   final LibraryController library;
   final PlaybackController playback;
+
+  /// The phone's new layout: it has no account button, Settings has the
+  /// accounts.
+  final bool phone;
 
   @override
   State<PlaylistsPage> createState() => _PlaylistsPageState();
@@ -116,8 +121,11 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
         final accounts = playlists.accounts();
         if (accounts.isEmpty) {
           return PageMessage(
-            'Log in to a VK account (the account button at the bottom) to '
-            'see its playlists.',
+            widget.phone
+                ? 'Log in to a VK account in Settings > VK accounts to see '
+                      'its playlists.'
+                : 'Log in to a VK account (the account button at the '
+                      'bottom) to see its playlists.',
             colors: colors,
           );
         }

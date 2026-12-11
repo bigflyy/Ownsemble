@@ -504,4 +504,50 @@ void main() {
     expect(find.byKey(const ValueKey('phone-place-detail')), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets("with no VK account the phone's new layout points to "
+      'Settings, not to an account button it does not have (session 115)', (
+    tester,
+  ) async {
+    playlists = VkPlaylists(
+      accounts: () => const [],
+      apiOfSource: (_) => null,
+      outside: OutsideSongs(libraryCopyOfSong: catalog.libraryCopyOfSong),
+    );
+    library.vkLists = playlists;
+    tester.view.devicePixelRatio = 2.625;
+    tester.view.physicalSize = const Size(412 * 2.625, 915 * 2.625);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      SourcesScope(
+        sources: sources,
+        child: MaterialApp(
+          theme: buildPhoneTheme(dark: true),
+          home: LibraryScreen(
+            library: library,
+            playback: playback,
+            catalog: catalog,
+            playlists: playlists,
+            settings: ShellSettings.inMemory()
+              ..setPhoneStyle(PhoneStyle.material),
+            features: PlatformFeatures.of(AppPlatform.android),
+          ),
+        ),
+      ),
+    );
+    final tab = find.byKey(const ValueKey('chip-playlists'));
+    await tester.ensureVisible(tab);
+    await tester.pumpAndSettle();
+    await tester.tap(tab);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Log in to a VK account in Settings > VK accounts to see its '
+        'playlists.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('the account button'), findsNothing);
+  });
 }
