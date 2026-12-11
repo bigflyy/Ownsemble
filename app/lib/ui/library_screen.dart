@@ -2031,6 +2031,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         playback: widget.playback,
                         catalog: widget.catalog,
                         onAdd: _addFound,
+                        phone: _phoneStyle == PhoneStyle.material,
                       ),
                     )
                   : view.kind == ViewKind.artists && artists != null

@@ -272,14 +272,17 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
   /// Whether the new layout draws [view]'s heading itself (plan 17 B8):
   /// the app bar of a place opened from a tab, and the line of the tab
   /// pages that have heading buttons (Artists' sort, Playlists' New).
-  /// For you, Stacks, History and Stats keep theirs until B11-B14.
+  /// Stacks keeps the PC's.
   bool _phoneDrawsHeading(LibraryView view) {
     if (_phoneStyle != PhoneStyle.material) return false;
     if (view.kind == ViewKind.artists) return widget.artists != null;
     if (view.kind == ViewKind.playlists) return widget.playlists != null;
     // History's plays need no heading under its Played / Stats switch;
     // Stats has its period line there (B12).
-    if (view.kind == ViewKind.history || view.kind == ViewKind.stats) {
+    // For you has its line saying when VK's lists came (B14).
+    if (view.kind == ViewKind.history ||
+        view.kind == ViewKind.stats ||
+        view.kind == ViewKind.forYou) {
       return true;
     }
     return _phonePlaceBarShown(view);
@@ -309,6 +312,7 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
       ViewKind.lyrics => _lyricsDetail(),
       ViewKind.lyricsChoices => _lyricsChoicesDetail(),
       ViewKind.lyricsEdit => _edit == null ? null : lyricsEditDetail(_edit!),
+      ViewKind.forYou => forYouDetail(widget.forYou),
       _ => _albumDetail(view),
     };
     return [

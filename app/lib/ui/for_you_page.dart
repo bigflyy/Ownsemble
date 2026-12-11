@@ -210,7 +210,14 @@ class ForYouPage extends StatefulWidget {
     required this.playback,
     required this.onAdd,
     this.catalog,
+    this.phone = false,
   });
+
+  /// The phone's new layout (plan 17 B14, Design 2): VK Mix as a large
+  /// tonal card with Play, the lists as one row of covers that scrolls
+  /// sideways, the "Similar to" songs as 64 dp rows with + at the end, and
+  /// the login message pointing to Settings.
+  final bool phone;
 
   final ForYou forYou;
   final LibraryController library;
@@ -340,13 +347,18 @@ class _ForYouPageState extends State<ForYouPage> {
               .where((source) => source.id == chosen)
               .firstOrNull
               ?.name;
+          // The phone's new layout has no account button: Settings has
+          // the accounts.
+          final where = widget.phone
+              ? 'in Settings > VK accounts'
+              : '(the account button at the bottom)';
           return PageMessage(
             chosen != null && forYou.accounts().isNotEmpty
                 ? '${name ?? 'This account'} is not logged in to VK. Log in '
-                      '(the account button at the bottom) to see what VK '
-                      'recommends to it, or choose All.'
-                : 'Log in to a VK account (the account button at the '
-                      'bottom) to see what VK recommends.',
+                      '$where to see what VK recommends to it, or choose '
+                      'All.'
+                : 'Log in to a VK account $where to see what VK '
+                      'recommends.',
             colors: colors,
           );
         }
@@ -364,6 +376,7 @@ class _ForYouPageState extends State<ForYouPage> {
               : _Loading(colors: colors);
         }
         final mixPlays = forYou.isMixList(widget.playback.queue.context);
+        if (widget.phone) return _phonePage(context, mixPlays);
         return ListView(
           key: const ValueKey('for-you-page'),
           padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
@@ -487,6 +500,394 @@ class _ForYouPageState extends State<ForYouPage> {
           ],
         );
       },
+    );
+  }
+}
+
+extension on _ForYouPageState {
+  /// The page on the phone's new layout (see [ForYouPage.phone]).
+  Widget _phonePage(BuildContext context, bool mixPlays) {
+    final colors = OwnColors.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    Widget title(String text, {String? note, VoidCallback? onAll}) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 24, 4, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    height: 24 / 16,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                if (note != null)
+                  Text(
+                    note,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 16 / 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (onAll != null)
+            TextButton(
+              key: ValueKey('show-all-$text'),
+              onPressed: onAll,
+              child: const Text('Show all'),
+            ),
+        ],
+      ),
+    );
+    Widget shelfRow(Track track, VoidCallback onTap) => _PhoneShelfRow(
+      track: track,
+      own: widget.library.vkLists?.libraryCopyOf((
+        track: track,
+        vkTrackId: null,
+      )),
+      restricted: forYou.restrictionOf(track.id),
+      accounts: _accountsOf(forYou, track),
+      add: widget.catalog == null
+          ? null
+          : recFoundSong(forYou.outside, widget.catalog!, track),
+      catalog: widget.catalog,
+      onAdd: widget.onAdd,
+      onTap: onTap,
+    );
+    final lists = [
+      for (final list in forYou.lists)
+        if (forYou.refOf(list) case final ref)
+          (list, ref, forYou.tracksOfRef(ref)),
+    ];
+    return ListView(
+      key: const ValueKey('for-you-page'),
+      padding: const EdgeInsets.only(top: 8, bottom: 24),
+      children: [
+        if (forYou.error != null && !forYou.refreshing)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _Banner(forYou: forYou, colors: colors),
+          ),
+        if (forYou.hasMix)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _PhoneMixCard(
+              accounts: forYou.mixAccounts,
+              playing: mixPlays && widget.playback.player.playing.value,
+              active: mixPlays,
+              onPlay: _playMix,
+              onOpen: forYou.mixSongs.isEmpty
+                  ? null
+                  : () => _open(forYou.mixRef),
+            ),
+          ),
+        if (lists.isNotEmpty) ...[
+          title('Made for you by VK', note: 'New every day'),
+          SizedBox(
+            height: ListCard.side + 44,
+            child: ListView.separated(
+              key: const ValueKey('for-you-lists'),
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: lists.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              itemBuilder: (context, i) {
+                final (list, ref, tracks) = lists[i];
+                return ListCard(
+                  title: list.title,
+                  detail: switch (tracks.length) {
+                    0 =>
+                      list.count == 0
+                          ? 'loading...'
+                          : songCountText(list.count),
+                    final count => songCountText(count),
+                  },
+                  coverUrl: list.coverUrl,
+                  tint: list.tint,
+                  songs: [for (final track in tracks) _ownOr(track)],
+                  playable: _playableOf(tracks),
+                  onPlay: (songs, index) => _play(songs, index, ref),
+                  listKey: playedFromList(ref).key,
+                  onOpen: () => _open(ref),
+                  accounts: forYou.accountsOfList(list),
+                  colors: colors,
+                );
+              },
+            ),
+          ),
+        ],
+        for (final (shelf, ref) in [
+          for (final shelf in forYou.similar) (shelf, forYou.refOfShelf(shelf)),
+        ]) ...[
+          title(
+            shelf.title,
+            note: 'Picked by VK',
+            onAll: shelf.songs.length > similarRowsShown
+                ? () => _open(ref)
+                : null,
+          ),
+          for (final (i, track) in _tracksOf(
+            ref,
+          ).take(similarRowsShown).indexed)
+            shelfRow(track, () => _play(_tracksOf(ref), i, ref)),
+        ],
+        for (final shelf in forYou.ownShelves)
+          if (_tracksOf(shelf.ref) case final songs when songs.isNotEmpty) ...[
+            title(
+              shelf.ref.title,
+              note: shelf.note,
+              onAll: songs.length > similarRowsShown
+                  ? () => _open(shelf.ref)
+                  : null,
+            ),
+            for (final (i, track) in songs.take(similarRowsShown).indexed)
+              shelfRow(track, () => _play(songs, i, shelf.ref)),
+          ],
+      ],
+    );
+  }
+}
+
+/// VK Mix on the phone: a large primary-container card, its name, a line,
+/// and Play (Pause while it plays). A tap on the card opens its songs once
+/// it has some.
+class _PhoneMixCard extends StatelessWidget {
+  const _PhoneMixCard({
+    required this.accounts,
+    required this.playing,
+    required this.active,
+    required this.onPlay,
+    required this.onOpen,
+  });
+
+  final List<int> accounts;
+  final bool playing;
+  final bool active;
+  final VoidCallback onPlay;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final on = scheme.onPrimaryContainer;
+    return Material(
+      color: scheme.primaryContainer,
+      borderRadius: BorderRadius.circular(24),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('vk-mix-card'),
+        onTap: onOpen,
+        child: Stack(
+          children: [
+            // A large loop sign behind the words, in the mock-up's place of
+            // the stacked covers.
+            Positioned(
+              right: -24,
+              top: -16,
+              child: Icon(
+                Icons.all_inclusive,
+                size: 168,
+                color: on.withValues(alpha: 0.12),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        'VK Mix',
+                        style: TextStyle(
+                          fontSize: 28,
+                          height: 36 / 28,
+                          fontWeight: FontWeight.w600,
+                          color: on,
+                        ),
+                      ),
+                      if (accounts.isNotEmpty) ...[
+                        const SizedBox(width: 10),
+                        AccountDots(
+                          key: const ValueKey('vk-mix-accounts'),
+                          ids: accounts,
+                          size: 10,
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    active
+                        ? 'Playing now. VK keeps adding songs while you listen'
+                        : switch (accounts.length) {
+                            < 2 => 'Endless: VK picks songs as you listen',
+                            2 => 'Both accounts, in turn',
+                            _ => 'Every account, in turn',
+                          },
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 20 / 14,
+                      color: on.withValues(alpha: 0.85),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    key: const ValueKey('vk-mix-play'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: scheme.primary,
+                      foregroundColor: scheme.onPrimary,
+                      minimumSize: const Size(0, 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                    ),
+                    onPressed: onPlay,
+                    icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                    label: Text(playing ? 'Pause' : 'Play'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A "Similar to" song on the phone: a 64 dp row with a 48 dp cover, title
+/// and artist, then the check of a song the library has, or +.
+class _PhoneShelfRow extends StatelessWidget {
+  const _PhoneShelfRow({
+    required this.track,
+    required this.accounts,
+    required this.own,
+    required this.restricted,
+    required this.add,
+    required this.catalog,
+    required this.onAdd,
+    required this.onTap,
+  });
+
+  final Track track;
+  final List<int> accounts;
+  final Track? own;
+  final int? restricted;
+  final FoundSong? add;
+  final CatalogSearch? catalog;
+  final void Function(FoundSong found) onAdd;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final state = NowPlaying.stateFor(context, track.id);
+    final dimmed = restricted != null;
+    final shown = own ?? track;
+    return InkWell(
+      key: ValueKey('shelf-row-${track.id}'),
+      onTap: dimmed ? null : onTap,
+      child: Opacity(
+        opacity: dimmed ? 0.55 : 1,
+        child: SizedBox(
+          height: 64,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 16, right: 4),
+            child: Row(
+              children: [
+                TrackTile(track: shown, size: 48, radius: 8),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        shown.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          height: 24 / 16,
+                          color: state != null
+                              ? scheme.primary
+                              : scheme.onSurface,
+                        ),
+                      ),
+                      Text(
+                        shown.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 20 / 14,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (accounts.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: AccountDots(
+                      key: ValueKey('shelf-accounts-${track.id}'),
+                      ids: accounts,
+                    ),
+                  ),
+                if (state != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: PlayingMark(
+                      playing: state,
+                      size: 14,
+                      color: scheme.primary,
+                    ),
+                  ),
+                if (restricted != null) RestrictedTag(code: restricted!),
+                if (track.inLibrary)
+                  Tooltip(
+                    message: 'In your library',
+                    child: SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: Icon(
+                        Icons.check_circle,
+                        key: const ValueKey('shelf-owned'),
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                if (add != null && catalog != null)
+                  SizedBox(
+                    width: 48,
+                    child: Center(
+                      child: foundAddButton(
+                        context,
+                        catalog!,
+                        add!,
+                        onAdd: onAdd,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

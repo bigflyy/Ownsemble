@@ -32,6 +32,9 @@ import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/storage/cover_store.dart';
 import 'package:ownsemble/ui/albums.dart';
 import 'package:ownsemble/ui/artists.dart';
+import 'package:ownsemble/ui/catalog_search.dart';
+import 'package:ownsemble/ui/for_you.dart';
+import 'package:ownsemble/ui/sources_scope.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/devices_controller.dart';
@@ -43,7 +46,9 @@ import 'package:ownsemble/ui/song_filters.dart';
 import 'package:ownsemble/ui/theme.dart';
 import 'package:path/path.dart' as p;
 
+import '../test/catalog_support.dart';
 import '../test/devices_fake.dart';
+import '../test/recs_support.dart';
 
 const shotsDir = String.fromEnvironment(
   'OWNSEMBLE_SHOTS',
@@ -169,6 +174,7 @@ void main() {
     open,
     bool dark = true,
     Size size = size,
+    bool recommendations = false,
   }) async {
     final saved = <String, String?>{'ui.phone_layout': _style};
     final store = LibraryStore.open(':memory:');
@@ -243,6 +249,34 @@ void main() {
       player: _ShotPlayer(),
       plays: collections,
     );
+    // For you from VK's recorded replies (test/fixtures), as its tests.
+    final sources = ValueNotifier(store.sources());
+    CatalogSearch? catalog;
+    ForYou? forYou;
+    if (recommendations) {
+      final recs = RecsVk();
+      final fakeVk = FakeVk(1);
+      Future<Object?> call(String method, Map<String, String> params) =>
+          method == 'audio.search' ||
+              method.startsWith('audio.add') && method != 'audio.addDislike'
+          ? fakeVk.call(method, params)
+          : recs.call(method, params);
+      final found = catalog = CatalogSearch(
+        library: library,
+        store: store,
+        sources: sources,
+        apiOfSource: (id) => id == vk ? call : null,
+        onLibraryChanged: ({required severalAccounts}) {},
+        onAdded: playback.adoptAdded,
+      );
+      addTearDown(found.dispose);
+      forYou = ForYou(
+        accounts: () => found.accounts,
+        apiOfSource: (id) => id == vk ? call : null,
+        libraryCopyOfSong: found.libraryCopyOfSong,
+      );
+      library.vkLists = forYou;
+    }
     // Every song has the same timed lines from LRCLIB, kept as if asked
     // before; VK said none.
     final lyrics = LyricsController(
@@ -282,20 +316,25 @@ void main() {
         key: boundary,
         child: CoverScope(
           store: _SilentCovers(),
-          child: MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: _material
-                ? buildPhoneTheme(dark: dark)
-                : buildTheme(dark ? OwnColors.dark : OwnColors.light),
-            home: LibraryScreen(
-              library: library,
-              playback: playback,
-              collections: collections,
-              settings: settings,
-              features: PlatformFeatures.of(AppPlatform.android),
-              devices: devices,
-              lyrics: lyrics,
-              artists: artists,
+          child: SourcesScope(
+            sources: sources,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: _material
+                  ? buildPhoneTheme(dark: dark)
+                  : buildTheme(dark ? OwnColors.dark : OwnColors.light),
+              home: LibraryScreen(
+                library: library,
+                playback: playback,
+                collections: collections,
+                settings: settings,
+                features: PlatformFeatures.of(AppPlatform.android),
+                devices: devices,
+                lyrics: lyrics,
+                artists: artists,
+                catalog: catalog,
+                forYou: forYou,
+              ),
             ),
           ),
         ),
@@ -489,6 +528,7 @@ void main() {
     await shoot(
       tester,
       name: 'foryou-dark',
+      recommendations: true,
       open: (tester, library) => tapTab(tester, 'forYou'),
     );
   });

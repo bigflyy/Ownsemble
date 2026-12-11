@@ -24,6 +24,7 @@ import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/ui/player_bar.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/sources_scope.dart';
+import 'package:ownsemble/ui/theme.dart';
 
 import 'card_support.dart';
 import 'catalog_support.dart';
@@ -708,6 +709,89 @@ void main() {
       expect(library.view.album?.title, 'Similar to Закрой за мной дверь');
       player.playing.value = false;
       await tester.pump(const Duration(seconds: 5));
+    });
+  });
+
+  group("on the phone's new layout (plan 17 B14)", () {
+    Future<void> openNewForYou(WidgetTester tester) async {
+      tester.view.devicePixelRatio = 2.625;
+      tester.view.physicalSize = const Size(412 * 2.625, 915 * 2.625);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        SourcesScope(
+          sources: sources,
+          child: MaterialApp(
+            theme: buildPhoneTheme(dark: true),
+            home: LibraryScreen(
+              library: library,
+              playback: playback,
+              catalog: catalog,
+              forYou: forYou,
+              settings: ShellSettings.inMemory()
+                ..setPhoneStyle(PhoneStyle.material),
+              features: PlatformFeatures.of(AppPlatform.android),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('chip-forYou')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('VK Mix is a card with Play, the lists one row that scrolls '
+        'sideways, Similar to rows 64 dp with +', (tester) async {
+      await openNewForYou(tester);
+      expect(library.view.kind, ViewKind.forYou);
+      expect(find.byKey(const ValueKey('vk-mix-card')), findsOneWidget);
+      final play = find.byKey(const ValueKey('vk-mix-play'));
+      expect(
+        find.descendant(of: play, matching: find.text('Play')),
+        findsOneWidget,
+      );
+      expect(tester.getSize(play).height, greaterThanOrEqualTo(48));
+      final lists = tester.widget<ListView>(
+        find.byKey(const ValueKey('for-you-lists')),
+      );
+      expect(lists.scrollDirection, Axis.horizontal);
+      expect(find.text('Made for you by VK'), findsOneWidget);
+      final rows = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('shelf-row-'),
+      );
+      expect(rows, findsWidgets);
+      expect(tester.getSize(rows.first).height, 64);
+      // Play starts VK Mix and turns into Pause.
+      await tester.tap(play);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.descendant(of: play, matching: find.text('Pause')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      player.playing.value = false;
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('with no account logged in it points to Settings', (
+      tester,
+    ) async {
+      forYou = ForYou(
+        accounts: () => const [],
+        apiOfSource: (_) => null,
+        libraryCopyOfSong: catalog.libraryCopyOfSong,
+      );
+      await openNewForYou(tester);
+      expect(
+        find.text(
+          'Log in to a VK account in Settings > VK accounts to see what VK '
+          'recommends.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('the account button'), findsNothing);
     });
   });
 }
