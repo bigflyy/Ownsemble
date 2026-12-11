@@ -762,6 +762,19 @@ void main() {
       );
       expect(rows, findsWidgets);
       expect(tester.getSize(rows.first).height, 64);
+      // The + is plain, not the account's colour (user, 2026-12-11).
+      final plus = tester.widget<Icon>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('add-song')).first,
+              matching: find.byType(Icon),
+            )
+            .first,
+      );
+      expect(
+        plus.color,
+        buildPhoneTheme(dark: true).colorScheme.onSurfaceVariant,
+      );
       // Play starts VK Mix and turns into Pause.
       await tester.tap(play);
       await tester.pump();

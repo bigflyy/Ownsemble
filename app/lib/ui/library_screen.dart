@@ -1332,7 +1332,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : rowHeight;
           return switch (_settings.phoneStyle) {
             PhoneStyle.classic => _classicPhoneScreen(context),
-            PhoneStyle.material => _materialPhoneScreen(context),
+            // The + is plain on the new layout (user, 2026-12-11).
+            PhoneStyle.material => PlainAddButtons(
+              child: _materialPhoneScreen(context),
+            ),
           };
         },
       );

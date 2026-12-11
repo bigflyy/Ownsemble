@@ -12,6 +12,20 @@ import 'package:flutter/material.dart';
 import 'catalog_search.dart';
 import 'theme.dart';
 
+/// Marks the + and checks under it as plain (the phone's new layout, the
+/// user's pick 2026-12-11: "Plain + like the mock-up"): the + in the
+/// icons' grey and the check in the primary colour, not the account's. With
+/// several accounts the check keeps its account dots.
+class PlainAddButtons extends InheritedWidget {
+  const PlainAddButtons({super.key, required super.child});
+
+  static bool on(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PlainAddButtons>() != null;
+
+  @override
+  bool updateShouldNotify(PlainAddButtons oldWidget) => false;
+}
+
 class AddSongButton extends StatefulWidget {
   const AddSongButton({
     super.key,
@@ -75,8 +89,11 @@ class _AddSongButtonState extends State<AddSongButton>
     final size = widget.large ? 48.0 : 28.0;
     final iconSize = widget.large ? 24.0 : 21.0;
     final one = widget.colors.length == 1 ? widget.colors.first : null;
-    final color = one ?? colors.accent;
+    final plain = PlainAddButtons.on(context);
+    final scheme = Theme.of(context).colorScheme;
+    final color = plain ? scheme.primary : one ?? colors.accent;
     if (widget.state != FoundState.inLibrary) {
+      final add = plain ? scheme.onSurfaceVariant : color;
       final adding = widget.state == FoundState.adding;
       return IconButton(
         key: const ValueKey('add-song'),
@@ -89,7 +106,7 @@ class _AddSongButtonState extends State<AddSongButton>
         // Waiting for VK's yes: the same +, faded, not a spinner.
         icon: Icon(
           Icons.add_circle_outline,
-          color: adding ? color.withValues(alpha: 0.45) : color,
+          color: adding ? add.withValues(alpha: 0.45) : add,
         ),
       );
     }
@@ -101,7 +118,11 @@ class _AddSongButtonState extends State<AddSongButton>
         builder: (context, _) => CustomPaint(
           painter: _CheckPainter(
             fill: color,
-            mark: one == null ? colors.onAccent : _onColor(one),
+            mark: plain
+                ? scheme.onPrimary
+                : one == null
+                ? colors.onAccent
+                : _onColor(one),
             progress: _shown.value,
           ),
         ),
