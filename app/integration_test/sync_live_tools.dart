@@ -184,7 +184,11 @@ class SyncCheck {
     expect(index, isNonNegative, reason: 'row ${track.id} is in the list');
     final position = library.scroll.position;
     library.scroll.jumpTo(
-      ((index + library.rowsAbove) * rowHeight - position.viewportDimension / 3)
+      (
+          // The shown layout's row height (the phone's new layout: 64).
+          (library.rowOffset?.call(index) ??
+                  (index + library.rowsAbove) * library.rowExtent) -
+              position.viewportDimension / 3)
           .clamp(0, position.maxScrollExtent),
     );
     await tester.pump();
