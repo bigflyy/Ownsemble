@@ -25,6 +25,7 @@ import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/filter_bar.dart';
 import 'package:ownsemble/ui/library_screen.dart';
+import 'package:ownsemble/ui/menu_sheet.dart';
 import 'package:ownsemble/ui/outside_songs.dart';
 import 'package:ownsemble/ui/phone_player.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
@@ -692,6 +693,73 @@ void main() {
       await tapKey(tester, 'menu-favorite');
       expect(collections.isFavorite(first.id), isTrue);
       expect(find.byType(BottomSheet), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('C1: the song menu sheet has an icon on each row and Remove '
+        'from library in the error colour; other menus stay text only', (
+      tester,
+    ) async {
+      final theme = buildPhoneTheme(dark: true);
+      Future<void> pumpSheet(List<PopupMenuEntry<String>> items) =>
+          tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              home: Scaffold(body: MenuSheet<String>(items: items)),
+            ),
+          );
+      await pumpSheet(const [
+        PopupMenuItem(
+          key: ValueKey('menu-play-next'),
+          value: 'a',
+          child: Text('Play next'),
+        ),
+        PopupMenuItem(
+          key: ValueKey('menu-something-new'),
+          value: 'b',
+          child: Text('Something new'),
+        ),
+        PopupMenuItem(
+          key: ValueKey('menu-add-to-7'),
+          value: 'c',
+          child: Text('Add to VK on VK'),
+        ),
+        PopupMenuItem(
+          key: ValueKey('menu-remove-from-library'),
+          value: 'd',
+          child: Text('Remove from library'),
+        ),
+      ]);
+      Finder iconIn(String key) => find.descendant(
+        of: find.byKey(ValueKey(key)),
+        matching: find.byType(Icon),
+      );
+      expect(iconIn('menu-play-next'), findsOneWidget);
+      expect(iconIn('menu-add-to-7'), findsOneWidget);
+      expect(iconIn('menu-remove-from-library'), findsOneWidget);
+      // A row the table does not know keeps the room, so the text lines up.
+      expect(iconIn('menu-something-new'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Something new')).dx,
+        tester.getTopLeft(find.text('Play next')).dx,
+      );
+      final remove = tester.widget<Text>(find.text('Remove from library'));
+      final style = DefaultTextStyle.of(
+        tester.element(find.text('Remove from library')),
+      ).style.merge(remove.style);
+      expect(style.color, theme.colorScheme.error);
+
+      // A menu with no known row (the Stack choice) has no icons at all.
+      await pumpSheet(const [
+        PopupMenuItem(
+          key: ValueKey('new-stack'),
+          value: 'a',
+          child: Text('New'),
+        ),
+      ]);
+      expect(iconIn('new-stack'), findsNothing);
+      // Its text starts at the row's 24 dp padding, no room kept.
+      expect(tester.getTopLeft(find.text('New')).dx, 24);
       expect(tester.takeException(), isNull);
     });
 

@@ -14,7 +14,9 @@ import 'cover_tile.dart';
 /// so tests and live checks find it the same way), a divider stays a
 /// divider, and a disabled item without a value (a menu's section name,
 /// such as "Put on top of") becomes a small heading. [song] heads the sheet
-/// with its cover, title and artist.
+/// with its cover, title and artist. Song actions get their icon in the
+/// sheet (Design 2's song menu); removing the song from the library is in
+/// the error colour.
 Future<T?> showMenuAt<T>(
   BuildContext context, {
   required Offset position,
@@ -42,6 +44,42 @@ Future<T?> showMenuAt<T>(
   );
 }
 
+/// The icon of a sheet row, by the menu item's key: the song menu's
+/// actions (plan 17 C1, as on Design 2's board). Other menus keep text
+/// only.
+IconData? menuSheetIcon(String key) {
+  if (key.startsWith('menu-add-to-') && key != 'menu-add-to-queue') {
+    if (key == 'menu-add-to-playlist') return Icons.playlist_add_rounded;
+    return Icons.add_circle_outline_rounded;
+  }
+  if (key.startsWith('menu-remove-from-') &&
+      !const {
+        'menu-remove-from-library',
+        'menu-remove-from-stack',
+        'menu-remove-from-playlist',
+      }.contains(key)) {
+    return Icons.remove_circle_outline_rounded;
+  }
+  return switch (key) {
+    'menu-play-next' => Icons.playlist_play_rounded,
+    'menu-add-to-queue' => Icons.queue_music_rounded,
+    'menu-open-album' => Icons.album_outlined,
+    'menu-versions' => Icons.copy_all_outlined,
+    'menu-similar' => Icons.auto_awesome_outlined,
+    'menu-favorite' => Icons.favorite_border_rounded,
+    'menu-unfavorite' => Icons.favorite_rounded,
+    'menu-karaoke' => Icons.mic_none_rounded,
+    'menu-view-cover' => Icons.image_outlined,
+    'menu-download' => Icons.download_rounded,
+    'menu-remove-download' => Icons.file_download_off_outlined,
+    'menu-stack' => Icons.layers_outlined,
+    'menu-remove-from-stack' => Icons.layers_clear_outlined,
+    'menu-remove-from-playlist' => Icons.playlist_remove_rounded,
+    'menu-remove-from-library' => Icons.delete_outline_rounded,
+    _ => null,
+  };
+}
+
 /// The bottom sheet form of a menu; see [showMenuAt].
 class MenuSheet<T> extends StatelessWidget {
   const MenuSheet({super.key, required this.items, this.song});
@@ -53,6 +91,17 @@ class MenuSheet<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final song = this.song;
+    String? keyName(PopupMenuEntry<T> item) => switch (item.key) {
+      ValueKey<String>(:final value) => value,
+      _ => null,
+    };
+    IconData? iconOf(PopupMenuEntry<T> item) {
+      final key = keyName(item);
+      return key == null ? null : menuSheetIcon(key);
+    }
+
+    // Rows line up: when any row has an icon, one without gets the room.
+    final withIcons = items.any((item) => iconOf(item) != null);
     final rows = <Widget>[
       if (song != null) ...[
         Padding(
@@ -116,17 +165,28 @@ class MenuSheet<T> extends StatelessWidget {
               child: item.child ?? const SizedBox.shrink(),
             ),
           ),
-          PopupMenuItem(:final value, :final enabled, :final child) => ListTile(
-            key: item.key,
-            enabled: enabled,
-            minTileHeight: 56,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            title: DefaultTextStyle.merge(
-              style: TextStyle(fontSize: 16, color: scheme.onSurface),
-              child: child ?? const SizedBox.shrink(),
-            ),
-            onTap: () => Navigator.of(context).pop(value),
-          ),
+          PopupMenuItem(:final value, :final enabled, :final child) => () {
+            final danger = keyName(item) == 'menu-remove-from-library';
+            final color = danger ? scheme.error : scheme.onSurface;
+            final icon = iconOf(item);
+            return ListTile(
+              key: item.key,
+              enabled: enabled,
+              minTileHeight: 56,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              iconColor: danger ? scheme.error : scheme.onSurfaceVariant,
+              leading: !withIcons
+                  ? null
+                  : icon == null
+                  ? const SizedBox(width: 24)
+                  : Icon(icon, size: 24),
+              title: DefaultTextStyle.merge(
+                style: TextStyle(fontSize: 16, color: color),
+                child: child ?? const SizedBox.shrink(),
+              ),
+              onTap: () => Navigator.of(context).pop(value),
+            );
+          }(),
           _ => const SizedBox.shrink(),
         },
     ];
