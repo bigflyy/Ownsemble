@@ -789,12 +789,17 @@ class YearArrows extends StatelessWidget {
     required this.firstYear,
     required this.thisYear,
     required this.onYear,
+    this.showYear = true,
   });
 
   final int year;
   final int? firstYear;
   final int thisYear;
   final void Function(int year) onYear;
+
+  /// The year between the arrows; the new phone layout's app bar names the
+  /// year in its title already (plan 17 B8).
+  final bool showYear;
 
   @override
   Widget build(BuildContext context) {
@@ -809,14 +814,15 @@ class YearArrows extends StatelessWidget {
           onPressed: earlier ? () => onYear(year - 1) : null,
           icon: const Icon(Icons.chevron_left),
         ),
-        SizedBox(
-          width: 52,
-          child: Text(
-            '$year',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontWeight: FontWeight.w700),
+        if (showYear)
+          SizedBox(
+            width: 52,
+            child: Text(
+              '$year',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
           ),
-        ),
         IconButton(
           key: const ValueKey('year-later'),
           tooltip: 'Later year',

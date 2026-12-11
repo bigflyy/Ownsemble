@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../backup/library_backup.dart';
+import '../library/artist_index.dart' show Artist;
 import '../library/listening_stats.dart';
 import '../library/play_stats.dart';
 import '../library/song_filter.dart';
@@ -13,7 +14,7 @@ import '../library/song_version.dart';
 import '../library/track.dart';
 import '../karaoke/karaoke_exports.dart';
 import '../lyrics/lyrics_controller.dart';
-import '../lyrics/lyrics_edit.dart' show editedSource;
+import '../lyrics/lyrics_edit.dart' show LyricsEdit, editedSource;
 import '../lyrics/heard_lyrics.dart' show heardSource;
 import '../lyrics/lyrics_fitter.dart';
 import '../lyrics/lyrics_hearer.dart';
@@ -278,6 +279,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// page when it was left.
   final _fullPlayerOpen = ValueNotifier(false);
   final _phoneSearchOpen = ValueNotifier(false);
+
+  /// What the new phone layout's search shows (plan 17 B9): everything,
+  /// only the library, or only VK.
+  final _phoneSearchScope = ValueNotifier(PhoneSearchScope.everywhere);
   var _lyricsFromPlayer = false;
   var _tabBeforeSettings = PhoneTab.library;
   var _phoneLastTab = PhoneTab.library;
@@ -708,6 +713,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void dispose() {
     _fullPlayerOpen.dispose();
     _phoneSearchOpen.dispose();
+    _phoneSearchScope.dispose();
     widget.playlists?.removeListener(_playlistsChanged);
     library.removeListener(_editorViewChanged);
     library.removeListener(_leaveSettingsSearch);
@@ -1608,6 +1614,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ?widget.forYou,
         ?widget.playlists,
         ?widget.artists,
+        _phoneSearchScope,
       ]),
       builder: (context, _) {
         final view = library.view;
@@ -1654,18 +1661,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
             _phoneStyle == PhoneStyle.material &&
             !view.isPage &&
             _isPhoneTabPage(view);
+        // The new phone layout's own heading for places opened from a tab
+        // (the app bar with the place's actions) and for the tab pages
+        // with heading buttons (plan 17 B8).
+        final phoneHeading = !phoneLine && _phoneDrawsHeading(view);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (phoneLine)
+            if (phoneHeading)
+              ..._phoneHeading(
+                view,
+                filters: filters,
+                sourceChips: sourceChips,
+                listWidth: listWidth,
+              )
+            else if (phoneLine)
               _underPicksBar(
                 library.picks.active && _canPick,
                 listWidth: listWidth,
-                child: _phoneListLine(
-                  filters: filters,
-                  sourceChips: sourceChips,
-                  listWidth: listWidth,
-                ),
+                // The search's chips in the count's place (B9).
+                child: _phoneSearching(view)
+                    ? _searchScopeChips()
+                    : _phoneListLine(
+                        filters: filters,
+                        sourceChips: sourceChips,
+                        listWidth: listWidth,
+                      ),
               )
             // An artist's page draws its own heading: photo, name,
             // Play (plan 09, D2).
@@ -1845,7 +1866,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   filterTakesRoom: view.followsSource,
                 ),
               ),
-            if (filterBar != null && !tight && !phoneLine)
+            if (filterBar != null && !tight && !phoneLine && !phoneHeading)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
                 child: filterBar,
@@ -1853,7 +1874,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             // In the column titles' place, at their height, so the
             // rows stay under the mouse when picking starts; a short
             // window has no titles: the bar covers the heading there.
-            if (!tight && !phoneLine && library.picks.active && _canPick)
+            if (!tight &&
+                !phoneLine &&
+                !phoneHeading &&
+                library.picks.active &&
+                _canPick)
               _underPicksBar(
                 true,
                 listWidth: listWidth,
@@ -2044,15 +2069,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// ("versions" for a song's versions).
   /// The new phone layout's line over a tab's songs (plan 17 B6): how many
   /// songs and their order, Filter (the period, the filters, the accounts
-  /// and the order, in a sheet) and Shuffle.
+  /// and the order, in a sheet) and Shuffle. Places opened from a tab
+  /// (plan 17 B8) give their own [text] in place of the count, their own
+  /// buttons in [trailing] (an album's Add, a VK list's Play), and leave
+  /// out Shuffle where it makes no sense ([shuffle] false: a song's
+  /// versions, a VK list with its own Shuffle).
   Widget _phoneListLine({
     required SongFilters? filters,
     required Widget? sourceChips,
     required double listWidth,
+    String? text,
+    List<Widget> trailing = const [],
+    bool shuffle = true,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final sort = filters == null ? null : songSortName(filters.sort);
     final filtered = filters != null && filters.filter != const SongFilter();
+    final words =
+        text ?? (sort == null ? _countLabel() : '${_countLabel()} · $sort');
     return SizedBox(
       key: const ValueKey('phone-list-line'),
       height: 48,
@@ -2062,7 +2096,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           children: [
             Expanded(
               child: Text(
-                sort == null ? _countLabel() : '${_countLabel()} · $sort',
+                words,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
@@ -2077,12 +2111,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onPressed: () => _showFilterSheet(filters, listWidth),
                 icon: const Icon(Icons.filter_list),
               ),
-            IconButton(
-              key: const ValueKey('list-shuffle'),
-              tooltip: 'Shuffle',
-              onPressed: library.visible.isEmpty ? null : _shuffleShown,
-              icon: const Icon(Icons.shuffle),
-            ),
+            ...trailing,
+            if (shuffle)
+              IconButton(
+                key: const ValueKey('list-shuffle'),
+                tooltip: 'Shuffle',
+                onPressed: library.visible.isEmpty ? null : _shuffleShown,
+                icon: const Icon(Icons.shuffle),
+              ),
           ],
         ),
       ),
@@ -2481,8 +2517,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final shown = state is LyricsShown;
     final edit = lyrics.edit;
     if (edit != null && shown && state.lyrics.source == editedSource) {
-      final base = edit.basedOn;
-      final upload = lyrics.shownKey;
       final button = compact
           ? const IgnorePointer(
               child: IconButton(
@@ -2503,34 +2537,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return PopupMenuButton<void>(
         key: const ValueKey('lyrics-edited'),
         tooltip: 'Your edit of these lyrics',
-        itemBuilder: (context) => [
-          PopupMenuItem<void>(
-            key: const ValueKey('lyrics-edit-again'),
-            onTap: _openEditor,
-            child: const Text('Edit again'),
-          ),
-          PopupMenuItem<void>(
-            key: const ValueKey('lyrics-undo-save'),
-            onTap: () => lyrics.undoLastSave(key: upload),
-            child: _menuText(
-              'Undo the last save',
-              '${_savedAgo(edit.savedAtMs)}; '
-                  '${edit.saves} ${edit.saves == 1 ? 'save' : 'saves'} kept',
-            ),
-          ),
-          if (base != null)
-            PopupMenuItem<void>(
-              key: const ValueKey('lyrics-show-original'),
-              enabled: lyrics.canShowOriginal,
-              onTap: lyrics.showOriginal,
-              child: _menuText(
-                base == heardSource
-                    ? 'Back to the heard words'
-                    : "Back to ${lyricsSourceLabel(base)}'s lyrics",
-                'Your edit stays in Choose lyrics',
-              ),
-            ),
-        ],
+        itemBuilder: (context) => _lyricsEditedItems(lyrics, edit),
         child: button,
       );
     }
@@ -2551,6 +2558,44 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   static void _noAction() {}
+
+  /// The menu of the user's edit on show: Edit again, Undo the last save,
+  /// Back to the lyrics it started from.
+  List<PopupMenuEntry<void>> _lyricsEditedItems(
+    LyricsController lyrics,
+    LyricsEdit edit,
+  ) {
+    final base = edit.basedOn;
+    final upload = lyrics.shownKey;
+    return [
+      PopupMenuItem<void>(
+        key: const ValueKey('lyrics-edit-again'),
+        onTap: _openEditor,
+        child: const Text('Edit again'),
+      ),
+      PopupMenuItem<void>(
+        key: const ValueKey('lyrics-undo-save'),
+        onTap: () => lyrics.undoLastSave(key: upload),
+        child: _menuText(
+          'Undo the last save',
+          '${_savedAgo(edit.savedAtMs)}; '
+              '${edit.saves} ${edit.saves == 1 ? 'save' : 'saves'} kept',
+        ),
+      ),
+      if (base != null)
+        PopupMenuItem<void>(
+          key: const ValueKey('lyrics-show-original'),
+          enabled: lyrics.canShowOriginal,
+          onTap: lyrics.showOriginal,
+          child: _menuText(
+            base == heardSource
+                ? 'Back to the heard words'
+                : "Back to ${lyricsSourceLabel(base)}'s lyrics",
+            'Your edit stays in Choose lyrics',
+          ),
+        ),
+    ];
+  }
 
   /// A menu item's words with a smaller line under them.
   Widget _menuText(String text, String under) => Column(
@@ -2794,7 +2839,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : null;
     final catalog = widget.catalog;
     final part = catalog != null && catalog.active ? catalog : null;
-    if (library.visible.isEmpty && part == null) {
+    // The new phone layout's search has its own sections (plan 17 B9).
+    final phoneSearch =
+        _phoneStyle == PhoneStyle.material &&
+        _phoneSearching(library.view) &&
+        library.searchText.text.trim().isNotEmpty;
+    if (!phoneSearch) library.extentAbove = null;
+    if (library.visible.isEmpty && part == null && !phoneSearch) {
       final filtered = library.filterSources
           .where((source) => source.id == library.sourceFilter)
           .firstOrNull;
@@ -3029,6 +3080,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
             );
           }
 
+          if (phoneSearch) {
+            return _phoneSearchResults(
+              part: part,
+              songRow: songRow,
+              playing: playing,
+              current: current.data,
+              showAlbum: showAlbum,
+              playColumns: playColumns,
+            );
+          }
           final reorder = part == null ? _playlistReorder() : null;
           if (reorder != null) {
             return Scrollbar(
@@ -3542,7 +3603,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// and for similar songs "More" (VK gives a few new ones each time it is
   /// asked). [compact] (a narrow list) shows Play and Shuffle as icons, so
   /// the title keeps its room (shot 2026-11-18: "В дорогу" cut to 4 letters).
-  Widget? _listActions(LibraryView view, {bool compact = false}) {
+  /// Without [menu] the playlist's menu stays out: the new phone layout
+  /// puts it at the end of its app bar.
+  Widget? _listActions(
+    LibraryView view, {
+    bool compact = false,
+    bool menu = true,
+  }) {
     final forYou = widget.forYou;
     final ref = view.album;
     if (ref == null || view.kind != ViewKind.vkList) return null;
@@ -3562,6 +3629,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           songs: songs,
           similar: similar,
           compact: compact,
+          menu: menu,
         ),
       ),
     );
@@ -3573,6 +3641,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     required List<Track> songs,
     required bool similar,
     required bool compact,
+    bool menu = true,
   }) {
     final forYou = widget.forYou;
     final ref = view.album!;
@@ -3662,7 +3731,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         // Rename and Delete, or Unfollow (plan 08, C4); karaoke videos of
         // its songs (plan 11 F2).
-        if (isPlaylistRef(ref) && widget.playlists != null)
+        if (menu && isPlaylistRef(ref) && widget.playlists != null)
           PlaylistHeadingMenu(
             playlists: widget.playlists!,
             ref: ref,

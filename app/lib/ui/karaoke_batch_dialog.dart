@@ -888,15 +888,23 @@ Future<void> exportKaraokeBatch(
 
 /// The album heading's menu (plan 11 F2): "Karaoke videos..." of its songs.
 class AlbumHeadingMenu extends StatelessWidget {
-  const AlbumHeadingMenu({super.key, required this.onKaraoke});
+  const AlbumHeadingMenu({
+    super.key,
+    required this.onKaraoke,
+    this.icon = Icons.more_horiz,
+  });
 
   final VoidCallback onKaraoke;
+
+  /// The button's icon: the new phone layout's app bar has the upright
+  /// overflow dots (plan 17 B8).
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) => PopupMenuButton<String>(
     key: const ValueKey('album-menu'),
     tooltip: 'Album',
-    icon: const Icon(Icons.more_horiz),
+    icon: Icon(icon),
     itemBuilder: (context) => const [
       PopupMenuItem(
         key: ValueKey('list-karaoke'),

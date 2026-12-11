@@ -23,16 +23,21 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/track.dart';
+import 'package:ownsemble/lyrics/lyrics.dart';
+import 'package:ownsemble/lyrics/lyrics_controller.dart';
+import 'package:ownsemble/lyrics/lyrics_sources.dart';
 import 'package:ownsemble/platform/platform_features.dart';
 import 'package:ownsemble/playback/playback_controller.dart';
 import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/storage/cover_store.dart';
 import 'package:ownsemble/ui/albums.dart';
+import 'package:ownsemble/ui/artists.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/devices_controller.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
+import 'package:ownsemble/ui/outside_songs.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/song_filters.dart';
 import 'package:ownsemble/ui/theme.dart';
@@ -238,6 +243,39 @@ void main() {
       player: _ShotPlayer(),
       plays: collections,
     );
+    // Every song has the same timed lines from LRCLIB, kept as if asked
+    // before; VK said none.
+    final lyrics = LyricsController(
+      load: (source, ref) => (
+        lyrics: source == 'lrclib'
+            ? Lyrics(
+                source: 'lrclib',
+                lines: [
+                  for (var i = 0; i < 14; i++)
+                    LyricLine(
+                      'Line ${i + 1} of the song, sung slowly',
+                      startMs: i * 4000,
+                      endMs: i * 4000 + 3800,
+                    ),
+                ],
+              )
+            : null,
+        md5: null,
+        fetchedAtMs: now.millisecondsSinceEpoch,
+        meta: null,
+      ),
+      save: (source, ref, lyrics, {md5, meta}) {},
+      routeOf: (track) => (key: track.sourceKey!, accessKey: null, call: null),
+      sources: [_KeptOnly()],
+    );
+    final artists = LibraryArtists(
+      library: library,
+      credits: store.songArtistCredits,
+      outside: OutsideSongs(libraryCopyOfSong: (_) => null),
+      accounts: () => const [],
+      apiOfSource: (_) => null,
+    );
+    addTearDown(artists.dispose);
     final boundary = GlobalKey();
     await tester.pumpWidget(
       RepaintBoundary(
@@ -256,6 +294,8 @@ void main() {
               settings: settings,
               features: PlatformFeatures.of(AppPlatform.android),
               devices: devices,
+              lyrics: lyrics,
+              artists: artists,
             ),
           ),
         ),
@@ -263,6 +303,7 @@ void main() {
     );
     await tester.pump();
     await playback.playFrom(library.visible, 2);
+    lyrics.show(library.visible[2]);
     await tester.pump();
     await open(tester, library);
     for (var i = 0; i < 8; i++) {
@@ -326,6 +367,33 @@ void main() {
     });
   }
 
+  testWidgets('full player while playing: the wavy bar', (tester) async {
+    await shoot(
+      tester,
+      name: 'player-playing-dark',
+      open: (tester, library) async {
+        await tester.tap(find.byKey(const ValueKey('mini-player')));
+        await tester.pump(const Duration(milliseconds: 400));
+        tester
+                .widget<LibraryScreen>(find.byType(LibraryScreen))
+                .playback
+                .player
+                .playing
+                .value =
+            true;
+      },
+    );
+    // Paused again, so the controller's save timer stops with the test.
+    tester
+            .widget<LibraryScreen>(find.byType(LibraryScreen))
+            .playback
+            .player
+            .playing
+            .value =
+        false;
+    await tester.pump();
+  });
+
   if (_material) {
     testWidgets('library on its side', (tester) async {
       await shoot(
@@ -369,6 +437,38 @@ void main() {
         open: (tester, library) async {
           await tapTab(tester, 'library');
           library.openAlbum(library.visible.first);
+        },
+      );
+    });
+
+    testWidgets('Lyrics, a year report and a Stack', (tester) async {
+      await shoot(
+        tester,
+        name: 'lyrics-dark',
+        open: (tester, library) async {
+          await tapTab(tester, 'library');
+          library.toggleLyrics();
+        },
+      );
+      await shoot(
+        tester,
+        name: 'year-dark',
+        open: (tester, library) async {
+          await tapTab(tester, 'history');
+          library.openYearReport(2026);
+        },
+      );
+      await shoot(
+        tester,
+        name: 'stack-dark',
+        open: (tester, library) async {
+          await tapTab(tester, 'library');
+          final collections = library.collections!;
+          final stack = collections.createStack('Evening');
+          for (final track in library.visible.take(4)) {
+            collections.addToStack(stack, track);
+          }
+          library.goTo(LibraryView(ViewKind.stack, stackId: stack));
         },
       );
     });
@@ -440,4 +540,13 @@ void main() {
       },
     );
   });
+}
+
+/// LRCLIB with nothing new to say: the shots use the lines kept before.
+class _KeptOnly implements OutsideLyricsSource {
+  @override
+  String get id => 'lrclib';
+
+  @override
+  Future<LyricsCandidate?> find(SongNames song) async => null;
 }

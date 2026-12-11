@@ -11,18 +11,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/track.dart';
+import 'package:ownsemble/lyrics/lyrics.dart';
+import 'package:ownsemble/lyrics/lyrics_controller.dart';
+import 'package:ownsemble/lyrics/lyrics_sources.dart';
 import 'package:ownsemble/platform/platform_features.dart';
 import 'package:ownsemble/playback/playback_controller.dart';
 import 'package:ownsemble/storage/audio_storage.dart';
+import 'package:ownsemble/ui/artists.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/filter_bar.dart';
 import 'package:ownsemble/ui/library_screen.dart';
+import 'package:ownsemble/ui/outside_songs.dart';
+import 'package:ownsemble/ui/phone_player.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/sidebar.dart';
 import 'package:ownsemble/ui/song_filters.dart';
 import 'package:ownsemble/ui/theme.dart';
+import 'package:ownsemble/ui/wavy_seek.dart';
 
 import 'phone_support.dart';
 
@@ -146,6 +153,8 @@ void main() {
       WidgetTester tester, {
       AppPlatform platform = AppPlatform.android,
       bool sideways = false,
+      LyricsController? lyrics,
+      LibraryArtists? artists,
     }) async {
       if (platform == AppPlatform.android) {
         tester.view.devicePixelRatio = 2.625;
@@ -183,6 +192,8 @@ void main() {
               collections: collections,
               settings: settings,
               features: PlatformFeatures.of(platform),
+              lyrics: lyrics,
+              artists: artists,
             ),
           ),
         ),
@@ -456,6 +467,49 @@ void main() {
       },
     );
 
+    testWidgets('B10: the tonal player: Now playing, Design 2\'s button '
+        'order, the wavy seek bar and the bottom panel', (tester) async {
+      final playback = await pumpScreen(tester);
+      await playback.playFrom(library.visible, 1);
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('mini-player')));
+      await settle(tester);
+      expect(find.byType(TonalFullPlayer), findsOneWidget);
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(find.text('Now playing'), findsOneWidget);
+      expect(find.byType(WavySeekBar), findsOneWidget);
+      // Repeat, Previous, Pause, Next, Shuffle from left to right.
+      final order = [
+        'full-repeat',
+        'full-previous',
+        'full-play-pause',
+        'full-next',
+        'full-shuffle',
+      ].map((key) => tester.getCenter(find.byKey(ValueKey(key))).dx).toList();
+      expect([...order]..sort(), order);
+      // The big Pause is the largest button.
+      expect(
+        tester.getSize(find.byKey(const ValueKey('full-play-pause'))).width,
+        greaterThan(
+          tester.getSize(find.byKey(const ValueKey('full-next'))).width,
+        ),
+      );
+      await tapKey(tester, 'full-shuffle');
+      expect(playback.shuffle, isTrue);
+      // A tap on the bar seeks without trouble.
+      await tester.tap(find.byKey(const ValueKey('seek')));
+      await settle(tester);
+      // Swiping the panel up opens Up next.
+      await tester.fling(
+        find.byKey(const ValueKey('full-panel')),
+        const Offset(0, -150),
+        900,
+      );
+      await settle(tester);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
       'B6: 64 dp rows: cover, two lines, one menu; no heart, length or cloud',
       (tester) async {
@@ -620,6 +674,173 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('B8: a place has its name in the app bar and its count '
+        'line under it', (tester) async {
+      await pumpScreen(tester);
+      final stack = collections.createStack('Вечер');
+      for (final track in library.visible.take(3)) {
+        collections.addToStack(stack, track);
+      }
+      library.goTo(LibraryView(ViewKind.stack, stackId: stack));
+      await settle(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('phone-title')),
+          matching: find.text('Вечер'),
+        ),
+        findsOneWidget,
+      );
+      final line = find.byKey(const ValueKey('phone-list-line'));
+      expect(
+        find.descendant(of: line, matching: find.text('3 songs')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: line,
+          matching: find.byKey(const ValueKey('list-shuffle')),
+        ),
+        findsOneWidget,
+      );
+      // The name is said once: in the bar, not again in a heading.
+      expect(find.text('Вечер'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('B8: a place opened from the search results has Back and '
+        'its name, not the search bar', (tester) async {
+      await pumpScreen(tester);
+      await tapKey(tester, 'phone-open-search');
+      await tester.enterText(
+        find.byKey(const ValueKey('phone-search')),
+        'Песня',
+      );
+      await settle(tester);
+      final stack = collections.createStack('Ночь');
+      library.goTo(LibraryView(ViewKind.stack, stackId: stack));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('phone-search')), findsNothing);
+      expect(find.byKey(const ValueKey('phone-back')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('phone-title')),
+          matching: find.text('Ночь'),
+        ),
+        findsOneWidget,
+      );
+      // Back goes back to the search, its text kept.
+      await tapKey(tester, 'phone-back');
+      expect(find.byKey(const ValueKey('phone-search')), findsOneWidget);
+      expect(library.searchText.text, 'Песня');
+    });
+
+    testWidgets('B8: Lyrics has Choose in the app bar; Edit, Timing and '
+        'Lines / Words behind the overflow dots', (tester) async {
+      final lyrics = LyricsController(
+        load: (source, ref) => (
+          lyrics: source == 'lrclib'
+              ? Lyrics(
+                  source: 'lrclib',
+                  lines: [
+                    LyricLine(
+                      'Первая строка',
+                      startMs: 1000,
+                      endMs: 3000,
+                      words: const [WordTime(1000, 2000), WordTime(2000, 3000)],
+                    ),
+                    const LyricLine('Вторая строка', startMs: 4000),
+                  ],
+                )
+              : null,
+          md5: null,
+          fetchedAtMs: 0,
+          meta: null,
+        ),
+        save: (source, ref, lyrics, {md5, meta}) {},
+        routeOf: (track) =>
+            (key: track.sourceKey!, accessKey: null, call: null),
+        sources: [_KeptOnly()],
+      );
+      final playback = await pumpScreen(tester, lyrics: lyrics);
+      await playback.playFrom(library.visible, 0);
+      lyrics.show(library.visible.first);
+      library.toggleLyrics();
+      await settle(tester);
+      expect(library.view.kind, ViewKind.lyrics);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('phone-title')),
+          matching: find.text('Lyrics'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('lyrics-choose')), findsOneWidget);
+      // Nothing else of the PC's heading on the line: it is behind the dots.
+      expect(find.byKey(const ValueKey('lyrics-earlier')), findsNothing);
+      expect(find.byKey(const ValueKey('lyrics-edit')), findsNothing);
+      await tapKey(tester, 'phone-overflow');
+      expect(find.byKey(const ValueKey('lyrics-edit')), findsOneWidget);
+      expect(find.byKey(const ValueKey('lyrics-follow')), findsOneWidget);
+      await tapKey(tester, 'lyrics-timing');
+      expect(find.byKey(const ValueKey('lyrics-timing-sheet')), findsOneWidget);
+      await tapKey(tester, 'lyrics-later');
+      expect(lyrics.shownOffset, greaterThan(0));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('B9: search shows chips, the artists that match and your '
+        'songs under their headings', (tester) async {
+      final artists = LibraryArtists(
+        library: library,
+        credits: store.songArtistCredits,
+        outside: OutsideSongs(libraryCopyOfSong: (_) => null),
+        accounts: () => const [],
+        apiOfSource: (_) => null,
+      );
+      addTearDown(artists.dispose);
+      await pumpScreen(tester, artists: artists);
+      await tapKey(tester, 'phone-open-search');
+      expect(find.byKey(const ValueKey('search-scopes')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('search-scope-everywhere')),
+        findsOneWidget,
+      );
+      // No VK chip without VK search.
+      expect(find.byKey(const ValueKey('search-scope-vk')), findsNothing);
+      expect(find.byKey(const ValueKey('phone-list-line')), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('phone-search')),
+        'Артист 3',
+      );
+      await settle(tester);
+      expect(find.byKey(const ValueKey('search-artists')), findsOneWidget);
+      expect(find.byKey(const ValueKey('own-header')), findsOneWidget);
+      final song = library.visible.single;
+      expect(find.byKey(ValueKey('song-${song.id}')), findsOneWidget);
+      // Scrolling to the song counts the headings and the artist above it.
+      expect(library.extentAbove!(), 40 + 64 + 40);
+      // Your library alone keeps both.
+      await tapKey(tester, 'search-scope-library');
+      expect(find.byKey(const ValueKey('search-artists')), findsOneWidget);
+      // An artist opens their page, with Back and not the search bar.
+      final artist = find.byWidgetPredicate(
+        (widget) =>
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith(
+              'search-artist-',
+            ),
+      );
+      expect(artist, findsOneWidget);
+      await tester.tap(artist);
+      await settle(tester);
+      expect(library.view.kind, ViewKind.artist);
+      expect(find.byKey(const ValueKey('phone-search')), findsNothing);
+      expect(find.byKey(const ValueKey('phone-back')), findsOneWidget);
+      await tapKey(tester, 'phone-back');
+      expect(find.byKey(const ValueKey('phone-search')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('Settings switches the layout both ways', (tester) async {
       await pumpScreen(tester);
       await tapKey(tester, 'phone-settings');
@@ -670,3 +891,12 @@ void main() {
 
 /// The gesture bar's height, in logical pixels.
 const _gestureBar = 16.0;
+
+/// LRCLIB with nothing new to say: the tests use the lines kept before.
+class _KeptOnly implements OutsideLyricsSource {
+  @override
+  String get id => 'lrclib';
+
+  @override
+  Future<LyricsCandidate?> find(SongNames song) async => null;
+}

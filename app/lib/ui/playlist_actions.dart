@@ -250,11 +250,16 @@ class PlaylistHeadingMenu extends StatelessWidget {
     required this.ref,
     required this.onGone,
     this.onKaraoke,
+    this.icon = Icons.more_horiz,
   });
 
   final VkPlaylists playlists;
   final AlbumRef ref;
   final VoidCallback onGone;
+
+  /// The button's icon: the new phone layout's app bar has the upright
+  /// overflow dots (plan 17 B8).
+  final IconData icon;
 
   /// "Karaoke videos..." of the playlist's songs (plan 11 F2); the menu
   /// shows for it alone when the playlist cannot be changed from here.
@@ -270,7 +275,7 @@ class PlaylistHeadingMenu extends StatelessWidget {
     return PopupMenuButton<String>(
       key: const ValueKey('playlist-menu'),
       tooltip: 'Playlist',
-      icon: const Icon(Icons.more_horiz),
+      icon: Icon(icon),
       itemBuilder: (context) => [
         if (onKaraoke != null)
           const PopupMenuItem(

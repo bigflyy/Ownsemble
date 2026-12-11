@@ -14,6 +14,18 @@ part of 'library_screen.dart';
 /// `chip-`, the label and the page a tap opens.
 typedef _TopTab = (String key, String label, LibraryView view);
 
+/// What the new layout's search shows (plan 17 B9, Design 2's chips):
+/// artists, your songs and VK's; artists and your songs; VK's alone.
+enum PhoneSearchScope { everywhere, library, vk }
+
+/// One item of the new layout's search results: its height and how it is
+/// built. Headings are shorter than song rows, so the list is told each
+/// item's height rather than one for all.
+typedef _SearchItem = ({double extent, Widget Function() build});
+
+/// How many artists the search shows above the songs.
+const phoneSearchArtists = 3;
+
 extension _MaterialPhoneScreen on _LibraryScreenState {
   List<_TopTab> get _topTabs => [
     ('forYou', 'For you', const LibraryView(ViewKind.forYou)),
@@ -56,7 +68,9 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
         final view = library.view;
         final tab = _phoneTab;
         _phoneLastTab = tab;
-        final searching = tab == PhoneTab.search;
+        // A place opened from the search's results has its own app bar
+        // with Back, as from any tab.
+        final searching = _phoneSearching(view);
         final settings = view.kind == ViewKind.settings;
         // A tab's own page: the app bar and the tabs. Settings, Search and
         // places opened from a tab have Back and their name instead.
@@ -95,8 +109,9 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
                       else if (page) ...[
                         _materialAppBar(scheme),
                         SizedBox(height: 48, child: _topTabRow(scheme, view)),
-                      ] else
-                        _placeAppBar(scheme, view),
+                      ],
+                      // Other places draw their app bar themselves, at
+                      // the top of _content, with their own buttons.
                       if (page) ?_syncNote(scheme),
                       if (page && _topTabOf(view) == 'history')
                         _historySwitch(view),
@@ -191,9 +206,315 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
     ),
   );
 
-  /// Back and the place's name: Settings, Lyrics, and places opened from a
-  /// tab (an album, a list, an artist).
-  Widget _placeAppBar(ColorScheme scheme, LibraryView view) {
+  /// Whether the search bar is on top: the Search tab's songs, not a place
+  /// opened from its results.
+  bool _phoneSearching(LibraryView view) =>
+      _phoneTab == PhoneTab.search && view.kind == ViewKind.songs;
+
+  /// Whether [view] has Back and its name in an app bar of its own:
+  /// Settings, Lyrics, and places opened from a tab or from Search.
+  bool _phonePlaceBarShown(LibraryView view) =>
+      !_phoneSearching(view) &&
+      (view.kind == ViewKind.settings || !_isPhoneTabPage(view));
+
+  /// Whether the new layout draws [view]'s heading itself (plan 17 B8):
+  /// the app bar of a place opened from a tab, and the line of the tab
+  /// pages that have heading buttons (Artists' sort, Playlists' New).
+  /// For you, Stacks, History and Stats keep theirs until B11-B14.
+  bool _phoneDrawsHeading(LibraryView view) {
+    if (_phoneStyle != PhoneStyle.material) return false;
+    if (view.kind == ViewKind.artists) return widget.artists != null;
+    if (view.kind == ViewKind.playlists) return widget.playlists != null;
+    return _phonePlaceBarShown(view);
+  }
+
+  /// The new layout's heading of [view]: the app bar with the place's
+  /// buttons (two at most as icons, the rest behind the overflow dots),
+  /// then a line with the count and the list's buttons, then the line
+  /// that says more about the place.
+  List<Widget> _phoneHeading(
+    LibraryView view, {
+    required SongFilters? filters,
+    required Widget? sourceChips,
+    required double listWidth,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final detail = switch (view.kind) {
+      // The bar's title and the page say it already.
+      ViewKind.settings ||
+      ViewKind.artist ||
+      ViewKind.yearReport ||
+      ViewKind.artists => null,
+      ViewKind.versions => _versionsDetail(),
+      ViewKind.lyrics => _lyricsDetail(),
+      ViewKind.lyricsChoices => _lyricsChoicesDetail(),
+      ViewKind.lyricsEdit => _edit == null ? null : lyricsEditDetail(_edit!),
+      _ => _albumDetail(view),
+    };
+    return [
+      if (_phonePlaceBarShown(view))
+        _placeAppBar(scheme, view, actions: _phoneBarActions(view)),
+      ?_phonePlaceLine(
+        view,
+        filters: filters,
+        sourceChips: sourceChips,
+        listWidth: listWidth,
+      ),
+      if (detail != null && detail.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            detail,
+            key: const ValueKey('phone-place-detail'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              height: 20 / 14,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+    ];
+  }
+
+  /// The line under a place's app bar: how many songs with Filter and
+  /// Shuffle on a song list (Play and Shuffle of a VK list, Add the other
+  /// N of an album), the artists' count and sort, Playlists' New. Null
+  /// where the place has none: Lyrics, Settings, an artist's page.
+  Widget? _phonePlaceLine(
+    LibraryView view, {
+    required SongFilters? filters,
+    required Widget? sourceChips,
+    required double listWidth,
+  }) {
+    final artists = widget.artists;
+    switch (view.kind) {
+      case ViewKind.artists when artists != null:
+        return _phoneListLine(
+          filters: null,
+          sourceChips: null,
+          listWidth: listWidth,
+          text: artistCountText(
+            artists.shown(library.searchText.text).length,
+            artists.shownIndex.length,
+          ),
+          trailing: [ArtistSortButtons(artists: artists, compact: true)],
+          shuffle: false,
+        );
+      case ViewKind.playlists when widget.playlists != null:
+        return _phoneListLine(
+          filters: null,
+          sourceChips: null,
+          listWidth: listWidth,
+          text: playlistsDetail(widget.playlists) ?? '',
+          trailing: [
+            NewPlaylistButton(
+              playlists: widget.playlists!,
+              onMade: library.openList,
+              source: library.sourceFilter,
+              compact: true,
+            ),
+          ],
+          shuffle: false,
+        );
+      case ViewKind.lyricsChoices:
+        final found = _lyricsFoundText();
+        return found == null
+            ? null
+            : _phoneListLine(
+                filters: null,
+                sourceChips: null,
+                listWidth: listWidth,
+                text: found,
+                shuffle: false,
+              );
+      case ViewKind.vkList:
+        return _phoneListLine(
+          filters: filters,
+          sourceChips: sourceChips,
+          listWidth: listWidth,
+          trailing: [?_listActions(view, compact: true, menu: false)],
+          shuffle: false,
+        );
+      case ViewKind.album:
+        return _phoneListLine(
+          filters: filters,
+          sourceChips: sourceChips,
+          listWidth: listWidth,
+          trailing: [?_albumAddAll(view, tight: true)],
+        );
+      case ViewKind.versions:
+        return _phoneListLine(
+          filters: filters,
+          sourceChips: sourceChips,
+          listWidth: listWidth,
+          shuffle: false,
+        );
+      case _ when !view.isPage:
+        return _phoneListLine(
+          filters: filters,
+          sourceChips: sourceChips,
+          listWidth: listWidth,
+        );
+      case _:
+        return null;
+    }
+  }
+
+  /// The place's buttons at the end of its app bar: icons, the rest of a
+  /// place's choices behind the overflow dots.
+  List<Widget> _phoneBarActions(LibraryView view) {
+    final lyrics = widget.lyrics;
+    final playlists = widget.playlists;
+    final ref = view.album;
+    switch (view.kind) {
+      case ViewKind.versions:
+        return [_versionsSearch()];
+      case ViewKind.lyricsChoices when lyrics != null:
+        return [_lyricsAskAgain(lyrics)];
+      case ViewKind.lyricsEdit when _edit != null:
+        return [
+          LyricsEditActions(
+            session: _edit!,
+            compact: true,
+            onTapping: _setTapping,
+            onCancel: () => unawaited(_cancelEditor()),
+            onSave: _saveEditor,
+          ),
+        ];
+      case ViewKind.lyrics when lyrics != null && lyrics.track != null:
+        return [_lyricsChooseButton(compact: true), _lyricsOverflow(lyrics)];
+      case ViewKind.album:
+        final onKaraoke = ref == null
+            ? null
+            : _karaokeOf(ref.title, library.visible);
+        return [
+          if (onKaraoke != null)
+            AlbumHeadingMenu(onKaraoke: onKaraoke, icon: Icons.more_vert),
+        ];
+      case ViewKind.vkList
+          when ref != null && playlists != null && isPlaylistRef(ref):
+        return [
+          PlaylistHeadingMenu(
+            playlists: playlists,
+            ref: ref,
+            onGone: library.goBack,
+            onKaraoke: _karaokeOf(ref.title, library.visible),
+            icon: Icons.more_vert,
+          ),
+        ];
+      case ViewKind.yearReport when library.filters != null:
+        final filters = library.filters!;
+        return [
+          YearArrows(
+            year: view.year!,
+            firstYear: switch (filters.firstPlayMs) {
+              final ms? => DateTime.fromMillisecondsSinceEpoch(ms).year,
+              null => null,
+            },
+            thisYear: filters.now.year,
+            onYear: library.showYearReport,
+            showYear: false,
+          ),
+        ];
+      case _:
+        return const [];
+    }
+  }
+
+  /// The Lyrics place's overflow menu: Edit (or the user's edit's own
+  /// choices), Timing for timed lyrics, and whole lines or each word for
+  /// lyrics with word times. The phone has no Fit, Hear or Karaoke.
+  Widget _lyricsOverflow(LyricsController lyrics) {
+    final state = lyrics.state;
+    final shown = state is LyricsShown;
+    final edit = lyrics.edit;
+    final edited = edit != null && shown && state.lyrics.source == editedSource;
+    final timed = shown && lyrics.timedOf(state.lyrics).timed;
+    final words = shown && lyrics.timedOf(state.lyrics).hasWordTimes;
+    final byWord = _settings.lyricsByWord;
+    return PopupMenuButton<void>(
+      key: const ValueKey('phone-overflow'),
+      tooltip: 'More',
+      icon: const Icon(Icons.more_vert),
+      itemBuilder: (context) => [
+        if (edited)
+          ..._lyricsEditedItems(lyrics, edit)
+        else
+          PopupMenuItem<void>(
+            key: const ValueKey('lyrics-edit'),
+            onTap: _openEditor,
+            child: Text(shown ? 'Edit' : 'Write the lyrics'),
+          ),
+        if (timed)
+          PopupMenuItem<void>(
+            key: const ValueKey('lyrics-timing'),
+            onTap: () => _showLyricsTiming(lyrics),
+            child: _menuText(
+              'Timing',
+              'When the lines come too early or too late',
+            ),
+          ),
+        if (words)
+          PopupMenuItem<void>(
+            key: const ValueKey('lyrics-follow'),
+            onTap: () => _settings.setLyricsByWord(!byWord),
+            child: Text(byWord ? 'Light whole lines' : 'Light each word'),
+          ),
+      ],
+    );
+  }
+
+  /// A sheet with the Lyrics place's timing control: earlier, later and
+  /// back to the source's timing, while the lines keep following.
+  void _showLyricsTiming(LyricsController lyrics) => unawaited(
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheet) => ListenableBuilder(
+        listenable: lyrics,
+        builder: (sheet, _) => Padding(
+          key: const ValueKey('lyrics-timing-sheet'),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Timing',
+                style: TextStyle(
+                  fontSize: 22,
+                  height: 28 / 22,
+                  color: Theme.of(sheet).colorScheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Move the lines when they come too early or too late',
+                style: TextStyle(
+                  fontSize: 14,
+                  color: Theme.of(sheet).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Center(child: LyricsTimingControl(lyrics: lyrics)),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// Back, the place's name and its [actions]: Settings, Lyrics, and
+  /// places opened from a tab (an album, a list, an artist). An artist's
+  /// page names the artist in large type under it, so its bar has Back
+  /// alone.
+  Widget _placeAppBar(
+    ColorScheme scheme,
+    LibraryView view, {
+    List<Widget> actions = const [],
+  }) {
     final toPlayer = view.kind == ViewKind.lyrics && _lyricsFromPlayer;
     return SizedBox(
       height: 64,
@@ -218,6 +539,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
                 child: Text(
                   view.kind == ViewKind.settings
                       ? 'Settings'
+                      : view.kind == ViewKind.artist
+                      ? ''
                       : _viewTitle(view),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -231,6 +554,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
               ),
             ),
           ),
+          ...actions,
+          if (actions.isNotEmpty) const SizedBox(width: 4),
         ],
       ),
     );
@@ -319,6 +644,263 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
       ),
     );
   }
+
+  /// The search's chips under its bar: Everywhere, Your library, VK.
+  Widget _searchScopeChips() {
+    final scope = _phoneSearchScope.value;
+    return SizedBox(
+      key: const ValueKey('search-scopes'),
+      height: 48,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        children: [
+          for (final (value, label) in [
+            (PhoneSearchScope.everywhere, 'Everywhere'),
+            (PhoneSearchScope.library, 'Your library'),
+            if (widget.catalog != null) (PhoneSearchScope.vk, 'VK'),
+          ])
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FilterChip(
+                key: ValueKey('search-scope-${value.name}'),
+                label: Text(label),
+                selected: scope == value,
+                onSelected: (_) => _phoneSearchScope.value = value,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// The new layout's search results (Design 2): the artists whose name
+  /// matches, then your songs, then VK's with their +, each part under a
+  /// small heading, as the chips choose. [songRow] builds your song at a
+  /// row of the list, as the song list does.
+  Widget _phoneSearchResults({
+    required CatalogSearch? part,
+    required Widget Function(int index) songRow,
+    required bool playing,
+    required Track? current,
+    required bool showAlbum,
+    required PlayColumns playColumns,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = OwnColors.of(context);
+    final scope = _phoneSearchScope.value;
+    final query = library.searchText.text.trim();
+    final artists = widget.artists;
+    final artistHits = scope == PhoneSearchScope.vk || artists == null
+        ? const <Artist>[]
+        : artists.shown(query).take(phoneSearchArtists).toList();
+    final own = scope == PhoneSearchScope.vk ? 0 : library.visible.length;
+    final vk = scope == PhoneSearchScope.library ? null : part;
+    final rowExtent = library.rowExtent;
+    const headingExtent = 40.0;
+    final items = <_SearchItem>[];
+    void heading(String text, {Key? key, String? count, Widget? trailing}) =>
+        items.add((
+          extent: headingExtent,
+          build: () => Padding(
+            key: key,
+            padding: const EdgeInsets.only(left: 16, right: 4, top: 8),
+            child: Row(
+              children: [
+                Text(
+                  text,
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 20 / 14,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.primary,
+                  ),
+                ),
+                if (count != null && count.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    count,
+                    key: key == const ValueKey('catalog-header')
+                        ? const ValueKey('catalog-count')
+                        : null,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                const Spacer(),
+                ?trailing,
+              ],
+            ),
+          ),
+        ));
+    void note(String text, {Key? key}) => items.add((
+      extent: 48,
+      build: () => Padding(
+        key: key,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            text,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ),
+    ));
+
+    if (artistHits.isNotEmpty) {
+      heading('Artists', key: const ValueKey('search-artists'));
+      for (final artist in artistHits) {
+        items.add((
+          extent: rowExtent,
+          build: () => _searchArtistRow(artist, artists!, scheme),
+        ));
+      }
+    }
+    // Your songs' heading only when another part is on the screen.
+    if (own > 0 && (artistHits.isNotEmpty || vk != null)) {
+      heading(
+        'In your library',
+        key: const ValueKey('own-header'),
+        count: songCountText(own),
+      );
+    }
+    final ownStart = items.length;
+    final aboveOwn = items.fold(0.0, (sum, item) => sum + item.extent);
+    for (var i = 0; i < own; i++) {
+      items.add((extent: rowExtent, build: () => songRow(i)));
+    }
+    if (scope != PhoneSearchScope.vk && own == 0 && vk != null) {
+      note(
+        'None of your songs match "$query"',
+        key: const ValueKey('catalog-no-own'),
+      );
+    }
+    if (vk != null) {
+      final total = vk.total;
+      heading(
+        'On VK',
+        key: const ValueKey('catalog-header'),
+        count: vk.searching
+            ? 'searching...'
+            : total == null
+            ? null
+            : total == 1
+            ? '1 found'
+            : '$total found',
+        trailing: vk.accounts.length > 1
+            ? CatalogTargetButton(catalog: vk)
+            : null,
+      );
+      for (var i = 0; i < vk.songs.length; i++) {
+        items.add((
+          extent: rowExtent,
+          build: () => _foundRow(
+            vk,
+            i,
+            showAlbum: showAlbum,
+            playColumns: playColumns,
+            isCurrent: _isPlaying(vk.songs[i].track, current),
+            playing: playing,
+          ),
+        ));
+      }
+      if (catalogStatusRow(context, vk) case final status?) {
+        items.add((extent: rowExtent, build: () => status));
+      }
+    } else if (scope == PhoneSearchScope.vk) {
+      note(
+        widget.catalog == null
+            ? 'Log in to VK to search it.'
+            : 'VK is asked when you stop typing.',
+        key: const ValueKey('search-vk-none'),
+      );
+    }
+    library.extentAbove = ownStart == items.length && own == 0
+        ? null
+        : () => aboveOwn;
+    if (items.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(48),
+        child: Text(
+          'Nothing matches "$query"',
+          key: const ValueKey('search-nothing'),
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 15, color: colors.dim),
+        ),
+      );
+    }
+    return Scrollbar(
+      controller: library.scroll,
+      child: ListView.builder(
+        key: const ValueKey('phone-search-results'),
+        controller: library.scroll,
+        padding: _listPadding,
+        itemExtentBuilder: (index, _) =>
+            index < items.length ? items[index].extent : null,
+        itemCount: items.length,
+        itemBuilder: (context, index) => items[index].build(),
+      ),
+    );
+  }
+
+  /// An artist in the search: the round photo, the name and how many of
+  /// their songs the library has; a tap opens their page.
+  Widget _searchArtistRow(
+    Artist artist,
+    LibraryArtists artists,
+    ColorScheme scheme,
+  ) => InkWell(
+    key: ValueKey('search-artist-${artist.key}'),
+    onTap: () {
+      library.jump.clear();
+      library.openArtist(artist.key);
+    },
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          ArtistPhoto(
+            name: artist.name,
+            size: 48,
+            photo: artists.photoOf(artist),
+            tint: artist.tint,
+            nameOnly: artist.nameOnly,
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  artist.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 16, color: scheme.onSurface),
+                ),
+                Text(
+                  'Artist · ${songCountText(artist.songs.length)} in your '
+                  'library',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+        ],
+      ),
+    ),
+  );
 
   /// History's two pages, Played and Stats, under the tabs.
   Widget _historySwitch(LibraryView view) => Padding(
