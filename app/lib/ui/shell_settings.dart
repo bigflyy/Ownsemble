@@ -43,10 +43,11 @@ class ShellSettings extends ChangeNotifier {
     _hearOnGpu = read(_hearDeviceKey) != 'cpu';
     _lyricsByWord = read(_lyricsFollowKey) != 'lines';
     _closeToTray = read(_closeKey) == 'tray';
-    // Classic until every place of the new layout is built (plan 17 C1).
+    // New by default since plan 17 C1; Classic stays a choice until the
+    // user confirms the new one.
     _phoneStyle =
         PhoneStyle.values.asNameMap()[read(_phoneLayoutKey)] ??
-        PhoneStyle.classic;
+        PhoneStyle.material;
     final threads = int.tryParse(read(sttThreadsSetting) ?? '');
     _hearThreads = threads == null || threads < 1 ? autoHearThreads : threads;
   }

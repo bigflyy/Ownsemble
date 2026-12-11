@@ -48,10 +48,15 @@ void main() {
       cores: 8,
     );
 
-    test('is Classic when nothing or something unknown is stored', () {
-      expect(settingsWith({}, {}).phoneStyle, PhoneStyle.classic);
+    test('is New when nothing or something unknown is stored (C1); a '
+        'stored Classic stays', () {
+      expect(settingsWith({}, {}).phoneStyle, PhoneStyle.material);
       expect(
         settingsWith({'ui.phone_layout': 'tiles'}, {}).phoneStyle,
+        PhoneStyle.material,
+      );
+      expect(
+        settingsWith({'ui.phone_layout': 'classic'}, {}).phoneStyle,
         PhoneStyle.classic,
       );
     });
