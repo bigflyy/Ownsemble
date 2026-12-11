@@ -10,6 +10,131 @@ import 'shell_settings.dart';
 import 'song_filters.dart';
 import 'theme.dart';
 
+/// The period line of the phone's new layout (plan 17 B12, Design 2): the
+/// period's name in the middle as a button that opens the choice of Week /
+/// Month / Year / All time / Custom in a sheet, Earlier and Later arrows at
+/// the ends. The keys are [PeriodControls]' own.
+class PhonePeriodLine extends StatelessWidget {
+  const PhonePeriodLine({
+    super.key,
+    required this.filters,
+    required this.settings,
+  });
+
+  final SongFilters filters;
+  final ShellSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final period = filters.period;
+    final arrows = period.kind != PeriodKind.all;
+    // An empty 48 dp place where an arrow is not, so the name stays
+    // in the middle.
+    const none = SizedBox(width: 48);
+    return Padding(
+      key: const ValueKey('phone-period-line'),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        children: [
+          if (arrows)
+            IconButton(
+              key: const ValueKey('period-back'),
+              tooltip: 'Earlier',
+              onPressed: () => filters.stepPeriod(-1),
+              icon: const Icon(Icons.chevron_left),
+            )
+          else
+            none,
+          Expanded(
+            child: Center(
+              child: Builder(
+                builder: (anchor) => TextButton(
+                  key: const ValueKey('period-menu'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: scheme.onSurface,
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: () => _pick(anchor),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          period.label(filters.now),
+                          key: const ValueKey('period-label'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            height: 24 / 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const Icon(Icons.arrow_drop_down),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (arrows)
+            IconButton(
+              key: const ValueKey('period-next'),
+              tooltip: 'Later',
+              onPressed: period.canStepForward(filters.now)
+                  ? () => filters.stepPeriod(1)
+                  : null,
+              icon: const Icon(Icons.chevron_right),
+            )
+          else
+            none,
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pick(BuildContext anchor) async {
+    final period = filters.period;
+    final kind = await showModalBottomSheet<PeriodKind>(
+      context: anchor,
+      useSafeArea: true,
+      builder: (sheet) {
+        final scheme = Theme.of(sheet).colorScheme;
+        return ListView(
+          key: const ValueKey('period-sheet'),
+          shrinkWrap: true,
+          padding: const EdgeInsets.only(bottom: 8),
+          children: [
+            for (final (kind, label) in PeriodControls._choices)
+              ListTile(
+                key: ValueKey('period-${kind.name}'),
+                minTileHeight: 56,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                title: Text(
+                  label,
+                  style: TextStyle(fontSize: 16, color: scheme.onSurface),
+                ),
+                trailing: period.kind == kind
+                    ? Icon(Icons.check, color: scheme.primary)
+                    : null,
+                selected: period.kind == kind,
+                onTap: () => Navigator.of(sheet).pop(kind),
+              ),
+          ],
+        );
+      },
+    );
+    if (kind == null || !anchor.mounted) return;
+    await PeriodControls(
+      filters: filters,
+      settings: settings,
+      narrow: true,
+    )._choose(anchor, kind);
+  }
+}
+
 /// The period above the Songs list (plan 04, B3 option 2): back and forward
 /// arrows around the period's dates, and Week / Month / Year / All time /
 /// Custom (one menu button in a narrow window). Custom opens the month tile

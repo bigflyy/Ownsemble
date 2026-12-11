@@ -86,7 +86,8 @@ class Sidebar extends StatelessWidget {
       selected:
           (view == target ||
               // A year report is opened from Stats.
-              (view.kind == ViewKind.yearReport &&
+              ((view.kind == ViewKind.yearReport ||
+                      view.kind == ViewKind.statsTop) &&
                   target.kind == ViewKind.stats) ||
               // An artist's page and songs are opened from Artists.
               ((view.kind == ViewKind.artist ||

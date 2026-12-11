@@ -63,6 +63,10 @@ enum ViewKind {
 
   /// One year's report, opened from Stats (plan 04, D2).
   yearReport,
+
+  /// Stats' full top lists (Songs, Artists, Albums, Calendar) on the
+  /// phone's new layout, opened by "See all" (plan 17 B12).
+  statsTop,
   album,
 
   /// The uploads of one song on VK, to listen to and choose from (plan 03).
@@ -148,6 +152,7 @@ class LibraryView {
       kind == ViewKind.playlists ||
       kind == ViewKind.stats ||
       kind == ViewKind.yearReport ||
+      kind == ViewKind.statsTop ||
       kind == ViewKind.forYou ||
       kind == ViewKind.settings ||
       kind == ViewKind.stacks ||
@@ -174,6 +179,7 @@ class LibraryView {
       listsOutside ||
       showsLyrics ||
       kind == ViewKind.yearReport ||
+      kind == ViewKind.statsTop ||
       kind == ViewKind.artist ||
       kind == ViewKind.artistSongs;
 
@@ -308,7 +314,9 @@ class LibraryController extends ChangeNotifier {
     }
     // A year report opens from Stats, and Back has nothing to return to
     // in a new run: Stats opens instead.
-    if (kind == ViewKind.yearReport) return const LibraryView(ViewKind.stats);
+    if (kind == ViewKind.yearReport || kind == ViewKind.statsTop) {
+      return const LibraryView(ViewKind.stats);
+    }
     // An artist's page comes back by the artist's key, which has colons of
     // its own ("vk:123"). Their song list comes back as the page: its
     // songs need the artist index, built after the first frame (R12).
@@ -821,6 +829,14 @@ class LibraryController extends ChangeNotifier {
     if (view == _view) return;
     _places.leave(_here);
     _showList(view, '', null);
+  }
+
+  /// Opens Stats' full top lists as a new place (the phone's "See all";
+  /// Back returns to Stats).
+  void openStatsTop() {
+    if (_view.kind == ViewKind.statsTop) return;
+    _places.leave(_here);
+    _showList(const LibraryView(ViewKind.statsTop), '', null);
   }
 
   /// Opens the Lyrics place (Back returns), or closes it when it is open:
@@ -1589,6 +1605,7 @@ class LibraryController extends ChangeNotifier {
           ViewKind.playlists ||
           ViewKind.stats ||
           ViewKind.yearReport ||
+          ViewKind.statsTop ||
           ViewKind.forYou ||
           ViewKind.lyrics ||
           ViewKind.lyricsChoices ||

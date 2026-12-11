@@ -529,6 +529,23 @@ void main() {
     );
   });
 
+  testWidgets('stats top lists', (tester) async {
+    if (!_material) return;
+    await shoot(
+      tester,
+      name: 'stats-top-dark',
+      open: (tester, library) async {
+        await tapTab(tester, 'history');
+        await view(library, ViewKind.stats);
+        await tester.pump(const Duration(milliseconds: 300));
+        library.openStatsTop();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(const ValueKey('stats-tab-artists')));
+        await tester.pump(const Duration(milliseconds: 300));
+      },
+    );
+  });
+
   testWidgets('settings', (tester) async {
     await shoot(
       tester,

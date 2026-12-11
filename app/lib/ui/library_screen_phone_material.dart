@@ -277,8 +277,11 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
     if (_phoneStyle != PhoneStyle.material) return false;
     if (view.kind == ViewKind.artists) return widget.artists != null;
     if (view.kind == ViewKind.playlists) return widget.playlists != null;
-    // History's plays need no heading under its Played / Stats switch.
-    if (view.kind == ViewKind.history) return true;
+    // History's plays need no heading under its Played / Stats switch;
+    // Stats has its period line there (B12).
+    if (view.kind == ViewKind.history || view.kind == ViewKind.stats) {
+      return true;
+    }
     return _phonePlaceBarShown(view);
   }
 
@@ -299,6 +302,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
       ViewKind.artist ||
       ViewKind.yearReport ||
       ViewKind.history ||
+      ViewKind.stats ||
+      ViewKind.statsTop ||
       ViewKind.artists => null,
       ViewKind.versions => _versionsDetail(),
       ViewKind.lyrics => _lyricsDetail(),
@@ -375,6 +380,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
         );
       case ViewKind.history:
         return null;
+      case ViewKind.stats || ViewKind.statsTop when library.filters != null:
+        return PhonePeriodLine(filters: library.filters!, settings: _settings);
       case ViewKind.lyricsChoices:
         final found = _lyricsFoundText();
         return found == null
@@ -461,6 +468,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
             icon: Icons.more_vert,
           ),
         ];
+      case ViewKind.statsTop when library.filters != null:
+        return [PhoneStatsSortButton(filters: library.filters!)];
       case ViewKind.yearReport when library.filters != null:
         final filters = library.filters!;
         return [
@@ -1078,6 +1087,38 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
       ),
     ),
   );
+
+  /// Stats in the new layout (B12): the page of cards on the History
+  /// tab, or its full top lists opened by "See all".
+  Widget _phoneStats(LibraryView view, SongFilters filters) {
+    void play(List<Track> list, int index) =>
+        widget.playback.playFrom(list, index);
+    if (view.kind == ViewKind.statsTop) {
+      return PhoneStatsTop(
+        filters: filters,
+        songs: library.all,
+        onPlay: play,
+        onOpenArtist: _openArtistRow,
+        onOpenAlbum: library.openAlbum,
+        artistsOf: _songArtists,
+        devices: _statsDevices(),
+        tab: _statsTopTab,
+        onTab: (tab) => _statsTopTab = tab,
+      );
+    }
+    return PhoneStatsPage(
+      filters: filters,
+      songs: library.all,
+      onPlay: play,
+      onSeeAll: () {
+        _statsTopTab = 0;
+        library.openStatsTop();
+      },
+      onOpenYear: library.openYearReport,
+      artistsOf: _songArtists,
+      devices: _statsDevices(),
+    );
+  }
 
   /// History's two pages, Played and Stats, under the tabs.
   Widget _historySwitch(LibraryView view) => Padding(

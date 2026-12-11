@@ -38,6 +38,7 @@ extension _PhoneScreen on _LibraryScreenState {
     ViewKind.forYou => PhoneTab.forYou,
     ViewKind.history ||
     ViewKind.stats ||
+    ViewKind.statsTop ||
     ViewKind.yearReport => PhoneTab.history,
     ViewKind.songs =>
       library.searchText.text.isNotEmpty || _phoneSearchOpen.value

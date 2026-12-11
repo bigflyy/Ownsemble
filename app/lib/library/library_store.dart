@@ -2265,6 +2265,28 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   };
 
   @override
+  int daysListened(DayRange? range, {String? device}) =>
+      _db
+              .select(
+                '''
+      SELECT count(DISTINCT
+               date(played_at_ms / 1000, 'unixepoch', 'localtime'))
+      FROM history INDEXED BY history_by_time
+      WHERE (listened_ms > 0 OR listened_ms IS NULL)
+        ${range == null ? '' : 'AND played_at_ms >= ? AND played_at_ms < ?'}
+        ${_deviceSql(device, table: '')}
+      ''',
+                [
+                  if (range != null) ...[range.startMs, range.endMs],
+                  ..._deviceArgs(device),
+                ],
+              )
+              .first
+              .values
+              .first
+          as int;
+
+  @override
   int? firstPlayMs() =>
       _db.select('SELECT min(played_at_ms) FROM history').first.values.first
           as int?;

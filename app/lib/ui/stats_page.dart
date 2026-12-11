@@ -66,12 +66,10 @@ class StatsPage extends StatefulWidget {
   State<StatsPage> createState() => _StatsPageState();
 }
 
-class _StatsPageState extends State<StatsPage> {
-  RankBy _tab = RankBy.songs;
-
-  /// Whether the Calendar tab is shown instead of a top list (plan 04, D2).
-  bool _calendar = false;
-
+/// What a Stats page reads once and keeps between builds: the songs by
+/// id and the year banner's plays. Shared by the PC's page and the phone's
+/// (plan 17 B12).
+class StatsKeep {
   /// Songs by id, made again only when the library's list is another one.
   Map<int, Track> _byId = const {};
   List<Track>? _byIdOf;
@@ -79,11 +77,26 @@ class _StatsPageState extends State<StatsPage> {
   /// The banner's year and its plays, read again when plays change.
   ({int year, int version, ListeningStats stats})? _yearKept;
 
-  /// Plays of [year] for the banner: the page's own when the period is
-  /// that year, else read once per year and plays version.
-  ListeningStats _yearStats(int year, ListeningStats page, DayRange? range) {
+  Map<int, Track> byIdOf(List<Track> songs) {
+    if (!identical(_byIdOf, songs)) {
+      _byId = {for (final track in songs) track.id: track};
+      _byIdOf = songs;
+    }
+    return _byId;
+  }
+
+  /// Plays of [year] for the banner: the page's own ([page]) when the
+  /// period is that year, else read once per year and plays version.
+  ListeningStats yearStats(
+    int year,
+    ListeningStats page,
+    DayRange? range, {
+    required SongFilters filters,
+    required Map<int, Track> byId,
+    required SongArtists? artistsOf,
+  }) {
     if (range == DayRange.year(year)) return page;
-    final filters = widget.filters, version = filters.playsVersion;
+    final version = filters.playsVersion;
     final kept = _yearKept;
     if (kept != null && kept.year == year && kept.version == version) {
       return kept.stats;
@@ -91,22 +104,41 @@ class _StatsPageState extends State<StatsPage> {
     final stats = ListeningStats(
       byId,
       filters.songPlaysIn(DayRange.year(year)),
-      artistsOf: widget.artistsOf,
+      artistsOf: artistsOf,
     );
     _yearKept = (year: year, version: version, stats: stats);
     return stats;
   }
+}
+
+/// The year banner's title: "Your 2026 so far" for this year, else "Your
+/// 2025 in review".
+String yearBannerTitle(int year, DateTime now) =>
+    year == now.year ? 'Your $year so far' : 'Your $year in review';
+
+class _StatsPageState extends State<StatsPage> {
+  RankBy _tab = RankBy.songs;
+
+  /// Whether the Calendar tab is shown instead of a top list (plan 04, D2).
+  bool _calendar = false;
+
+  final _keep = StatsKeep();
+
+  /// Plays of [year] for the banner (see [StatsKeep.yearStats]).
+  ListeningStats _yearStats(int year, ListeningStats page, DayRange? range) =>
+      _keep.yearStats(
+        year,
+        page,
+        range,
+        filters: widget.filters,
+        byId: byId,
+        artistsOf: widget.artistsOf,
+      );
 
   /// Below this width the tiles go two by two and the bars are left out.
   static const _narrowWidth = 760.0;
 
-  Map<int, Track> get byId {
-    if (!identical(_byIdOf, widget.songs)) {
-      _byId = {for (final track in widget.songs) track.id: track};
-      _byIdOf = widget.songs;
-    }
-    return _byId;
-  }
+  Map<int, Track> get byId => _keep.byIdOf(widget.songs);
 
   @override
   Widget build(BuildContext context) {
@@ -176,9 +208,7 @@ class _StatsPageState extends State<StatsPage> {
         ? null
         : _YearBanner(
             key: const ValueKey('stats-year-banner'),
-            title: year == now.year
-                ? 'Your $year so far'
-                : 'Your $year in review',
+            title: yearBannerTitle(year, now),
             line: [
               '${listenedText(yearStats.totals.listenedMs)} listened',
               if (yearStats.top(RankBy.songs, limit: 1).firstOrNull

@@ -257,6 +257,12 @@ DayRange? comparedRange(PlayPeriod period, DateTime now) {
   return DayRange(before.first, end.isAfter(before.last) ? before.last : end);
 }
 
+/// "Counting since 12 Nov 2026": when the first play ([firstPlayMs]) was
+/// recorded; null when nothing was played yet.
+String? countingSinceText(int? firstPlayMs) => firstPlayMs == null
+    ? null
+    : 'Counting since ${PlayPeriod.rangeLabel(DayRange.day(DateTime.fromMillisecondsSinceEpoch(firstPlayMs)))}';
+
 /// What a tile says under its number: the change against [before] (the
 /// same number over [compared]), or when counting began. [up] is true for
 /// more, false for less, null when no direction applies. Null when there
@@ -270,9 +276,7 @@ DayRange? comparedRange(PlayPeriod period, DateTime now) {
   DayRange? compared, {
   required int? firstPlayMs,
 }) {
-  final since = firstPlayMs == null
-      ? null
-      : 'Counting since ${PlayPeriod.rangeLabel(DayRange.day(DateTime.fromMillisecondsSinceEpoch(firstPlayMs)))}';
+  final since = countingSinceText(firstPlayMs);
   if (compared == null || before == null) {
     return since == null ? null : (text: since, up: null);
   }

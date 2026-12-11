@@ -57,6 +57,46 @@ String statsDeviceName(String? id, StatsDevices devices) {
       : name;
 }
 
+/// One device's part of a period's listening: its plays and time heard
+/// and its share (0 to 1) of all devices'.
+typedef DeviceShare = ({String id, DeviceListening heard, double share});
+
+/// Each device's share of the time heard in [split], biggest first, only
+/// devices with some; this device's plays from before sync join its own.
+/// [byTime] is false when no time was recorded in these days (plays from
+/// before schema 9 have none): the shares are then of plays, so the bar
+/// never says nothing while the totals count plays.
+({bool byTime, List<DeviceShare> rows}) deviceShares(
+  StatsDevices devices,
+  Map<String?, DeviceListening> split,
+) {
+  final byDevice = <String, DeviceListening>{};
+  for (final MapEntry(:key, :value) in split.entries) {
+    final id = key ?? devices.self ?? '';
+    final had = byDevice[id];
+    byDevice[id] = had == null
+        ? value
+        : (
+            plays: had.plays + value.plays,
+            listenedMs: had.listenedMs + value.listenedMs,
+          );
+  }
+  final heardMs = byDevice.values.fold<int>(0, (n, d) => n + d.listenedMs);
+  final byTime = heardMs > 0;
+  int measure(DeviceListening d) => byTime ? d.listenedMs : d.plays;
+  final total = byDevice.values.fold<int>(0, (n, d) => n + measure(d));
+  final rows = [
+    for (final MapEntry(key: id, value: heard) in byDevice.entries)
+      if (measure(heard) > 0)
+        (id: id, heard: heard, share: measure(heard) / total),
+  ]..sort((a, b) => b.share.compareTo(a.share));
+  return (byTime: byTime, rows: rows);
+}
+
+/// The icon of device [id] (null: this one).
+IconData statsDeviceIcon(String? id, StatsDevices devices) =>
+    _iconOf(id, devices);
+
 IconData _iconOf(String? id, StatsDevices devices) =>
     id == null || id == devices.self
     ? (devices.phone ? Icons.smartphone : Icons.computer)
@@ -194,27 +234,7 @@ class WhereYouListen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = OwnColors.of(context);
-    // This device's plays from before sync join its own.
-    final byDevice = <String, DeviceListening>{};
-    for (final MapEntry(:key, :value) in split.entries) {
-      final id = key ?? devices.self ?? '';
-      final had = byDevice[id];
-      byDevice[id] = had == null
-          ? value
-          : (
-              plays: had.plays + value.plays,
-              listenedMs: had.listenedMs + value.listenedMs,
-            );
-    }
-    // Shares of time heard; of plays when no time was recorded in these
-    // days (plays from before schema 9 have none), so the bar never says
-    // nothing while the tiles count plays.
-    final heardMs = byDevice.values.fold<int>(0, (n, d) => n + d.listenedMs);
-    final byTime = heardMs > 0;
-    int measure(DeviceListening d) => byTime ? d.listenedMs : d.plays;
-    final total = byDevice.values.fold<int>(0, (n, d) => n + measure(d));
-    final rows = byDevice.entries.where((e) => measure(e.value) > 0).toList()
-      ..sort((a, b) => measure(b.value).compareTo(measure(a.value)));
+    final (:byTime, :rows) = deviceShares(devices, split);
     final chosen = filters.statsDevice;
     final thisName = devices.phone ? 'this phone' : 'this PC';
     return Container(
@@ -244,18 +264,18 @@ class WhereYouListen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          if (total == 0)
+          if (rows.isEmpty)
             Text(
               'Nothing played on any device in these days.',
               style: TextStyle(fontSize: 13, color: colors.dim),
             )
           else
-            for (final MapEntry(key: id, value: heard) in rows)
+            for (final (:id, :heard, :share) in rows)
               _ShareRow(
                 key: ValueKey('stats-where-$id'),
                 icon: _iconOf(id, devices),
                 name: statsDeviceName(id, devices),
-                share: measure(heard) / total,
+                share: share,
                 time: listenedText(heard.listenedMs),
                 plays: heard.plays == 1 ? '1 play' : '${heard.plays} plays',
                 on: chosen == id,

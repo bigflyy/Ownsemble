@@ -218,6 +218,22 @@ class SongFilters extends ChangeNotifier {
 
   ({(DayRange?, String, int) key, Map<int, SongPlays> plays})? _statsKept;
 
+  /// How many days of the page's period had something heard on
+  /// [statsDevice] (see [PlayStatsSource.daysListened]): "days you
+  /// listened" on the phone's Stats (plan 17 B12).
+  int get statsDaysListened {
+    final key = (_loadedRange, _statsDevice, _playsVersion);
+    if (_daysKept?.key != key) {
+      _daysKept = (
+        key: key,
+        days: _source.daysListened(_loadedRange, device: _statsDevice),
+      );
+    }
+    return _daysKept!.days;
+  }
+
+  ({(DayRange?, String?, int) key, int days})? _daysKept;
+
   /// Counted plays and time heard on each device in the page's period, for
   /// "Where you listen" (see [PlayStatsSource.listeningByDevice]).
   Map<String?, DeviceListening> get devicesInPeriod {

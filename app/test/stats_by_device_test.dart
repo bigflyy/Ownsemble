@@ -97,6 +97,12 @@ void main() {
     final grid = store.heardByWeekHour(range, device: phoneId);
     expect(grid.fold(0, (a, b) => a + b), 180000);
     expect(store.heardByDay(range, device: pcId), [200000]);
+    expect(store.daysListened(range, device: phoneId), 1);
+    expect(
+      store.daysListened(DayRange.day(DateTime(2026, 12, 11)), device: phoneId),
+      0,
+    );
+    expect(store.daysListened(null), 1);
   });
 
   test('the split names each device, this one with its plays from before', () {

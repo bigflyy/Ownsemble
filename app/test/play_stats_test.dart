@@ -266,6 +266,28 @@ void main() {
     });
   });
 
+  group('daysListened', () {
+    test('counts local days with time heard, old plays too', () {
+      final ids = store.upsertAll(vk, [song('1_1'), song('1_2')]);
+      expect(store.daysListened(null), 0);
+      // Two plays on one day are one day; late evening and just after
+      // midnight are two.
+      play(ids[0], at(2025, 3, 1, 9), heardSec: 30);
+      play(ids[1], at(2025, 3, 1, 21), heardSec: 200);
+      play(ids[0], at(2025, 3, 1, 23, 59), heardSec: 5);
+      play(ids[0], at(2025, 3, 2, 0, 1), heardSec: 5);
+      // Started but never heard: not a day listened.
+      play(ids[1], at(2025, 3, 5), heardSec: 0);
+      // Before heard time was kept: counts.
+      store.addPlay(ids[0], atMs: at(2025, 2, 10));
+      play(ids[0], at(2025, 4, 1), heardSec: 60);
+      expect(store.daysListened(DayRange.month(2025, 3)), 2);
+      expect(store.daysListened(DayRange.month(2025, 2)), 1);
+      expect(store.daysListened(DayRange.day(DateTime(2025, 3, 5))), 0);
+      expect(store.daysListened(null), 4);
+    });
+  });
+
   group('speed', () {
     test('10,000 songs with three years of plays stay fast', () {
       final ids = store.upsertAll(vk, [
@@ -312,6 +334,9 @@ void main() {
       final gridYear = _timeMs(() => store.heardByWeekHour(calendarYear));
       final gridAll = _timeMs(() => store.heardByWeekHour(null));
       final oneDay = _timeMs(() => store.playsIn(DayRange.day(lastDay)));
+      // Days you listened on the phone's Stats (plan 17 B12).
+      final daysMonth = _timeMs(() => store.daysListened(month));
+      final daysAll = _timeMs(() => store.daysListened(null));
       final yearPlays = _timeMs(() => store.playsIn(calendarYear));
       // ignore: avoid_print
       print(
@@ -319,7 +344,9 @@ void main() {
         'year ${gridYear.toStringAsFixed(1)} ms, all '
         '${gridAll.toStringAsFixed(1)} ms; playsIn a day '
         '${oneDay.toStringAsFixed(1)} ms, a year '
-        '${yearPlays.toStringAsFixed(1)} ms',
+        '${yearPlays.toStringAsFixed(1)} ms; daysListened month '
+        '${daysMonth.toStringAsFixed(1)} ms, all '
+        '${daysAll.toStringAsFixed(1)} ms',
       );
       // The year report: its reads and its one pass over the year's plays.
       final songs = {for (final t in store.loadAll()) t.id: t};
@@ -379,6 +406,8 @@ void main() {
       expect(gridYear, lessThan(150));
       expect(gridAll, lessThan(400));
       expect(oneDay, lessThan(10));
+      expect(daysMonth, lessThan(20));
+      expect(daysAll, lessThan(400));
       expect(yearPlays, lessThan(150));
       expect(store.songPlays(range: month), isNotEmpty);
       expect(all, lessThan(150));

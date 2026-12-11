@@ -23,6 +23,11 @@ abstract interface class PlayStatsSource {
   /// nothing was played yet.
   int? firstPlayMs();
 
+  /// How many local days in [range] (null: all time) have a play that was
+  /// heard: some time heard, or a play from before heard time was kept
+  /// (schema 9). "Days you listened" on the phone's Stats (plan 17 B12).
+  int daysListened(DayRange? range, {String? device});
+
   /// Every play in [range] (null: all time), oldest first.
   List<PlayMoment> playsIn(DayRange? range, {String? device});
 

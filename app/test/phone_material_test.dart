@@ -10,6 +10,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/library/library_store.dart';
+import 'package:ownsemble/library/listening_stats.dart';
+import 'package:ownsemble/library/play_period.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/lyrics/lyrics.dart';
 import 'package:ownsemble/lyrics/lyrics_controller.dart';
@@ -912,6 +914,136 @@ void main() {
       // Yesterday's heading and row sit below today's heading and row.
       expect(library.rowOffset!(0), 40);
       expect(library.rowOffset!(1), 40 + 64 + 40);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('B12: Stats is tonal cards: the time heard, plays, songs, '
+        'artists and days; See all opens the full lists, Back returns', (
+      tester,
+    ) async {
+      final now = DateTime(2026, 12, 10, 14);
+      final songs = library.visible;
+      void listen(Track track, DateTime at, int heardMs) {
+        final play = store.beginPlay(
+          track.id,
+          start: PlayStart.chosen,
+          shuffle: false,
+          atMs: at.millisecondsSinceEpoch,
+        );
+        store.updatePlay(play, listenedMs: heardMs, ended: PlayEnd.finished);
+      }
+
+      // December: song 0 three times on two days, song 1 once on a third
+      // day; November (compared): one play.
+      listen(songs[0], DateTime(2026, 12, 2, 9), 200000);
+      listen(songs[0], DateTime(2026, 12, 2, 21), 200000);
+      listen(songs[0], DateTime(2026, 12, 5, 9), 200000);
+      listen(songs[1], DateTime(2026, 12, 8, 9), 700000);
+      listen(songs[2], DateTime(2026, 11, 3, 9), 200000);
+      final filters = SongFilters(
+        store,
+        readSetting: (_) => null,
+        writeSetting: (_, _) {},
+        clock: () => now,
+      );
+      library = LibraryController(
+        store.loadAll(),
+        collections: collections,
+        filters: filters,
+      );
+      filters.setPeriod(const PlayPeriod.month());
+      await pumpScreen(tester);
+      await tapKey(tester, 'chip-history');
+      await tapKey(tester, 'history-stats');
+      expect(library.view.kind, ViewKind.stats);
+      String texts(String key) => find
+          .descendant(
+            of: find.byKey(ValueKey(key)),
+            matching: find.byType(Text),
+            matchRoot: true,
+          )
+          .evaluate()
+          .map((e) => (e.widget as Text).data)
+          .join(' ');
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('phone-period-line')),
+          matching: find.text('December 2026'),
+        ),
+        findsOneWidget,
+      );
+      expect(texts('stats-tile-listened'), '22 min');
+      // 1 - 10 November had 200 s against December's 1,300 s.
+      expect(texts('stats-tile-plays'), startsWith('4 plays · +550% vs '));
+      expect(texts('stats-tile-songs'), '2 songs');
+      expect(texts('stats-tile-artists'), '2 artists');
+      expect(texts('stats-tile-days'), '3 days you listened');
+      // "Counting since" is said once, at the bottom, not in the card.
+      expect(find.textContaining('Counting since'), findsOneWidget);
+      expect(texts('stats-notes'), startsWith('Counting since 3 Nov 2026.'));
+      // No outlined tiles: the cards are tones.
+      final card = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('stats-summary')),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      final box = card.decoration! as BoxDecoration;
+      expect(box.border, isNull);
+      // The top songs, most played first, and See all.
+      expect(texts('stats-row-0'), contains('Песня 0'));
+      expect(texts('stats-row-0'), contains('3 plays'));
+      expect(texts('stats-row-1'), contains('Песня 1'));
+      await tapKey(tester, 'stats-see-all');
+      expect(library.view.kind, ViewKind.statsTop);
+      expect(find.byKey(const ValueKey('phone-back')), findsOneWidget);
+      expect(find.byKey(const ValueKey('stats-tabs')), findsOneWidget);
+      expect(find.byKey(const ValueKey('history-switch')), findsNothing);
+      // The order is in the app bar: Most time heard first puts song 1
+      // (one play, 11 min 40 s) above song 0 (three plays, 10 min).
+      expect(texts('stats-row-0'), contains('Песня 0'));
+      await tapKey(tester, 'stats-sort');
+      await tapKey(tester, 'stats-sort-listened');
+      expect(filters.statsOrder, RankOrder.listened);
+      expect(texts('stats-row-0'), contains('Песня 1'));
+      expect(texts('stats-row-0'), endsWith('Песня 1 Артист 1 12 min 1 play'));
+      await tapKey(tester, 'stats-tab-artists');
+      expect(texts('stats-row-0'), contains('Артист 1'));
+      await tapKey(tester, 'stats-tab-calendar');
+      expect(find.byKey(const ValueKey('stats-row-0')), findsNothing);
+      // Back returns to the cards.
+      expect(await pressBack(tester), isTrue);
+      expect(library.view.kind, ViewKind.stats);
+      expect(find.byKey(const ValueKey('stats-summary')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('B12: a period with no plays says so; the period sheet '
+        'picks All time', (tester) async {
+      final filters = SongFilters(
+        store,
+        readSetting: (_) => null,
+        writeSetting: (_, _) {},
+        clock: () => DateTime(2026, 12, 10, 14),
+      );
+      library = LibraryController(
+        store.loadAll(),
+        collections: collections,
+        filters: filters,
+      );
+      filters.setPeriod(const PlayPeriod.month());
+      await pumpScreen(tester);
+      library.goTo(const LibraryView(ViewKind.stats));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('stats-nothing')), findsOneWidget);
+      expect(find.byKey(const ValueKey('stats-see-all')), findsNothing);
+      await tapKey(tester, 'period-menu');
+      await tapKey(tester, 'period-all');
+      expect(filters.period.kind, PeriodKind.all);
+      expect(find.byKey(const ValueKey('period-back')), findsNothing);
+      expect(find.text('Nothing played yet.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

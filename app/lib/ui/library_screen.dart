@@ -74,6 +74,7 @@ import 'source_editor.dart';
 import 'sources_scope.dart';
 import 'stats_devices.dart';
 import 'stats_page.dart';
+import 'stats_phone.dart';
 import 'stat_text.dart';
 import 'sync_controller.dart';
 import 'sync_status_bar.dart';
@@ -290,6 +291,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<Track>? _historyOf;
   _HistoryInfo? _historyCache;
   var _lyricsFromPlayer = false;
+
+  /// The tab of Stats' full top lists on the phone (B12), kept while they
+  /// are left for an artist or an album.
+  var _statsTopTab = 0;
   var _tabBeforeSettings = PhoneTab.library;
   var _phoneLastTab = PhoneTab.library;
   final _phoneTabPages = <PhoneTab, LibraryView>{};
@@ -1630,7 +1635,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             : listWidth >= allPlayColumnsMinWidth
             ? PlayColumns.all
             : PlayColumns.some;
-        final statsFilters = view.kind == ViewKind.stats
+        final statsFilters =
+            view.kind == ViewKind.stats || view.kind == ViewKind.statsTop
             ? library.filters
             : null;
         final sourceChips =
@@ -1978,6 +1984,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       fitter: widget.lyricsFitter,
                       hearer: widget.lyricsHearer,
                       settings: _settings,
+                    )
+                  : statsFilters != null && _phoneStyle == PhoneStyle.material
+                  ? NowPlayingScope(
+                      playback: widget.playback,
+                      child: _phoneStats(view, statsFilters),
                     )
                   : statsFilters != null
                   ? NowPlayingScope(
@@ -2816,6 +2827,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ViewKind.playlists => 'Playlists',
     ViewKind.history => 'History',
     ViewKind.stats => 'Stats',
+    ViewKind.statsTop => 'Top lists',
     ViewKind.lyrics => 'Lyrics',
     // The song is named in the line under it: "Lyrics of <title>" left
     // "Lyrics o..." in the smallest window (shots-41).
