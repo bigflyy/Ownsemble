@@ -1845,6 +1845,42 @@ void main() {
       expect(find.byKey(viewer), findsNothing);
     });
 
+    testWidgets('two fingers zoom the cover in, and a tap still closes it '
+        '(session 115)', (tester) async {
+      await shellPlaying(tester, ids[1]);
+      await tester.tap(find.byKey(openCover));
+      await tester.pumpAndSettle();
+      final tile = find.descendant(
+        of: find.byKey(viewer),
+        matching: find.byType(TrackTile),
+      );
+      // The cover's width on screen, zoom included.
+      double shownWidth() =>
+          tester.getBottomRight(tile).dx - tester.getTopLeft(tile).dx;
+      final before = shownWidth();
+      final middle = tester.getCenter(find.byKey(viewer));
+      final a = await tester.startGesture(middle - const Offset(40, 0));
+      final b = await tester.startGesture(
+        middle + const Offset(40, 0),
+        pointer: 2,
+      );
+      await tester.pump();
+      for (var step = 1; step <= 10; step++) {
+        await a.moveTo(middle - Offset(40.0 + step * 16, 0));
+        await b.moveTo(middle + Offset(40.0 + step * 16, 0));
+        await tester.pump();
+      }
+      await a.up();
+      await b.up();
+      await tester.pumpAndSettle();
+      expect(shownWidth(), greaterThan(before * 2));
+      expect(find.byKey(viewer), findsOneWidget, reason: 'a pinch is no tap');
+
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.byKey(viewer), findsNothing);
+    });
+
     testWidgets('the bottom bar cover opens it too', (tester) async {
       await shellPlaying(tester, ids[1]);
       await tester.tap(find.byKey(const ValueKey('dock-bottom')));
