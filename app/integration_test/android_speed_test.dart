@@ -11,6 +11,10 @@
 //   flutter drive --profile --driver test_driver/integration_test.dart
 //       --target integration_test/android_speed_test.dart -d emulator-5660
 //
+// --dart-define=OWNSEMBLE_BENCH_LAYOUT=classic|material stores that phone
+// layout in the gate copy before the start (plan 17 C2: the same bench in
+// both layouts, back to back); unset keeps what the copy has.
+//
 // Prints numbers only (times, counts, the bench's fixed queries): no titles,
 // links or cookies.
 import 'dart:convert';
@@ -19,12 +23,16 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/main.dart' as app;
 import 'package:ownsemble/platform/platform_features.dart';
 import 'package:path/path.dart' as p;
 
 /// The bench parts that measure the targets of AGENTS.md.
 const parts = ['search', 'scroll', 'scrollCovers', 'playCached', 'playStream'];
+
+/// The phone layout to bench in; empty keeps the stored one.
+const benchLayout = String.fromEnvironment('OWNSEMBLE_BENCH_LAYOUT');
 
 void say(String line) {
   // ignore: avoid_print
@@ -69,6 +77,11 @@ void main() {
       final file = File(path);
       if (file.existsSync()) file.deleteSync();
     }
+    if (benchLayout.isNotEmpty) {
+      final store = LibraryStore.open(p.join(dataDir, 'library.db'));
+      store.writeSetting('ui.phone_layout', benchLayout);
+      store.close();
+    }
     Map<String, Object?>? result;
     app.benchResultHook = (r) => result = r;
 
@@ -96,7 +109,10 @@ void main() {
     }
     await tester.tap(classicTab.evaluate().isNotEmpty ? classicTab : songsTab);
     await tester.pump();
-    say('Library tab tapped ${clock.elapsedMilliseconds} ms after main()');
+    say(
+      'Library tab tapped ${clock.elapsedMilliseconds} ms after main(), '
+      'layout ${classicTab.evaluate().isNotEmpty ? 'classic' : 'new'}',
+    );
 
     while (result == null) {
       if (clock.elapsed > const Duration(minutes: 12)) {
