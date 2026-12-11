@@ -307,12 +307,18 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
       ViewKind.history ||
       ViewKind.stats ||
       ViewKind.statsTop ||
-      ViewKind.artists => null,
+      ViewKind.artists ||
+      // Its count line says where the lists come from.
+      ViewKind.playlists => null,
       ViewKind.versions => _versionsDetail(),
       ViewKind.lyrics => _lyricsDetail(),
       ViewKind.lyricsChoices => _lyricsChoicesDetail(),
       ViewKind.lyricsEdit => _edit == null ? null : lyricsEditDetail(_edit!),
-      ViewKind.forYou => forYouDetail(widget.forYou),
+      // While the first lists load, the page itself says so.
+      ViewKind.forYou =>
+        widget.forYou?.fetchedAt == null && (widget.forYou?.refreshing ?? false)
+            ? null
+            : forYouDetail(widget.forYou),
       _ => _albumDetail(view),
     };
     return [

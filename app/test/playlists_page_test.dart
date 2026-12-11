@@ -15,6 +15,8 @@ import 'package:ownsemble/playback/playback_controller.dart';
 import 'package:ownsemble/ui/catalog_search.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
+import 'package:ownsemble/ui/theme.dart';
+import 'package:ownsemble/platform/platform_features.dart';
 import 'package:ownsemble/ui/outside_songs.dart';
 import 'package:ownsemble/ui/playlists.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
@@ -466,5 +468,40 @@ void main() {
       find.byKey(const ValueKey('list-card-Чужой плейлист')),
       findsOneWidget,
     );
+  });
+
+  testWidgets("the phone's new layout says where the lists come from once "
+      '(plan 17 C2: the count line, not also a line under it)', (tester) async {
+    tester.view.devicePixelRatio = 2.625;
+    tester.view.physicalSize = const Size(412 * 2.625, 915 * 2.625);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      SourcesScope(
+        sources: sources,
+        child: MaterialApp(
+          theme: buildPhoneTheme(dark: true),
+          home: LibraryScreen(
+            library: library,
+            playback: playback,
+            catalog: catalog,
+            playlists: playlists,
+            settings: ShellSettings.inMemory()
+              ..setPhoneStyle(PhoneStyle.material),
+            features: PlatformFeatures.of(AppPlatform.android),
+          ),
+        ),
+      ),
+    );
+    // The top tab may be past the edge of its row.
+    final tab = find.byKey(const ValueKey('chip-playlists'));
+    await tester.ensureVisible(tab);
+    await tester.pumpAndSettle();
+    await tester.tap(tab);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('playlists-page')), findsOneWidget);
+    expect(find.text('From VK, updated at each sync'), findsOneWidget);
+    expect(find.byKey(const ValueKey('phone-place-detail')), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

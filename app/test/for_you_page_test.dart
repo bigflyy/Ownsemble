@@ -5,6 +5,8 @@
 // "Similar songs" from a row's menu (C5), and the own "Similar to" shelves
 // picked from the library's History and Favorites (Stage E).
 
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -805,6 +807,45 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('the account button'), findsNothing);
+    });
+
+    testWidgets('while the first lists load, "Getting today\'s lists" shows '
+        'once, not also as the line under the tabs (C2)', (tester) async {
+      final never = Completer<Object?>();
+      forYou = ForYou(
+        accounts: () => catalog.accounts,
+        apiOfSource: (id) =>
+            id == source ? (method, params) => never.future : null,
+        libraryCopyOfSong: catalog.libraryCopyOfSong,
+      );
+      tester.view.devicePixelRatio = 2.625;
+      tester.view.physicalSize = const Size(412 * 2.625, 915 * 2.625);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        SourcesScope(
+          sources: sources,
+          child: MaterialApp(
+            theme: buildPhoneTheme(dark: true),
+            home: LibraryScreen(
+              library: library,
+              playback: playback,
+              catalog: catalog,
+              forYou: forYou,
+              settings: ShellSettings.inMemory()
+                ..setPhoneStyle(PhoneStyle.material),
+              features: PlatformFeatures.of(AppPlatform.android),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('chip-forYou')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(forYou.refreshing, isTrue);
+      expect(find.byKey(const ValueKey('for-you-loading')), findsOneWidget);
+      expect(find.text("Getting today's lists from VK..."), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-place-detail')), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 }
