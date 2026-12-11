@@ -648,12 +648,13 @@ class LibraryController extends ChangeNotifier {
   int Function()? countRowsAbove;
   int get rowsAbove => countRowsAbove?.call() ?? 0;
 
-  /// The height above the first song when what is above it is not rows of
-  /// [rowExtent] (the phone's search: its Artists and section headings,
-  /// plan 17 B9); the screen sets it while it shows them. Null counts
-  /// [rowsAbove] rows.
-  double Function()? extentAbove;
-  double get _aboveExtent => extentAbove?.call() ?? rowsAbove * rowExtent;
+  /// Where song row [index] starts in the list when headings of another
+  /// height stand among the rows (the phone's search with its Artists and
+  /// headings, plan 17 B9; History's days, B11); the screen sets it while
+  /// it shows them. Null counts [rowsAbove] rows above rows of [rowExtent].
+  double Function(int index)? rowOffset;
+  double _rowTop(int index) =>
+      rowOffset?.call(index) ?? (index + rowsAbove) * rowExtent;
 
   /// The height of one song row in the shown layout: [rowHeight], or
   /// [phoneRowHeight] in the phone's new layout, whose frame sets it.
@@ -1411,7 +1412,7 @@ class LibraryController extends ChangeNotifier {
   bool _rowInSight(int index) {
     if (!scroll.hasClients) return false;
     final position = scroll.position;
-    final top = _aboveExtent + index * rowExtent;
+    final top = _rowTop(index);
     return top >= position.pixels &&
         top + rowExtent <= position.pixels + position.viewportDimension;
   }
@@ -1426,7 +1427,7 @@ class LibraryController extends ChangeNotifier {
     if (!scroll.hasClients || _rowInSight(index)) return;
     final position = scroll.position;
     scroll.jumpTo(
-      (_aboveExtent + index * rowExtent - position.viewportDimension / 3).clamp(
+      (_rowTop(index) - position.viewportDimension / 3).clamp(
         position.minScrollExtent,
         position.maxScrollExtent,
       ),

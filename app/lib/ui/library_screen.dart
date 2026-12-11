@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../backup/library_backup.dart';
 import '../library/artist_index.dart' show Artist;
+import '../library/library_records.dart' show HistoryEntry;
 import '../library/listening_stats.dart';
 import '../library/play_stats.dart';
 import '../library/song_filter.dart';
@@ -283,6 +284,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// What the new phone layout's search shows (plan 17 B9): everything,
   /// only the library, or only VK.
   final _phoneSearchScope = ValueNotifier(PhoneSearchScope.everywhere);
+
+  /// The new phone layout's History details (B11), read again only when
+  /// the History list itself is read again (it is a new list then).
+  List<Track>? _historyOf;
+  _HistoryInfo? _historyCache;
   var _lyricsFromPlayer = false;
   var _tabBeforeSettings = PhoneTab.library;
   var _phoneLastTab = PhoneTab.library;
@@ -1657,9 +1663,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         // The new phone layout's song lists of a tab: one "N songs . sort"
         // line with Filter and Shuffle in place of the heading and the
         // filter bar, which move into the Filter sheet (plan 17 B6).
+        // History has no such line: its plays go by day (B11).
         final phoneLine =
             _phoneStyle == PhoneStyle.material &&
             !view.isPage &&
+            view.kind != ViewKind.history &&
             _isPhoneTabPage(view);
         // The new phone layout's own heading for places opened from a tab
         // (the app bar with the place's actions) and for the tab pages
@@ -2844,7 +2852,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _phoneStyle == PhoneStyle.material &&
         _phoneSearching(library.view) &&
         library.searchText.text.trim().isNotEmpty;
-    if (!phoneSearch) library.extentAbove = null;
+    final phoneHistory =
+        _phoneStyle == PhoneStyle.material &&
+        library.view.kind == ViewKind.history;
+    if (!phoneSearch && !phoneHistory) library.rowOffset = null;
+    final history = phoneHistory ? _historyInfo() : null;
     if (library.visible.isEmpty && part == null && !phoneSearch) {
       final filtered = library.filterSources
           .where((source) => source.id == library.sourceFilter)
@@ -2968,6 +2980,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             final keepsRemoved =
                 library.view.kind == ViewKind.history ||
                 library.view.kind == ViewKind.stack;
+            // The new phone layout's History: when and where each play
+            // was, and only the open play lit as the one sounding (B11).
+            final play = history == null || entryId == null
+                ? null
+                : _historyLine(history, entryId);
             return LeavingRow(
               key: ValueKey(
                 entryId == null ? 'song-${track.id}' : 'entry-$entryId',
@@ -2978,6 +2995,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               flashing: remover?.flashing == track.id,
               child: _SongRow(
                 phone: _phoneStyle,
+                note: play?.note,
+                trailing: play?.trailing,
                 number: index + 1,
                 dragHandle: handle,
                 track: track,
@@ -2997,7 +3016,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 storage: _storage,
                 thumbnails: _settings.thumbnails,
                 showAlbum: showAlbum,
-                isCurrent: _isPlaying(track, current.data),
+                isCurrent: play == null
+                    ? _isPlaying(track, current.data)
+                    : play.now && _isPlaying(track, current.data),
                 isJump: index == library.jump.row,
                 playing: playing,
                 picked: library.picks.isPicked(track),
@@ -3080,6 +3101,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             );
           }
 
+          if (history != null) {
+            return _phoneHistoryList(history, songRow: songRow);
+          }
           if (phoneSearch) {
             return _phoneSearchResults(
               part: part,
@@ -4711,6 +4735,8 @@ class _LaterPage extends StatelessWidget {
 class _SongRow extends StatelessWidget {
   const _SongRow({
     this.phone,
+    this.note,
+    this.trailing,
     super.key,
     required this.number,
     this.dragHandle,
@@ -4847,6 +4873,12 @@ class _SongRow extends StatelessWidget {
 
   /// Opens the song's menu at a position on screen (right click).
   final void Function(Offset position) onMenu;
+
+  /// The new phone layout's words after the artist ("on PC", "skipped":
+  /// History, plan 17 B11) and what stands before the menu (the time a
+  /// song was played). Other layouts leave them out.
+  final String? note;
+  final Widget? trailing;
 
   /// Opens the song's album (a click on its name).
   final VoidCallback? onOpenAlbum;
@@ -5317,6 +5349,8 @@ extension on _SongRow {
                                   track: track,
                                 ),
                               ),
+                              if (note case final note? when note.isNotEmpty)
+                                Text(' · $note', style: second),
                               if (track.mergedLikely)
                                 _rowTagIcon(
                                   ValueKey('likely-tag-${track.id}'),
@@ -5346,7 +5380,12 @@ extension on _SongRow {
                         ],
                       ),
                     ),
-                    if (isCurrent && !picking)
+                    if (trailing case final trailing?)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: trailing,
+                      )
+                    else if (isCurrent && !picking)
                       Padding(
                         padding: const EdgeInsets.only(left: 8),
                         child: PlayingMark(

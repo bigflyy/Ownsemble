@@ -78,6 +78,10 @@ class PlaybackController extends ChangeNotifier {
   /// The play being heard now (or paused): its History id and song.
   ({int id, int trackId})? _open;
 
+  /// The History play of the song loaded now, while it is open: the
+  /// phone's History marks it "Now" (plan 17 B11).
+  int? get openPlayId => _open?.id;
+
   /// Heard time of [_open] before the sound now playing started.
   int _heardMs = 0;
 

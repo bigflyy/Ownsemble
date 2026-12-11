@@ -26,6 +26,58 @@ typedef _SearchItem = ({double extent, Widget Function() build});
 /// How many artists the search shows above the songs.
 const phoneSearchArtists = 3;
 
+/// What the new layout's History shows of its plays (plan 17 B11): each
+/// play by its id, its device and whether it counts, and the user's devices
+/// as Stats names them (null while sync is off: every play is this one's).
+typedef _HistoryInfo = ({
+  Map<int, HistoryEntry> entries,
+  Map<int, ({String? device, bool counts})> details,
+  StatsDevices? devices,
+});
+
+/// History's day heading: Today, Yesterday, the weekday within a week,
+/// else the weekday and the date (with the year when it is another one).
+String historyDayLabel(DateTime day, DateTime now) {
+  final date = DateTime(day.year, day.month, day.day);
+  final today = DateTime(now.year, now.month, now.day);
+  // Rounded: a day with a clock change is 23 or 25 hours long.
+  final ago = (today.difference(date).inHours / 24).round();
+  const weekdays = [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final weekday = weekdays[date.weekday - 1];
+  if (ago == 0) return 'Today';
+  if (ago == 1) return 'Yesterday';
+  if (ago > 1 && ago < 7) return weekday;
+  final year = date.year == today.year ? '' : ' ${date.year}';
+  return '$weekday, ${date.day} ${months[date.month - 1]}$year';
+}
+
+/// A play's time of day, as 14:02.
+String historyClock(DateTime at) =>
+    '${at.hour.toString().padLeft(2, '0')}:'
+    '${at.minute.toString().padLeft(2, '0')}';
+
 extension _MaterialPhoneScreen on _LibraryScreenState {
   List<_TopTab> get _topTabs => [
     ('forYou', 'For you', const LibraryView(ViewKind.forYou)),
@@ -225,6 +277,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
     if (_phoneStyle != PhoneStyle.material) return false;
     if (view.kind == ViewKind.artists) return widget.artists != null;
     if (view.kind == ViewKind.playlists) return widget.playlists != null;
+    // History's plays need no heading under its Played / Stats switch.
+    if (view.kind == ViewKind.history) return true;
     return _phonePlaceBarShown(view);
   }
 
@@ -244,6 +298,7 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
       ViewKind.settings ||
       ViewKind.artist ||
       ViewKind.yearReport ||
+      ViewKind.history ||
       ViewKind.artists => null,
       ViewKind.versions => _versionsDetail(),
       ViewKind.lyrics => _lyricsDetail(),
@@ -318,6 +373,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
           ],
           shuffle: false,
         );
+      case ViewKind.history:
+        return null;
       case ViewKind.lyricsChoices:
         final found = _lyricsFoundText();
         return found == null
@@ -769,7 +826,6 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
         count: songCountText(own),
       );
     }
-    final ownStart = items.length;
     final aboveOwn = items.fold(0.0, (sum, item) => sum + item.extent);
     for (var i = 0; i < own; i++) {
       items.add((extent: rowExtent, build: () => songRow(i)));
@@ -820,9 +876,7 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
         key: const ValueKey('search-vk-none'),
       );
     }
-    library.extentAbove = ownStart == items.length && own == 0
-        ? null
-        : () => aboveOwn;
+    library.rowOffset = (index) => aboveOwn + index * rowExtent;
     if (items.isEmpty) {
       return Padding(
         padding: const EdgeInsets.all(48),
@@ -838,6 +892,129 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
       controller: library.scroll,
       child: ListView.builder(
         key: const ValueKey('phone-search-results'),
+        controller: library.scroll,
+        padding: _listPadding,
+        itemExtentBuilder: (index, _) =>
+            index < items.length ? items[index].extent : null,
+        itemCount: items.length,
+        itemBuilder: (context, index) => items[index].build(),
+      ),
+    );
+  }
+
+  /// The History details for the list on screen, read once per list.
+  _HistoryInfo? _historyInfo() {
+    final collections = widget.collections;
+    if (collections == null) return null;
+    if (identical(_historyOf, library.visible) && _historyCache != null) {
+      return _historyCache;
+    }
+    final devices = _statsDevices();
+    final info = (
+      entries: {for (final entry in collections.history()) entry.id: entry},
+      details: collections.historyDetails(devices?.self),
+      devices: devices,
+    );
+    _historyOf = library.visible;
+    _historyCache = info;
+    return info;
+  }
+
+  /// What History's row of play [entryId] adds to the song row: "on
+  /// <device>" for another device's play, "skipped" for one that did not
+  /// count, and the time it started, or "Now" for the play sounding now.
+  ({String note, Widget trailing, bool now})? _historyLine(
+    _HistoryInfo info,
+    int entryId,
+  ) {
+    final entry = info.entries[entryId];
+    if (entry == null) return null;
+    final scheme = Theme.of(context).colorScheme;
+    final detail = info.details[entryId];
+    final devices = info.devices;
+    final now = entryId == widget.playback.openPlayId;
+    final note = [
+      if (devices != null && detail != null && detail.device != devices.self)
+        'on ${statsDeviceName(detail.device, devices)}',
+      if (!now && detail != null && !detail.counts) 'skipped',
+    ].join(' · ');
+    return (
+      note: note,
+      now: now,
+      trailing: Text(
+        now
+            ? 'Now'
+            : historyClock(
+                DateTime.fromMillisecondsSinceEpoch(entry.playedAtMs),
+              ),
+        key: ValueKey('history-time-$entryId'),
+        style: TextStyle(
+          fontSize: 12,
+          height: 16 / 12,
+          fontWeight: now ? FontWeight.w500 : FontWeight.w400,
+          color: now ? scheme.primary : scheme.onSurfaceVariant,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+
+  /// The new layout's History: the plays under a heading per day, newest
+  /// first. [songRow] builds the play at a row of the list.
+  Widget _phoneHistoryList(
+    _HistoryInfo info, {
+    required Widget Function(int index) songRow,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final rowExtent = library.rowExtent;
+    const headingExtent = 40.0;
+    final now = DateTime.now();
+    final items = <_SearchItem>[];
+    final tops = <double>[];
+    var top = 0.0;
+    String? lastDay;
+    for (var i = 0; i < library.visible.length; i++) {
+      final entryId = library.entryIdAt(i);
+      final entry = entryId == null ? null : info.entries[entryId];
+      if (entry != null) {
+        final day = DateTime.fromMillisecondsSinceEpoch(entry.playedAtMs);
+        final key =
+            '${day.year}-${day.month.toString().padLeft(2, '0')}-'
+            '${day.day.toString().padLeft(2, '0')}';
+        if (key != lastDay) {
+          lastDay = key;
+          final label = historyDayLabel(day, now);
+          items.add((
+            extent: headingExtent,
+            build: () => Padding(
+              key: ValueKey('history-day-$key'),
+              padding: const EdgeInsets.only(left: 16, top: 12),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 20 / 14,
+                  fontWeight: FontWeight.w500,
+                  color: scheme.primary,
+                ),
+              ),
+            ),
+          ));
+          top += headingExtent;
+        }
+      }
+      tops.add(top);
+      final index = i;
+      items.add((extent: rowExtent, build: () => songRow(index)));
+      top += rowExtent;
+    }
+    library.rowOffset = (index) => index < tops.length
+        ? tops[index]
+        : top + (index - tops.length) * rowExtent;
+    return Scrollbar(
+      controller: library.scroll,
+      child: ListView.builder(
+        key: const ValueKey('phone-history'),
         controller: library.scroll,
         padding: _listPadding,
         itemExtentBuilder: (index, _) =>

@@ -60,6 +60,22 @@ void main() {
   int plays(Map<int, SongPlays> map) =>
       map.values.fold<int>(0, (int sum, SongPlays p) => sum + p.plays);
 
+  test("History's details: each play's device as Stats names it and "
+      'whether it counts (plan 17 B11)', () {
+    final store = pc.store;
+    final history = store.history();
+    final details = store.historyDetails(pcId);
+    expect(details.keys.toSet(), {for (final e in history) e.id});
+    final byTime = {for (final e in history) e.playedAtMs: details[e.id]!};
+    // From before sync: no device recorded, so this PC's.
+    expect(byTime[noon - 3600000]!.device, pcId);
+    expect(byTime[noon]!.device, pcId);
+    expect(byTime[noon + 1000]!.device, phoneId);
+    expect(byTime[noon + 1000]!.counts, isTrue);
+    // Heard 30 s of a longer song: it did not count.
+    expect(byTime[noon + 400000]!.counts, isFalse);
+  });
+
   test('song plays for one device leave the others out', () {
     final store = pc.store;
     expect(plays(store.songPlays(range: range)), 3);

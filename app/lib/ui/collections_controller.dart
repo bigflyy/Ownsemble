@@ -24,6 +24,11 @@ class CollectionsController extends ChangeNotifier implements PlayLog {
   /// Plays, newest first.
   List<HistoryEntry> history() => _store.history(limit: historyLimit);
 
+  /// Each History play's device and whether it counts, by play id
+  /// (LibraryStore.historyDetails); [self] is this device's sync id.
+  Map<int, ({String? device, bool counts})> historyDetails(String? self) =>
+      _store.historyDetails(self, limit: historyLimit);
+
   /// Entries of [stackId], top (newest) first.
   List<StackEntry> stackEntries(int stackId) => _store.stackEntries(stackId);
 

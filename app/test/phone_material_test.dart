@@ -115,6 +115,25 @@ void main() {
     });
   });
 
+  group("History's days and times (B11)", () {
+    final now = DateTime(2026, 12, 11, 15);
+    test('Today, Yesterday, a weekday, then the date', () {
+      expect(historyDayLabel(DateTime(2026, 12, 11, 0, 5), now), 'Today');
+      expect(historyDayLabel(DateTime(2026, 12, 10, 23), now), 'Yesterday');
+      expect(historyDayLabel(DateTime(2026, 12, 7), now), 'Monday');
+      expect(historyDayLabel(DateTime(2026, 12, 4), now), 'Friday, 4 Dec');
+      expect(
+        historyDayLabel(DateTime(2025, 12, 31), now),
+        'Wednesday, 31 Dec 2025',
+      );
+    });
+
+    test('times are 24-hour with two digits', () {
+      expect(historyClock(DateTime(2026, 12, 11, 9, 5)), '09:05');
+      expect(historyClock(DateTime(2026, 12, 11, 22, 15)), '22:15');
+    });
+  });
+
   group('the screen', () {
     late Directory dir;
     late LibraryStore store;
@@ -818,7 +837,7 @@ void main() {
       final song = library.visible.single;
       expect(find.byKey(ValueKey('song-${song.id}')), findsOneWidget);
       // Scrolling to the song counts the headings and the artist above it.
-      expect(library.extentAbove!(), 40 + 64 + 40);
+      expect(library.rowOffset!(0), 40 + 64 + 40);
       // Your library alone keeps both.
       await tapKey(tester, 'search-scope-library');
       expect(find.byKey(const ValueKey('search-artists')), findsOneWidget);
@@ -838,6 +857,61 @@ void main() {
       expect(find.byKey(const ValueKey('phone-back')), findsOneWidget);
       await tapKey(tester, 'phone-back');
       expect(find.byKey(const ValueKey('phone-search')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('B11: History lists plays under day headings with their '
+        'times; a play that did not count says skipped', (tester) async {
+      final songs = library.visible;
+      final today = DateTime.now();
+      final earlier = DateTime(today.year, today.month, today.day, 0, 30);
+      final yesterday = DateTime(
+        today.year,
+        today.month,
+        today.day - 1,
+        22,
+        15,
+      );
+      void listen(Track track, DateTime at, int heardMs) {
+        final play = store.beginPlay(
+          track.id,
+          start: PlayStart.chosen,
+          shuffle: false,
+          atMs: at.millisecondsSinceEpoch,
+        );
+        store.updatePlay(
+          play,
+          listenedMs: heardMs,
+          ended: heardMs > 60000 ? PlayEnd.finished : PlayEnd.skipped,
+        );
+      }
+
+      listen(songs[0], earlier, 200000);
+      listen(songs[1], yesterday, 10000); // too short to count
+      await pumpScreen(tester);
+      library.goTo(const LibraryView(ViewKind.history));
+      await settle(tester);
+      String day(DateTime at) =>
+          '${at.year}-${at.month.toString().padLeft(2, '0')}-'
+          '${at.day.toString().padLeft(2, '0')}';
+      expect(
+        find.byKey(ValueKey('history-day-${day(earlier)}')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(ValueKey('history-day-${day(yesterday)}')),
+        findsOneWidget,
+      );
+      expect(find.text('Today'), findsOneWidget);
+      expect(find.text('Yesterday'), findsOneWidget);
+      expect(find.text('00:30'), findsOneWidget);
+      expect(find.text('22:15'), findsOneWidget);
+      expect(find.text(' · skipped'), findsOneWidget);
+      // No count and Shuffle line over the plays.
+      expect(find.byKey(const ValueKey('phone-list-line')), findsNothing);
+      // Yesterday's heading and row sit below today's heading and row.
+      expect(library.rowOffset!(0), 40);
+      expect(library.rowOffset!(1), 40 + 64 + 40);
       expect(tester.takeException(), isNull);
     });
 

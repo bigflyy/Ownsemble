@@ -2211,6 +2211,26 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     return grid;
   }
 
+  /// What the phone's History says of each of the newest [limit] plays
+  /// (plan 17 B11), by play id: its device as Stats counts it ([_whoSql]:
+  /// [self], this device's id, for a play with none or one under an id
+  /// this library had before) and whether it counts ([countedPlaySql]).
+  Map<int, ({String? device, bool counts})> historyDetails(
+    String? self, {
+    int limit = 1000,
+  }) => {
+    for (final row in _db.select(
+      'SELECT h.id, ${_whoSql()} AS who, $countedPlaySql AS counts '
+      'FROM history h JOIN tracks t ON t.id = h.track_id '
+      'ORDER BY h.played_at_ms DESC, h.id DESC LIMIT ?',
+      [self, limit],
+    ))
+      row['id'] as int: (
+        device: row['who'] as String?,
+        counts: row['counts'] == 1,
+      ),
+  };
+
   /// Whether play [playId] counts as a play of its song now
   /// ([countedPlaySql]).
   bool playCounts(int playId) =>
