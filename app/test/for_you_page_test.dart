@@ -785,6 +785,15 @@ void main() {
         find.descendant(of: play, matching: find.text('Pause')),
         findsOneWidget,
       );
+      // While it plays, the moving bars of every other Play button, not a
+      // pause icon (user, session 115).
+      expect(
+        find.descendant(
+          of: play,
+          matching: find.byKey(const ValueKey('play-state-bars')),
+        ),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
       player.playing.value = false;
       await tester.pump(const Duration(seconds: 5));

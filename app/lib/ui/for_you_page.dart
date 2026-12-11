@@ -755,7 +755,9 @@ class _PhoneMixCard extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 24),
                     ),
                     onPressed: onPlay,
-                    icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                    // While it plays, the moving bars of every other Play
+                    // button (user, session 115).
+                    icon: PlayStateIcon(playing: playing, size: 18),
                     label: Text(playing ? 'Pause' : 'Play'),
                   ),
                 ],
