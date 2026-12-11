@@ -225,6 +225,10 @@ class LibraryScreen extends StatefulWidget {
 
   final ShellSettings? _settings;
 
+  /// The settings given, for live checks that must leave the phone's
+  /// layout as they found it.
+  ShellSettings? get shellSettings => _settings;
+
   /// What the platform offers, for tests; null for the platform this
   /// process runs on.
   final PlatformFeatures? features;
