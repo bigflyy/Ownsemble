@@ -945,7 +945,8 @@ void main() {
       expect(state.heard!.outcome, HeardOutcome.noSinging);
     });
 
-    test('found lyrics beat heard ones; the user can pick heard', () {
+    test('heard words beat found ones (plan 18); the user can pick the '
+        'source', () {
       store.saveHeardLyrics('1_0', heardWords());
       store.saveLyrics(
         'vk',
@@ -953,14 +954,14 @@ void main() {
         const Lyrics(source: 'vk', lines: [LyricLine('Слова VK')]),
       );
       final lyrics = controller()..show(tracks[0]);
-      expect((lyrics.state as LyricsShown).lyrics.source, 'vk');
-      lyrics.use(heardSource);
       expect((lyrics.state as LyricsShown).lyrics.source, heardSource);
-      expect(store.lyricsPickOf('1_0'), heardSource);
+      lyrics.use('vk');
+      expect((lyrics.state as LyricsShown).lyrics.source, 'vk');
+      expect(store.lyricsPickOf('1_0'), 'vk');
       // Kept after a restart: a new controller shows the pick.
       final again = controller()..show(tracks[0]);
-      expect((again.state as LyricsShown).lyrics.source, heardSource);
-      expect(again.chosen, heardSource);
+      expect((again.state as LyricsShown).lyrics.source, 'vk');
+      expect(again.chosen, 'vk');
     });
 
     test('a source refresh leaves the heard version alone', () async {

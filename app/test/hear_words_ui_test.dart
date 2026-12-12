@@ -733,7 +733,8 @@ void main() {
   });
 
   testWidgets('the heading button hears a song with found lyrics; they stay '
-      'on show and the heard words go to the chooser (I2g)', (tester) async {
+      'on show while it hears, then the heard words show (plan 18: the '
+      "model's result wins)", (tester) async {
     store.saveLyrics(
       'vk',
       '1_0',
@@ -788,7 +789,7 @@ void main() {
       }
     });
     await settle(tester);
-    expect(lyrics.shownSource, 'vk', reason: 'found lyrics stay on show');
+    expect(lyrics.shownSource, heardSource, reason: "the model's result wins");
     expect(lyrics.heard, isNotNull);
     expect(find.text('Hear again'), findsOneWidget);
   });

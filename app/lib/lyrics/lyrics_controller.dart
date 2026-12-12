@@ -28,6 +28,14 @@
 /// of the source's own times ([timedOf]) while they are for these lyrics and
 /// this recording. A fit has its own hand offset: the one set for the
 /// source's own timing stays for when the fit is undone ([forgetFit]).
+///
+/// The model's lyrics win (plan 18, user 2026-12-12: "Yes, the model's
+/// result wins"): a source's lines fitted to the recording, else the heard
+/// words, show over every source's own answer, found before or later and on
+/// every device, so a device that asks LRCLIB for the first time never
+/// replaces what the model made on another. Only the user's pick in the
+/// chooser and their own edit come first. A fitted source is not asked
+/// again, so its text, which the fit belongs to, stays.
 library;
 
 import 'dart:async';
@@ -260,8 +268,8 @@ class LyricsController extends ChangeNotifier {
 
   /// What "Hear the words" heard in an upload (LibraryStore
   /// .heardLyricsOf), I2e. Kept apart from the sources: the chooser's
-  /// [choices] and every ask leave it alone. Its words show when no source
-  /// has lyrics, or when the user picks [heardSource].
+  /// [choices] and every ask leave it alone. Its words show over every
+  /// source's (plan 18) unless a fitted source shows or the user picks one.
   final HeardLyrics? Function(String ref)? loadHeard;
 
   /// Where the user's own edits are kept (LibraryStore), I2g. An edit is
@@ -503,6 +511,10 @@ class LyricsController extends ChangeNotifier {
     final age = _now() - stored.fetchedAtMs;
     final lyrics = stored.lyrics;
     if (lyrics != null) {
+      // Lyrics the model fitted stay as they are (plan 18).
+      if (_fitHolds(source, key, lyrics)) {
+        return (lyrics: lyrics, meta: stored.meta, ask: false);
+      }
       // Another version is asked again like a "none": the source may have
       // the song's own length by now (Codex review).
       final old = source == 'vk'
@@ -614,6 +626,8 @@ class LyricsController extends ChangeNotifier {
   /// never erases lyrics stored before: they stay for offline use, only
   /// their time moves.
   Future<(Lyrics?, String?)> _askVk(LyricsRoute route) async {
+    final fitted = _keptFitted('vk', route.key);
+    if (fitted != null) return fitted;
     final call = route.call;
     if (call == null) throw StateError('no VK account for this song');
     final answer = await fetchVkLyrics(
@@ -647,6 +661,8 @@ class LyricsController extends ChangeNotifier {
     SongNames names, {
     bool keepFound = false,
   }) async {
+    final fitted = _keptFitted(source, key);
+    if (fitted != null) return fitted;
     final found = await sources
         .firstWhere((outside) => outside.id == source)
         .find(names);
@@ -707,6 +723,8 @@ class LyricsController extends ChangeNotifier {
     final key = _shownKey;
     if (key == null) return null;
     if (_editLyrics(key) != null) return editedSource;
+    final model = _modelLyrics(key);
+    if (model != null) return model.source;
     return _storedPick(key).best?.source;
   }
 
@@ -891,8 +909,9 @@ class LyricsController extends ChangeNotifier {
     _keepPick(key, null);
     log?.call('lyrics use automatic');
     _asking++;
-    // The user's edit is shown first by the automatic pick too (I2g).
-    final own = _editLyrics(key);
+    // The user's edit is shown first by the automatic pick too (I2g), then
+    // what the model made (plan 18).
+    final own = _editLyrics(key) ?? _modelLyrics(key);
     if (own != null) {
       _set(LyricsShown(own));
       return;
@@ -928,9 +947,51 @@ class LyricsController extends ChangeNotifier {
 
   Lyrics? _editLyrics(String key) => _editEntry(key).shown;
 
-  /// What the user chose to see for [key]: a picked source, else their
-  /// edit; null leaves it to the automatic pick.
-  Lyrics? _ownLyrics(String key) => _pickedLyrics(key) ?? _editLyrics(key);
+  /// What shows for [key] before any source's own answer: a source the
+  /// user picked, else their edit, else what the model made (plan 18);
+  /// null leaves it to the automatic pick.
+  Lyrics? _ownLyrics(String key) =>
+      _pickedLyrics(key) ?? _editLyrics(key) ?? _modelLyrics(key);
+
+  /// What the model made for [key] (plan 18): a source's lyrics with a fit
+  /// kept for them as stored, else the heard words.
+  Lyrics? _modelLyrics(String key) =>
+      _fittedLyrics(key) ?? _heardOf(key)?.lyrics;
+
+  /// A source's stored lyrics for [key] that a kept fit placed on the
+  /// recording, in asking order. The recording's size is checked only for
+  /// the song shown (its track says which file is stored).
+  Lyrics? _fittedLyrics(String key) {
+    final track = _shownKey == key ? _track : null;
+    final audioBytes = track == null ? null : audioBytesOf?.call(track);
+    for (final source in _allSources) {
+      final fit = _fitAt(key, source);
+      if (fit == null || !fit.fits) continue;
+      final lyrics = load(source, key)?.lyrics;
+      if (lyrics != null && fit.isFor(lyrics, audioBytes: audioBytes)) {
+        return lyrics;
+      }
+    }
+    return null;
+  }
+
+  /// Whether a kept fit placed [source]'s lyrics for [key] as stored
+  /// ([lyrics] when read already): then they are not asked again.
+  bool _fitHolds(String source, String key, [Lyrics? lyrics]) {
+    final fit = _fitAt(key, source);
+    if (fit == null || !fit.fits) return false;
+    final stored = lyrics ?? load(source, key)?.lyrics;
+    return stored != null && fit.isFor(stored);
+  }
+
+  /// [source]'s stored answer for [key] when a fit holds it (only its time
+  /// moves), else null: asking would replace the text the fit is for.
+  (Lyrics?, String?)? _keptFitted(String source, String key) {
+    if (!_fitHolds(source, key)) return null;
+    final kept = load(source, key)!;
+    save(source, key, kept.lyrics, md5: kept.md5, meta: kept.meta);
+    return (kept.lyrics, kept.meta);
+  }
 
   /// The user's edit of the song shown as it shows, null for none: the
   /// chooser's own row, never one of [choices].
