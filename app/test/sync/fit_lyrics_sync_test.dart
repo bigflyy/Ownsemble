@@ -70,6 +70,33 @@ void main() {
     );
   });
 
+  test("a fit that did not fit sends no text: the phone's own answer stays "
+      '(review)', () {
+    pc.store
+      ..saveLyrics('lrclib', '-1_2', pcText)
+      ..saveLyricsFit(
+        '-1_2',
+        'lrclib',
+        StoredFit(
+          lyricsHash: lyricsHashOf(pcText),
+          audioBytes: 9,
+          starts: null,
+          sureShare: 0.2,
+          fittedAtMs: 3,
+        ),
+      );
+    final change = pc.held().lastWhere(
+      (c) => c.kind == ChangeKind.lyricsFit.name,
+    );
+    expect((change.value! as Map).containsKey('body'), isFalse);
+    phone.store.saveLyrics('lrclib', '-1_2', phoneText);
+    phone.takeFrom(pc);
+    expect(
+      phone.store.lyricsOf('lrclib', '-1_2')!.lyrics!.lines,
+      phoneText.lines,
+    );
+  });
+
   test('a phone that never asked LRCLIB gets the text too', () {
     pc.store
       ..saveLyrics('lrclib', '-1_2', pcText)
@@ -145,10 +172,13 @@ void main() {
     ];
     expect(fits(), hasLength(1));
     pc.store.reapplyAfterUpdate();
+    expect(fits(), hasLength(1), reason: 'only after the next download');
+    expect(pc.store.sendFitsWithTextIfDue(), 1);
     expect(fits(), hasLength(2));
     expect((fits().last.value! as Map)['body'], pcText.linesToJson());
     pc.store.reapplyAfterUpdate();
-    expect(fits(), hasLength(2), reason: 'once');
+    expect(pc.store.sendFitsWithTextIfDue(), 0, reason: 'once');
+    expect(fits(), hasLength(2));
     phone.takeFrom(pc);
     expect(phone.store.lyricsOf('lrclib', '-1_2')!.lyrics!.lines, pcText.lines);
   });

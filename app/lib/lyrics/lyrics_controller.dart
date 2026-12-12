@@ -358,6 +358,16 @@ class LyricsController extends ChangeNotifier {
       _set(LyricsShown(picked));
       return;
     }
+    final unasked = _pickUnasked(route.key);
+    if (unasked != null) {
+      final meanwhile =
+          _editLyrics(route.key) ??
+          _modelLyrics(route.key) ??
+          _storedPick(route.key).best;
+      _set(_whileAsking(route.key, meanwhile));
+      unawaited(_askPicked(route, track, unasked));
+      return;
+    }
     final stored = _storedPick(route.key);
     final best = stored.best;
     if (!stored.mustAsk) {
@@ -950,8 +960,71 @@ class LyricsController extends ChangeNotifier {
   /// What shows for [key] before any source's own answer: a source the
   /// user picked, else their edit, else what the model made (plan 18);
   /// null leaves it to the automatic pick.
-  Lyrics? _ownLyrics(String key) =>
-      _pickedLyrics(key) ?? _editLyrics(key) ?? _modelLyrics(key);
+  Lyrics? _ownLyrics(String key) {
+    final picked = _pickedLyrics(key);
+    if (picked != null) return picked;
+    // A pick made on another device of a source this one never asked:
+    // nothing comes first until that source has answered ([show] asks it).
+    if (_pickUnasked(key) != null) return null;
+    return _editLyrics(key) ?? _modelLyrics(key);
+  }
+
+  /// The source the user picked for [key] when this device never asked it
+  /// (picks sync, source answers do not: review of plan 18), else null.
+  String? _pickUnasked(String key) {
+    final source = _pickOf(key);
+    if (source == null || !_allSources.contains(source)) return null;
+    return load(source, key) == null ? source : null;
+  }
+
+  /// Asks [source], the user's pick that this device never asked, then
+  /// shows what is stored: its lyrics, or what comes first without them.
+  Future<void> _askPicked(LyricsRoute route, Track track, String source) async {
+    final asking = _asking;
+    final clock = Stopwatch()..start();
+    try {
+      final (lyrics, _) = source == 'vk'
+          ? await _askVk(route)
+          : await _askOutside(
+              source,
+              route.key,
+              SongNames(
+                artist: track.artist,
+                title: track.title,
+                album: track.album,
+                seconds: track.durationSec,
+              ),
+            );
+      log?.call(
+        'lyrics picked $source ${lyrics == null ? 'none' : _kind(lyrics)} '
+        '${clock.elapsedMilliseconds} ms',
+      );
+    } on Object catch (error) {
+      log?.call(
+        'lyrics picked $source failed ${error.runtimeType} '
+        '${clock.elapsedMilliseconds} ms',
+      );
+    }
+    if (asking != _asking || _shownKey != route.key) return;
+    final own =
+        _ownLyrics(route.key) ??
+        _editLyrics(route.key) ??
+        _modelLyrics(route.key);
+    if (own != null) {
+      _set(LyricsShown(own));
+      return;
+    }
+    // The pick has nothing (or could not be asked): the automatic pick,
+    // asking the sources as usual.
+    final stored = _storedPick(route.key);
+    final best = stored.best;
+    if (!stored.mustAsk) {
+      _set(best == null ? _withoutSources(route.key) : LyricsShown(best));
+      return;
+    }
+    _set(_whileAsking(route.key, best));
+    await _ask(route, track);
+  }
 
   /// What the model made for [key] (plan 18): a source's lyrics with a fit
   /// kept for them as stored, else the heard words.

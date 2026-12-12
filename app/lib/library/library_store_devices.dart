@@ -407,8 +407,10 @@ extension _Recording on LibraryStore {
           'fittedMs': row['fitted_at_ms'],
           // The text the fit is for (format 2, plan 18): another device's
           // own answer of the source may differ, and the fit holds only
-          // for this one.
-          ...?_fittedText(ref, source, row['lyrics_hash'] as String),
+          // for this one. Not for a fit that did not fit: nothing holds
+          // that text, and it would replace the other device's own.
+          if (row['starts'] != null)
+            ...?_fittedText(ref, source, row['lyrics_hash'] as String),
         },
       };
 
@@ -824,7 +826,7 @@ extension LibraryMerge on LibraryStore {
         }
       }
       if ((before[ChangeKind.lyricsFit.name] ?? 0) < 2 && changes.recording) {
-        _sendFitsWithText();
+        writeSetting(fitsTextDueSetting, '1');
       }
     }
     if (before == null || applied > 0 || !_sameFormats(before, now)) {
@@ -840,7 +842,7 @@ extension LibraryMerge on LibraryStore {
   void _keepFittedText(String ref, String source, Map<String, Object?> value) {
     final body = value['body'];
     final hash = value['lyricsHash'];
-    if (body is! String || hash is! String) return;
+    if (body is! String || hash is! String || value['starts'] == null) return;
     final Lyrics text;
     try {
       text = Lyrics(source: source, lines: Lyrics.linesFromJson(body));
@@ -853,11 +855,30 @@ extension LibraryMerge on LibraryStore {
     saveLyrics(source, ref, text, meta: value['meta'] as String?);
   }
 
-  /// After an update from a build whose fits carried no text: records this
-  /// device's fits again, with the text each was made for, so the other
-  /// devices get it (plan 18). Fits whose text is no longer stored here
-  /// are left as they are.
-  void _sendFitsWithText() {
+  /// Set when this build replaced one whose fits carried no text: this
+  /// device's fits are sent again with their text after the next download
+  /// ([sendFitsWithTextIfDue]).
+  static const fitsTextDueSetting = 'sync.fitsTextDue';
+
+  /// Records this device's fits again with the text each was made for, so
+  /// the other devices get it (plan 18), once after the update, and only
+  /// after a download: a fit removed or replaced on another device since
+  /// is gone here by then, and is not sent back over the newer change
+  /// (review). Fits whose text is no longer stored here, or that did not
+  /// fit, are left as they are. Returns how many were sent.
+  int sendFitsWithTextIfDue() {
+    // Most rounds: nothing due, and no write lock taken for it.
+    if (readSetting(fitsTextDueSetting) == null) return 0;
+    return _transaction(() {
+      if (readSetting(fitsTextDueSetting) == null) return 0;
+      final sent = changes.recording ? _sendFitsWithText() : 0;
+      writeSetting(fitsTextDueSetting, null);
+      return sent;
+    });
+  }
+
+  int _sendFitsWithText() {
+    var sent = 0;
     for (final row in _db.select('SELECT ref, source FROM lyrics_fits')) {
       final ref = row['ref'] as String;
       final source = row['source'] as String;
@@ -868,7 +889,9 @@ extension LibraryMerge on LibraryStore {
         '${_Recording.uploadKey(ref)}/$source',
         value,
       );
+      sent++;
     }
+    return sent;
   }
 
   static bool _sameFormats(Map<String, int> a, Map<String, int> b) =>

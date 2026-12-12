@@ -2347,6 +2347,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : '${track.title} - ${track.artist}';
     final shows = source == editedSource
         ? ' Shows your edit: it comes first until you pick other lyrics.'
+        : source == heardSource
+        ? chosen == heardSource
+              ? ' Shows the words the app heard (your choice).'
+              : ' Shows the words the app heard: they come first until you '
+                    'pick other lyrics.'
         : shown?.lyrics == null
         ? asking > 0
               ? ''

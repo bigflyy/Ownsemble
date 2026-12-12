@@ -134,6 +134,20 @@ void main() {
       expect(shownOf(again).source, heardSource);
     });
 
+    test('a pick of LRCLIB made on the PC wins on a phone that never asked '
+        'LRCLIB: it is asked, and its lyrics show (review)', () async {
+      // Picks sync, source answers do not.
+      store
+        ..saveLyrics('vk', '1_0', null)
+        ..saveHeardLyrics('1_0', heardWords())
+        ..saveLyricsPick('1_0', 'lrclib');
+      final lyrics = controller()..show(song);
+      await pumpEventQueue();
+      expect(lrclib.asked, 1);
+      expect(shownOf(lyrics).source, 'lrclib');
+      expect(lyrics.chosen, 'lrclib');
+    });
+
     test('arriving while LRCLIB lyrics show take their place', () async {
       store.saveLyrics('vk', '1_0', null);
       final lyrics = controller()..show(song);

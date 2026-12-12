@@ -460,6 +460,10 @@ class SyncEngine {
         }
       }
       await api.ack(store.changes.summary());
+      // After an update: this device's fits again, with their text (plan
+      // 18), now that what the others changed since is here. They go up in
+      // the next round.
+      if (ahead == null) store.sendFitsWithTextIfDue();
 
       if (ahead == null &&
           (((summary.writeSnapshot || restored) && mayWriteSnapshot) ||
