@@ -166,6 +166,7 @@ void main() {
       'stacks',
       'downloads',
       'history',
+      'stats',
     ];
     for (final (i, tab) in tabs.indexed) {
       await openPhonePage(tester, tapKey, tab);
@@ -173,10 +174,6 @@ void main() {
       say('tab $tab: view ${library.view.kind.name}');
       await shot(tester, '2${String.fromCharCode(97 + i)}-tab-$tab');
     }
-    await tapKey(tester, 'history-stats');
-    expect(library.view.kind, ViewKind.stats);
-    await shot(tester, '2i-stats');
-    await tapKey(tester, 'history-played');
 
     // 3. A song from a tap, its menu sheet, the Stack sheet, the filter
     // sheet, the album and an artist.

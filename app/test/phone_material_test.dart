@@ -347,23 +347,30 @@ void main() {
       expect(tabOn(tester, 'history'), isTrue);
     });
 
-    testWidgets('B4: History has Played and Stats from the start', (
+    testWidgets('Stats has its own tab after History, as on the PC; '
+        'History has no Played / Stats switch (user, session 115)', (
       tester,
     ) async {
       await pumpScreen(tester);
       await tapKey(tester, 'chip-history');
       expect(library.view.kind, ViewKind.history);
-      expect(find.byKey(const ValueKey('history-switch')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('history-stats')));
+      expect(find.byKey(const ValueKey('history-switch')), findsNothing);
+      final stats = find.byKey(const ValueKey('chip-stats'));
+      await tester.ensureVisible(stats);
       await settle(tester);
+      expect(
+        tester.getRect(stats).left,
+        greaterThan(
+          tester.getRect(find.byKey(const ValueKey('chip-history'))).left,
+        ),
+        reason: 'Stats comes after History',
+      );
+      await tapKey(tester, 'chip-stats');
       expect(library.view.kind, ViewKind.stats);
-      expect(tabOn(tester, 'history'), isTrue, reason: 'Stats is History\'s');
-      // A tap on History's tab from Stats goes back to the plays.
+      expect(tabOn(tester, 'stats'), isTrue);
+      expect(tabOn(tester, 'history'), isFalse);
       await tapKey(tester, 'chip-history');
       expect(library.view.kind, ViewKind.history);
-      // Other tabs have no switch.
-      await tapKey(tester, 'chip-songs');
-      expect(find.byKey(const ValueKey('history-switch')), findsNothing);
     });
 
     testWidgets('B4: Search opens a search bar; Back returns to the tab', (
@@ -1026,8 +1033,7 @@ void main() {
       );
       filters.setPeriod(const PlayPeriod.month());
       await pumpScreen(tester);
-      await tapKey(tester, 'chip-history');
-      await tapKey(tester, 'history-stats');
+      await tapKey(tester, 'chip-stats');
       expect(library.view.kind, ViewKind.stats);
       String texts(String key) => find
           .descendant(

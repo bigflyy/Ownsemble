@@ -90,6 +90,9 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
     ('stacks', 'Stacks', const LibraryView(ViewKind.stacks)),
     ('downloads', 'Downloads', const LibraryView(ViewKind.downloads)),
     ('history', 'History', const LibraryView(ViewKind.history)),
+    // Its own tab, as on the PC (user, session 115), not a switch on
+    // History's page as Design 2 drew it.
+    ('stats', 'Stats', const LibraryView(ViewKind.stats)),
   ];
 
   /// The top tab [view] lights; none for a place opened from one.
@@ -101,7 +104,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
     ViewKind.playlists => 'playlists',
     ViewKind.stacks => 'stacks',
     ViewKind.downloads || ViewKind.stored || ViewKind.changed => 'downloads',
-    ViewKind.history || ViewKind.stats => 'history',
+    ViewKind.history => 'history',
+    ViewKind.stats => 'stats',
     _ => null,
   };
 
@@ -165,8 +169,6 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
                       // Other places draw their app bar themselves, at
                       // the top of _content, with their own buttons.
                       if (page) ?_syncNote(scheme),
-                      if (page && _topTabOf(view) == 'history')
-                        _historySwitch(view),
                       Expanded(
                         child: LayoutBuilder(
                           builder: (context, box) => _content(
@@ -277,8 +279,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
     if (_phoneStyle != PhoneStyle.material) return false;
     if (view.kind == ViewKind.artists) return widget.artists != null;
     if (view.kind == ViewKind.playlists) return widget.playlists != null;
-    // History's plays need no heading under its Played / Stats switch;
-    // Stats has its period line there (B12).
+    // History's plays need no heading; Stats has its period line there
+    // (B12).
     // For you has its line saying when VK's lists came (B14).
     if (view.kind == ViewKind.history ||
         view.kind == ViewKind.stats ||
@@ -710,8 +712,9 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
                 scheme: scheme,
                 onTap: () {
                   library.jump.clear();
-                  // A second tap on History's tab from Stats goes back to
-                  // the plays, like a tab's first page.
+                  // A tap on the lit tab from another of its pages
+                  // (Downloads' stored or changed songs) goes back to the
+                  // tab's first page.
                   if (key != on || view.kind != page.kind) library.goTo(page);
                 },
               ),
@@ -1129,37 +1132,6 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
       devices: _statsDevices(),
     );
   }
-
-  /// History's two pages, Played and Stats, under the tabs.
-  Widget _historySwitch(LibraryView view) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-    child: SizedBox(
-      width: double.infinity,
-      child: SegmentedButton<ViewKind>(
-        key: const ValueKey('history-switch'),
-        showSelectedIcon: true,
-        segments: const [
-          ButtonSegment(
-            value: ViewKind.history,
-            label: Text('Played', key: ValueKey('history-played')),
-            icon: Icon(Icons.history),
-          ),
-          ButtonSegment(
-            value: ViewKind.stats,
-            label: Text('Stats', key: ValueKey('history-stats')),
-            icon: Icon(Icons.insights_outlined),
-          ),
-        ],
-        selected: {
-          view.kind == ViewKind.stats ? ViewKind.stats : ViewKind.history,
-        },
-        onSelectionChanged: (picked) {
-          library.jump.clear();
-          library.goTo(LibraryView(picked.first));
-        },
-      ),
-    ),
-  );
 
   /// A line under the app bar while VK syncs or after a sync failed; a tap
   /// opens Settings. Nothing otherwise.
