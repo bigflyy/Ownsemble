@@ -241,7 +241,7 @@ void main() {
       await playback.playFrom(library.visible, 2);
       library.goTo(const LibraryView(ViewKind.favorites));
       await settle(tester);
-      expect(find.byKey(const ValueKey('phone-title')), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-top-row')), findsOneWidget);
       final song = playback.player.current;
 
       settings.setPhoneStyle(PhoneStyle.classic);
@@ -288,13 +288,21 @@ void main() {
             .selected ??
         false;
 
-    testWidgets('B4: the app bar and top tabs, no bottom tab bar', (
-      tester,
-    ) async {
+    testWidgets('B4: the top tabs with Search and Settings at their end, no '
+        'title row (session 115), no bottom tab bar', (tester) async {
       await pumpScreen(tester);
-      expect(find.text('Ownsemble'), findsOneWidget);
-      expect(find.byKey(const ValueKey('phone-open-search')), findsOneWidget);
-      expect(find.byKey(const ValueKey('phone-settings')), findsOneWidget);
+      expect(find.text('Ownsemble'), findsNothing);
+      expect(find.byKey(const ValueKey('phone-title')), findsNothing);
+      final row = tester.getRect(find.byKey(const ValueKey('phone-top-row')));
+      expect(row.height, 56);
+      for (final key in ['phone-tabs', 'phone-open-search', 'phone-settings']) {
+        final part = tester.getRect(find.byKey(ValueKey(key)));
+        expect(
+          part.top >= row.top && part.bottom <= row.bottom,
+          isTrue,
+          reason: '$key is on the one top row',
+        );
+      }
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.byKey(const ValueKey('tab-library')), findsNothing);
       for (final key in [

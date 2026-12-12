@@ -128,13 +128,10 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
         // with Back, as from any tab.
         final searching = _phoneSearching(view);
         final settings = view.kind == ViewKind.settings;
-        // A tab's own page: the app bar and the tabs. Settings, Search and
-        // places opened from a tab have Back and their name instead.
+        // A tab's own page: the tabs with Search and Settings at their
+        // end. Settings, Search and places opened from a tab have Back and
+        // their name instead.
         final page = _isPhoneTabPage(view) && !settings && !searching;
-        final size = MediaQuery.sizeOf(context);
-        // On its side the app bar and the tabs share one line, so the
-        // place keeps room for its songs.
-        final sideways = size.width > size.height;
         return PopScope(
           // Back is always the app's to decide, when it comes.
           canPop: false,
@@ -152,8 +149,12 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
                     children: [
                       if (searching)
                         _searchAppBar(scheme)
-                      else if (page && sideways)
+                      // No row with the app's name over the tabs (user,
+                      // session 115: "remove the Ownsemble text"): the
+                      // tabs say where you are, and the list gets the room.
+                      else if (page)
                         SizedBox(
+                          key: const ValueKey('phone-top-row'),
                           height: 56,
                           child: Row(
                             children: [
@@ -161,11 +162,7 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
                               ..._appBarActions(),
                             ],
                           ),
-                        )
-                      else if (page) ...[
-                        _materialAppBar(scheme),
-                        SizedBox(height: 48, child: _topTabRow(scheme, view)),
-                      ],
+                        ),
                       // Other places draw their app bar themselves, at
                       // the top of _content, with their own buttons.
                       if (page) ?_syncNote(scheme),
@@ -210,7 +207,7 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
     );
   }
 
-  /// Search and Settings, at the end of the app bar.
+  /// Search and Settings, at the end of the tab row.
   List<Widget> _appBarActions() => [
     IconButton(
       key: const ValueKey('phone-open-search'),
@@ -231,34 +228,6 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
       ),
     ),
   ];
-
-  /// The app's name, Search and Settings: the bar over every tab.
-  Widget _materialAppBar(ColorScheme scheme) => SizedBox(
-    height: 64,
-    child: Row(
-      children: [
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.only(left: 16),
-            child: KeyedSubtree(
-              key: const ValueKey('phone-title'),
-              child: Text(
-                'Ownsemble',
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 22,
-                  height: 28 / 22,
-                  fontWeight: FontWeight.w500,
-                  color: scheme.onSurface,
-                ),
-              ),
-            ),
-          ),
-        ),
-        ..._appBarActions(),
-      ],
-    ),
-  );
 
   /// Whether the search bar is on top: the Search tab's songs, not a place
   /// opened from its results.

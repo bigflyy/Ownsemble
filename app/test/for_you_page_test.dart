@@ -736,7 +736,11 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.byKey(const ValueKey('chip-forYou')));
+      // The tab may be past the edge of its row, as on a real phone.
+      final tab = find.byKey(const ValueKey('chip-forYou'));
+      await tester.ensureVisible(tab);
+      await tester.pumpAndSettle();
+      await tester.tap(tab);
       await tester.pump();
       await tester.pumpAndSettle();
     }
@@ -847,7 +851,10 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.byKey(const ValueKey('chip-forYou')));
+      final tab = find.byKey(const ValueKey('chip-forYou'));
+      await tester.ensureVisible(tab);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(tab);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(forYou.refreshing, isTrue);
