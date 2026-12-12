@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/library/track.dart';
+import 'package:ownsemble/lyrics/lyrics_controller.dart';
 import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/devices_controller.dart';
@@ -290,4 +291,81 @@ String stateDifference(Map<String, Object?> here, Map<String, Object?> there) {
     );
   }
   return out.join('; ');
+}
+
+/// What the Lyrics place shows for the song [lyrics] shows (plan 18 A4):
+/// the source, whether a kept fit times it, and the lines as they show
+/// (fit applied), so two devices can be compared. Never printed whole.
+Map<String, Object?> shownLyricsView(LyricsController lyrics) {
+  final state = lyrics.state;
+  if (state is! LyricsShown) {
+    return {'source': state.runtimeType.toString(), 'fitted': false};
+  }
+  final shown = state.lyrics;
+  return {
+    'source': shown.source,
+    'fitted': lyrics.isFitted(shown),
+    'lines': lyrics.timedOf(shown).linesToJson(),
+  };
+}
+
+/// Waits until [lyrics] is done asking for [track] (nothing loading, no
+/// better answer still coming), then a few seconds more for a late answer;
+/// what it shows then ([shownLyricsView]).
+Future<Map<String, Object?>> settledLyrics(
+  WidgetTester tester,
+  SyncCheck check,
+  LyricsController lyrics,
+  Track track,
+) async {
+  bool settled() {
+    final state = lyrics.state;
+    return lyrics.track?.id == track.id &&
+        state is! LyricsLoading &&
+        !(state is LyricsShown && state.refreshing);
+  }
+
+  await check.waitUntil(
+    tester,
+    settled,
+    timeout: const Duration(seconds: 90),
+    what: 'the lyrics of row ${track.id} to settle',
+  );
+  await check.idle(tester, const Duration(seconds: 4));
+  await check.waitUntil(
+    tester,
+    settled,
+    timeout: const Duration(seconds: 90),
+    what: 'the lyrics of row ${track.id} to settle again',
+  );
+  return shownLyricsView(lyrics);
+}
+
+/// One line about a [shownLyricsView] for the log: no text.
+String lyricsViewLine(Map<String, Object?> view) {
+  final lines = view['lines'] as String?;
+  final count = lines == null ? 0 : (jsonDecode(lines) as List).length;
+  return '${view['source']}${view['fitted'] == true ? ' fitted' : ''}, '
+      '$count lines';
+}
+
+/// Where two [shownLyricsView]s differ, without text; empty when equal.
+String lyricsViewDifference(
+  Map<String, Object?> here,
+  Map<String, Object?> there,
+) {
+  if (here['source'] != there['source'] || here['fitted'] != there['fitted']) {
+    return 'shows ${lyricsViewLine(here)} vs ${lyricsViewLine(there)}';
+  }
+  if (here['lines'] == there['lines']) return '';
+  final a = jsonDecode(here['lines'] as String? ?? '[]') as List;
+  final b = jsonDecode(there['lines'] as String? ?? '[]') as List;
+  if (a.length != b.length) return '${a.length} lines vs ${b.length}';
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i] as Map, y = b[i] as Map;
+    if (x['t'] != y['t']) return 'line $i text differs';
+    if (x['s'] != y['s']) return 'line $i starts ${x['s']} vs ${y['s']}';
+    if (jsonEncode(x) != jsonEncode(y)) return 'line $i word times differ';
+  }
+  return 'lines differ';
 }

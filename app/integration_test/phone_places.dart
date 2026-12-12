@@ -62,3 +62,13 @@ Future<void> openPhoneSettings(WidgetTester tester, TapKey tapKey) async {
   }
   await tapKey(tester, 'phone-settings');
 }
+
+/// Opens Settings' devices part: the new layout shows Settings as groups,
+/// so its Devices group is opened too; Classic shows it on the page.
+Future<void> openPhoneDevices(WidgetTester tester, TapKey tapKey) async {
+  await openPhoneSettings(tester, tapKey);
+  await tester.pump(const Duration(milliseconds: 400));
+  if (_shows('settings-group-devices')) {
+    await tapKey(tester, 'settings-group-devices');
+  }
+}
