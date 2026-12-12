@@ -84,6 +84,7 @@ import 'year_report_page.dart';
 import 'version_marks.dart';
 import 'phone_player.dart';
 import 'vk_accounts.dart';
+import 'tab_switch_log.dart';
 
 part 'library_screen_phone.dart';
 part 'library_screen_phone_classic.dart';

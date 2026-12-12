@@ -80,6 +80,7 @@ import 'vk/vk_client.dart';
 import 'vk/sealed_session_folder.dart';
 import 'vk/vk_login_window.dart';
 import 'vk/vk_session.dart';
+import 'ui/tab_switch_log.dart';
 
 /// How many decoded covers stay in memory.
 const maxDecodedCovers = 600;
@@ -302,6 +303,7 @@ Future<void> main(List<String> args) async {
         '${DateTime.now().toIso8601String()} $line\n',
         mode: FileMode.append,
       );
+  tabSwitchLog = logPerf;
 
   final account = VkAccounts(
     vault: options.vkSessions.isNotEmpty

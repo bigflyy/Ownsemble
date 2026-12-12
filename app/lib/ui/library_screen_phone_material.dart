@@ -684,7 +684,10 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
                   // A tap on the lit tab from another of its pages
                   // (Downloads' stored or changed songs) goes back to the
                   // tab's first page.
-                  if (key != on || view.kind != page.kind) library.goTo(page);
+                  if (key != on || view.kind != page.kind) {
+                    logTabSwitch(on ?? 'other', key);
+                    library.goTo(page);
+                  }
                 },
               ),
             ),
