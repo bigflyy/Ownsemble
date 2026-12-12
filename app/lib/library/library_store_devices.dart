@@ -405,8 +405,21 @@ extension _Recording on LibraryStore {
           'placed': _json(row['placed']),
           'sureShare': (row['sure_share'] as num).toDouble(),
           'fittedMs': row['fitted_at_ms'],
+          // The text the fit is for (format 2, plan 18): another device's
+          // own answer of the source may differ, and the fit holds only
+          // for this one.
+          ...?_fittedText(ref, source, row['lyrics_hash'] as String),
         },
       };
+
+  /// The source's stored lyrics of [ref] as a fit's change carries them,
+  /// when they are the text the fit was made for ([hash]); null otherwise.
+  Map<String, Object?>? _fittedText(String ref, String source, String hash) {
+    final lyrics = lyricsOf(source, ref);
+    final found = lyrics?.lyrics;
+    if (found == null || lyricsHashOf(found) != hash) return null;
+    return {'body': found.linesToJson(), 'meta': lyrics!.meta};
+  }
 
   Map<String, Object?>? _languageValue(String ref) => switch (_db.select(
     'SELECT language FROM hear_languages WHERE ref = ?',
@@ -810,12 +823,53 @@ extension LibraryMerge on LibraryStore {
           applied++;
         }
       }
+      if ((before[ChangeKind.lyricsFit.name] ?? 0) < 2 && changes.recording) {
+        _sendFitsWithText();
+      }
     }
     if (before == null || applied > 0 || !_sameFormats(before, now)) {
       writeSetting(readFormatsSetting, jsonEncode(now));
     }
     return applied;
   });
+
+  /// Stores the text a received fit was made for as [source]'s answer for
+  /// [ref], when this device's own differs or is missing (plan 18): the fit
+  /// holds only for that text. A change without one (format 1) or with a
+  /// text that is not the fit's leaves the stored answer alone.
+  void _keepFittedText(String ref, String source, Map<String, Object?> value) {
+    final body = value['body'];
+    final hash = value['lyricsHash'];
+    if (body is! String || hash is! String) return;
+    final Lyrics text;
+    try {
+      text = Lyrics(source: source, lines: Lyrics.linesFromJson(body));
+    } on Object {
+      return;
+    }
+    if (lyricsHashOf(text) != hash) return;
+    final own = lyricsOf(source, ref)?.lyrics;
+    if (own != null && lyricsHashOf(own) == hash) return;
+    saveLyrics(source, ref, text, meta: value['meta'] as String?);
+  }
+
+  /// After an update from a build whose fits carried no text: records this
+  /// device's fits again, with the text each was made for, so the other
+  /// devices get it (plan 18). Fits whose text is no longer stored here
+  /// are left as they are.
+  void _sendFitsWithText() {
+    for (final row in _db.select('SELECT ref, source FROM lyrics_fits')) {
+      final ref = row['ref'] as String;
+      final source = row['source'] as String;
+      final value = _fitValue(ref, source);
+      if (value == null || !value.containsKey('body')) continue;
+      changes.record(
+        ChangeKind.lyricsFit,
+        '${_Recording.uploadKey(ref)}/$source',
+        value,
+      );
+    }
+  }
 
   static bool _sameFormats(Map<String, int> a, Map<String, int> b) =>
       a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
@@ -1021,6 +1075,7 @@ extension LibraryMerge on LibraryStore {
               text(value['placed']),
             ],
           );
+          _keepFittedText(ref, source, value);
         }
       case ChangeKind.hearLanguage:
         final ref = _refOf(key);

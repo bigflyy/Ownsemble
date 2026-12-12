@@ -23,7 +23,11 @@ enum ChangeKind {
 
   /// The format of this kind's `value` this build writes and reads. A
   /// change of a newer format is held, never read with fields dropped.
-  int get format => 1;
+  /// lyricsFit 2 (plan 18): the fitted text comes along (`body`, `meta`).
+  int get format => switch (this) {
+    lyricsFit => 2,
+    _ => 1,
+  };
 }
 
 /// Test hook for the real check of a change from a newer build (plan 15
