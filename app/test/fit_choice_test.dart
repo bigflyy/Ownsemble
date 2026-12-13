@@ -185,6 +185,87 @@ void main() {
     });
   });
 
+  group('review of B3 (Opus, session 119)', () {
+    test(
+      'a fit made again on this device ends a "don\'t use" choice',
+      () async {
+        store.saveLyricsFit('1_0', 'lrclib', fitOf());
+        final lyrics = await shown();
+        lyrics.chooseFit(shownOf(lyrics), false);
+        expect(lyrics.isFitted(shownOf(lyrics)), isFalse);
+        lyrics.keepFit('1_0', 'lrclib', fitOf());
+        expect(lyrics.fitChoiceOf(shownOf(lyrics)), isNull);
+        expect(lyrics.isFitted(shownOf(lyrics)), isTrue);
+      },
+    );
+
+    test("another upload's fit for other words is not offered", () async {
+      store.saveLyricsFit(
+        '2_0',
+        'lrclib',
+        StoredFit(
+          lyricsHash: 'another text',
+          audioBytes: 4000000,
+          starts: const [12000, 23000],
+          sureShare: 0.9,
+          fittedAtMs: 1,
+        ),
+      );
+      final lyrics = await shown();
+      expect(lyrics.fitMissOf(shownOf(lyrics)), isNull);
+    });
+
+    test(
+      "this upload's failed fit does not block another upload's good one",
+      () async {
+        store
+          ..saveLyricsFit(
+            '1_0',
+            'lrclib',
+            StoredFit(
+              lyricsHash: lyricsHashOf(text),
+              audioBytes: 5000000,
+              // Made on another copy: it plays 10 s shorter than this one.
+              audioMs: 190000,
+              starts: null,
+              sureShare: 0.2,
+              fittedAtMs: 1,
+            ),
+          )
+          ..saveLyricsFit('2_0', 'lrclib', fitOf());
+        bytes = 4001046;
+        seconds = 199.7;
+        final lyrics = await shown();
+        expect(
+          lyrics.fitMissOf(shownOf(lyrics))!.reason,
+          FitMissReason.otherUpload,
+        );
+        lyrics.chooseFit(shownOf(lyrics), true);
+        expect(lyrics.isFitted(shownOf(lyrics)), isTrue);
+      },
+    );
+
+    test("the PC's own fit stays its own after the phone sent it again", () {
+      final pc = Install(pcId, [song_('-1_2')], account: 1);
+      final phone = Install(phoneId, [song_('-1_2')], account: 1);
+      addTearDown(pc.close);
+      addTearDown(phone.close);
+      pc.store
+        ..saveLyrics('lrclib', '-1_2', text)
+        ..saveLyricsFit('-1_2', 'lrclib', fitOf());
+      phone.takeFrom(pc);
+      phone.store.changes.record(
+        ChangeKind.lyricsFit,
+        'vk:-1_2/lrclib',
+        pc.held().lastWhere((c) => c.kind == ChangeKind.lyricsFit.name).value
+            as Map<String, Object?>,
+      );
+      pc.takeFrom(phone);
+      expect(pc.store.lyricsFitFromAnotherDevice('-1_2', 'lrclib'), isFalse);
+      expect(phone.store.lyricsFitFromAnotherDevice('-1_2', 'lrclib'), isTrue);
+    });
+  });
+
   group('the phone credit line', () {
     final songs = StreamController<Track?>.broadcast();
     tearDownAll(songs.close);

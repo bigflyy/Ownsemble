@@ -1066,11 +1066,12 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   }
 
   /// Whether the kept fit of [source]'s lines of the upload [ref] came from
-  /// another of the user's devices (plan 18 B2): another device recorded
-  /// this very fit (the same fitting time). Not only the newest change: a
-  /// device sends received fits again under its own id after an update
-  /// (plan 18 A3), and they are still the other device's (B3c). False
-  /// while sync is off, when this device made it, and when none is kept.
+  /// another of the user's devices (plan 18 B2): the first change that
+  /// carried this very fit (the same fitting time) was another device's.
+  /// Not the newest: a device sends received fits again under its own id
+  /// after an update (plan 18 A3), and they stay the device's that made
+  /// them, on both sides (B3c, review of B3). False while sync is off and
+  /// when none is kept.
   bool lyricsFitFromAnotherDevice(String ref, String source) {
     final own = changes.device;
     if (own == null) return false;
@@ -1080,16 +1081,22 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     ).firstOrNull?['fitted_at_ms'];
     if (fitted == null) return false;
     for (final row in _db.select(
-      'SELECT change FROM sync_changes WHERE kind = ? AND key = ? '
-      'AND device != ? AND device NOT IN (SELECT device FROM sync_own_devices)',
-      [ChangeKind.lyricsFit.name, '${_Recording.uploadKey(ref)}/$source', own],
+      'SELECT device, change FROM sync_changes WHERE kind = ? AND key = ? '
+      'ORDER BY hlc_ms ASC, hlc_n ASC, device ASC, seq ASC',
+      [ChangeKind.lyricsFit.name, '${_Recording.uploadKey(ref)}/$source'],
     )) {
       try {
         final value = SyncChange.parse(row['change'] as String).value;
-        if (value is Map && value['fittedMs'] == fitted) return true;
+        if (value is! Map || value['fittedMs'] != fitted) continue;
       } on FormatException {
         // A change this build cannot read says nothing about the fit.
+        continue;
       }
+      final device = row['device'] as String;
+      return device != own &&
+          _db.select('SELECT 1 FROM sync_own_devices WHERE device = ?', [
+            device,
+          ]).isEmpty;
     }
     return false;
   }

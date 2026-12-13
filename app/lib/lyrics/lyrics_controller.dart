@@ -325,10 +325,14 @@ class LyricsController extends ChangeNotifier {
     final choice = _fitChoiceAt(key, source);
     if (choice == false) return null;
     final fit = _fitAt(key, source);
-    if (fit != null &&
-        fit.isFor(lyrics) &&
-        (choice == true || track == null || _isFittedFile(fit, track))) {
-      return fit;
+    if (fit != null && fit.isFor(lyrics)) {
+      if (choice == true) {
+        // Used anyway: only a fit that moved lines; a failed one here
+        // leaves room for another upload's (review of B3).
+        if (fit.fits) return fit;
+      } else if (track == null || _isFittedFile(fit, track)) {
+        return fit;
+      }
     }
     if (choice != true || track == null) return null;
     for (final other in uploadKeysOf?.call(track) ?? const <String>[]) {
@@ -1518,7 +1522,9 @@ class LyricsController extends ChangeNotifier {
       }
     }
     for (final other in uploadKeysOf?.call(track) ?? const <String>[]) {
-      if (other == key || !(_fitAt(other, source)?.fits ?? false)) continue;
+      final found = other == key ? null : _fitAt(other, source);
+      // Only a fit for these very words could be used here (review of B3).
+      if (found == null || !found.fits || !found.isFor(lyrics)) continue;
       return FitMiss(
         FitMissReason.otherUpload,
         fromAnotherDevice: fitFromAnotherDevice?.call(other, source) ?? false,
@@ -1742,6 +1748,15 @@ class LyricsController extends ChangeNotifier {
       }
     } else {
       saveFit!(key, source, fit);
+    }
+    // A fit made here again is the one to use: a choice made about the
+    // fit before it ends (review of B3; else the new fit stays hidden).
+    if (fit != null) {
+      if (saveFitChoice == null) {
+        _fitChoices.remove('$key|$source');
+      } else {
+        saveFitChoice!(key, source, null);
+      }
     }
     if (!keepOffset) _keepOffset(key, _fitted(source), 0);
     log?.call(
