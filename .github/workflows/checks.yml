@@ -86,3 +86,25 @@ jobs:
       # Unsigned debug build: proves the app builds. The signed release is
       # built on the developer's PC only.
       - run: flutter build apk --debug
+
+  linux:
+    name: Release build (Linux desktop)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      # Flutter's Linux desktop needs these (docs.flutter.dev, Linux setup).
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Proves the app builds for the move to Linux; nothing is published.
+      - run: flutter build linux --release
