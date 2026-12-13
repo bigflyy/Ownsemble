@@ -3,7 +3,8 @@
 /// plays (flat while paused or when the system asks for less motion), the
 /// part saved on the phone a lighter band ahead of it, a short upright
 /// handle, and the times under it. A tap or a drag seeks. The PC keeps its
-/// own slider (SeekRow in player_bar.dart).
+/// own slider (SeekRow in player_bar.dart) and draws only its played part as
+/// the same wave ([WavySliderTrackShape], plan 17 D8).
 library;
 
 import 'dart:math' as math;
@@ -176,6 +177,84 @@ class _WavySeekBarState extends State<WavySeekBar>
       ),
     );
   }
+}
+
+/// The PC seek slider's track while a song plays (plan 17 D8): the rest and
+/// the saved band as the usual rounded track, the played part as the phone's
+/// moving wave. [phase] is how far the wave has moved, 0 to 1 of a wave
+/// length; the caller rebuilds the slider with a new shape each frame.
+class WavySliderTrackShape extends RoundedRectSliderTrackShape {
+  const WavySliderTrackShape({required this.phase});
+
+  final double phase;
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required TextDirection textDirection,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isDiscrete = false,
+    bool isEnabled = false,
+    double additionalActiveTrackHeight = 2,
+  }) {
+    final played = sliderTheme.activeTrackColor;
+    // A right-to-left bar or a theme without a colour: the plain track.
+    final plain = textDirection == TextDirection.rtl || played == null;
+    // The usual track with its played part left clear for the wave.
+    super.paint(
+      context,
+      offset,
+      parentBox: parentBox,
+      sliderTheme: plain
+          ? sliderTheme
+          : sliderTheme.copyWith(activeTrackColor: Colors.transparent),
+      enableAnimation: enableAnimation,
+      textDirection: textDirection,
+      thumbCenter: thumbCenter,
+      secondaryOffset: secondaryOffset,
+      isDiscrete: isDiscrete,
+      isEnabled: isEnabled,
+      additionalActiveTrackHeight: additionalActiveTrackHeight,
+    );
+    if (plain) return;
+    final track = getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+    );
+    final stroke = sliderTheme.trackHeight ?? 4;
+    final mid = track.center.dy;
+    // Round ends stick out by half the stroke: start and stop inside.
+    final start = track.left + stroke / 2;
+    final end = thumbCenter.dx;
+    if (end <= start) return;
+    final path = Path()..moveTo(start, _waveY(start - track.left, mid));
+    for (var x = start + 1; x < end; x += 1) {
+      path.lineTo(x, _waveY(x - track.left, mid));
+    }
+    path.lineTo(end, _waveY(end - track.left, mid));
+    context.canvas.drawPath(
+      path,
+      Paint()
+        ..color = played
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke,
+    );
+  }
+
+  /// The wave's height at [along] dp from the bar's start, as on the phone.
+  double _waveY(double along, double mid) =>
+      mid +
+      _waveAmplitude * math.sin(2 * math.pi * (along / _waveLength - phase));
 }
 
 /// Draws the bar: the played part (a wave or a line) up to the handle, the

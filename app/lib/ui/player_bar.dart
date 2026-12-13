@@ -17,6 +17,7 @@ import 'sources_scope.dart';
 import '../library/clock_text.dart';
 import 'theme.dart';
 import 'version_marks.dart';
+import 'wavy_seek.dart' show WavySliderTrackShape;
 
 /// Width of the side panel.
 const sidePanelWidth = 380.0;
@@ -983,7 +984,9 @@ enum SeekLayout {
 /// While the handle is dragged the bar follows the mouse, not the playing
 /// position, and the song moves there when the mouse is released; a click
 /// moves there at once. Clicking the time switches between total and
-/// remaining.
+/// remaining. While the song plays, the played part is the phone's moving
+/// wave (plan 17 D8); paused, dragged or with less motion asked for, it is
+/// the plain bar.
 class SeekRow extends StatefulWidget {
   const SeekRow({super.key, required this.playback, required this.layout});
 
@@ -994,9 +997,30 @@ class SeekRow extends StatefulWidget {
   State<SeekRow> createState() => _SeekRowState();
 }
 
-class _SeekRowState extends State<SeekRow> {
+class _SeekRowState extends State<SeekRow> with SingleTickerProviderStateMixin {
   /// Where the handle is while dragging, in seconds; null when not dragging.
   double? _dragSeconds;
+
+  /// Moves the wave along: one wave length every 1.6 s, as on the phone.
+  late final AnimationController _wave = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1600),
+  );
+
+  @override
+  void dispose() {
+    _wave.dispose();
+    super.dispose();
+  }
+
+  /// Runs the wave only while it is shown.
+  void _setWave(bool moving) {
+    if (moving && !_wave.isAnimating) {
+      _wave.repeat();
+    } else if (!moving && _wave.isAnimating) {
+      _wave.stop();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1009,15 +1033,26 @@ class _SeekRowState extends State<SeekRow> {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final storage = player.storage;
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     return ListenableBuilder(
       // A paused song keeps saving, so the band moves without positions.
-      listenable: Listenable.merge([?storage?.progress]),
+      listenable: Listenable.merge([?storage?.progress, player.playing]),
       builder: (context, _) => StreamBuilder<Duration>(
         stream: player.isReady ? player.positions : null,
         builder: (context, _) {
           final hasSong = player.current != null;
           final total = hasSong ? player.duration : Duration.zero;
           final totalSeconds = total.inMilliseconds / 1000;
+          final wavy =
+              hasSong &&
+              totalSeconds > 0 &&
+              player.playing.value &&
+              !still &&
+              _dragSeconds == null;
+          // After the frame: starting a ticker is no work for a build.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _setWave(wavy);
+          });
           final playingSeconds = hasSong
               ? (player.position.inMilliseconds / 1000).clamp(0.0, totalSeconds)
               : 0.0;
@@ -1027,7 +1062,7 @@ class _SeekRowState extends State<SeekRow> {
               ? '-${formatDuration(total - at)}'
               : formatDuration(total);
           final max = totalSeconds <= 0 ? 1.0 : totalSeconds;
-          final slider = Slider(
+          Widget slider = Slider(
             key: const ValueKey('seek'),
             value: shown,
             max: max,
@@ -1047,6 +1082,24 @@ class _SeekRowState extends State<SeekRow> {
               );
               if (mounted) setState(() => _dragSeconds = null);
             },
+          );
+          // The same wrapping whether the wave shows or not, so the slider
+          // keeps its state (a drag in progress) when the wave stops. Its own
+          // layer: the wave repaints every frame, the bar around it not.
+          final plain = slider;
+          final theme = SliderTheme.of(context);
+          slider = RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _wave,
+              builder: (context, _) => SliderTheme(
+                data: wavy
+                    ? theme.copyWith(
+                        trackShape: WavySliderTrackShape(phase: _wave.value),
+                      )
+                    : theme,
+                child: plain,
+              ),
+            ),
           );
           final position = Text(formatDuration(at), style: style);
           final endButton = TextButton(

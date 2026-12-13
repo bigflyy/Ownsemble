@@ -24,6 +24,7 @@ import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/sync_controller.dart';
 import 'package:ownsemble/ui/theme.dart';
 import 'package:ownsemble/ui/type_jump.dart';
+import 'package:ownsemble/ui/wavy_seek.dart';
 
 /// A player that accepts songs without opening any audio, so the panel shows
 /// a song as it does in the app.
@@ -2099,6 +2100,96 @@ void main() {
       await expectLater(download, throwsA(isA<StateError>()));
       await tester.pump();
       expect(find.byKey(ValueKey('filling-${song.id}')), findsNothing);
+    });
+  });
+
+  // Plan 17 D8, user 2026-12-13: "Yes, wave on the PC too". The PC seek
+  // bar's played part is the phone's moving wave while a song plays.
+  group('the seek bar wave', () {
+    late _StartedPlayer player;
+
+    SliderTrackShape? trackOf(WidgetTester tester) =>
+        SliderTheme.of(tester.element(find.byKey(const ValueKey('seek'))))
+            .trackShape;
+
+    double? phaseOf(WidgetTester tester) => switch (trackOf(tester)) {
+      final WavySliderTrackShape wave => wave.phase,
+      _ => null,
+    };
+
+    Future<void> showSong(WidgetTester tester, {required bool playing}) async {
+      player = _StartedPlayer();
+      await player.play(library.all.firstWhere((t) => t.id == ids[0]));
+      player.playing.value = playing;
+      await pumpShell(tester, player: player);
+      // The wave starts after the first frame.
+      await tester.pump();
+    }
+
+    /// Pauses, so no ticker runs past the test.
+    Future<void> stop(WidgetTester tester) async {
+      player.playing.value = false;
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('moves while playing, plain bar when paused', (tester) async {
+      await showSong(tester, playing: true);
+      expect(trackOf(tester), isA<WavySliderTrackShape>());
+      final before = phaseOf(tester)!;
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(phaseOf(tester), isNot(before), reason: 'the wave moves');
+
+      await stop(tester);
+      expect(trackOf(tester), isNot(isA<WavySliderTrackShape>()));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a paused song shows the plain bar', (tester) async {
+      await showSong(tester, playing: false);
+      expect(trackOf(tester), isNot(isA<WavySliderTrackShape>()));
+    });
+
+    testWidgets('stands still when the system asks for less motion', (
+      tester,
+    ) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await showSong(tester, playing: true);
+      expect(trackOf(tester), isNot(isA<WavySliderTrackShape>()));
+      await stop(tester);
+    });
+
+    testWidgets('a drag keeps going when the wave stops for it', (
+      tester,
+    ) async {
+      await showSong(tester, playing: true);
+      final bar = tester.getRect(find.byKey(const ValueKey('seek')));
+      final drag = await tester.startGesture(
+        bar.centerLeft + const Offset(40, 0),
+      );
+      await tester.pump();
+      await drag.moveTo(bar.center);
+      await tester.pump();
+      expect(
+        trackOf(tester),
+        isNot(isA<WavySliderTrackShape>()),
+        reason: 'plain while dragging',
+      );
+      // Still dragging: the time follows the mouse to about the middle of
+      // the 200 s song, not the playing 0:20.
+      await drag.moveTo(bar.center + const Offset(1, 0));
+      await tester.pump();
+      expect(find.text('0:20'), findsNothing);
+      await drag.up();
+      await tester.pump();
+      await tester.pump();
+      expect(trackOf(tester), isA<WavySliderTrackShape>());
+      await stop(tester);
+      expect(tester.takeException(), isNull);
     });
   });
 
