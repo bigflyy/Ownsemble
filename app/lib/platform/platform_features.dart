@@ -139,6 +139,18 @@ const androidChannel = MethodChannel('ownsemble/android');
 Future<String?> androidFilesDir() =>
     androidChannel.invokeMethod<String>('filesDir');
 
+/// The app's folder in the phone's shared storage on Android
+/// (`Android/data/<app>/files`), which adb can read on a release build, unlike
+/// [androidFilesDir]. Null when there is none (shared storage not mounted,
+/// or an older Android side without the call).
+Future<String?> androidExternalFilesDir() async {
+  try {
+    return await androidChannel.invokeMethod<String>('externalFilesDir');
+  } on Object {
+    return null;
+  }
+}
+
 /// This device's name for the other devices of a sync group (plan 15):
 /// "PC (Windows)", or the phone's own name with "(Android)".
 Future<String> thisDeviceName() async {

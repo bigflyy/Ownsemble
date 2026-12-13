@@ -304,6 +304,36 @@ Future<void> main(List<String> args) async {
         mode: FileMode.append,
       );
   tabSwitchLog = logPerf;
+  if (Platform.isAndroid && options.benchFile == null) {
+    // Plan 17 D6: perf.log is in private storage, which adb cannot read on
+    // a release build, so tab-switch lines also go to the app's folder in
+    // shared storage. Tab names and times only.
+    unawaited(
+      androidExternalFilesDir().then((dir) {
+        if (dir == null) return;
+        final file = File(p.join(dir, 'tab-switch.log'));
+        try {
+          // Kept small: started again once past 256 KB.
+          if (file.existsSync() && file.lengthSync() > 256 * 1024) {
+            file.deleteSync();
+          }
+        } on FileSystemException {
+          // Unreadable shared storage: the next write fails quietly too.
+        }
+        tabSwitchLog = (line) {
+          logPerf(line);
+          try {
+            file.writeAsStringSync(
+              '${DateTime.now().toIso8601String()} $line\n',
+              mode: FileMode.append,
+            );
+          } on FileSystemException {
+            // Shared storage gone (unmounted): perf.log still has the line.
+          }
+        };
+      }),
+    );
+  }
 
   final account = VkAccounts(
     vault: options.vkSessions.isNotEmpty

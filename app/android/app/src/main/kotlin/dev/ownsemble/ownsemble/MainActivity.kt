@@ -76,6 +76,11 @@ object AndroidChannel {
                 when (call.method) {
                     // The app's own files folder: the data folder lives in it.
                     "filesDir" -> result.success(context.filesDir.absolutePath)
+                    // The app's folder in shared storage, which adb reads
+                    // on a release build (plan 17 D6 tab-switch times).
+                    "externalFilesDir" -> result.success(
+                        context.getExternalFilesDir(null)?.absolutePath,
+                    )
                     // The phone's name as its owner sees it ("Redmi Note 14
                     // Pro"), for Your devices; the model when none is set.
                     "deviceName" -> result.success(
