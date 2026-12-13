@@ -164,11 +164,25 @@ void main() {
     final ref = next.refOf(_account.id, next.shown.single.lists.first);
     expect(next.cached(ref), hasLength(3));
     expect(vk.calls, hasLength(reads), reason: 'VK is not asked');
-    // A read that comes after the lists were needed changes nothing.
+    // Lists needed while the background read runs are read at once; the
+    // background read is then dropped, so a refresh's newer lists stay.
     final third = background();
+    var thirdTold = 0;
+    third.addListener(() => thirdTold++);
+    final reading = third.preload();
     expect(third.hasLists, isTrue);
-    await third.preload();
+    third.shown.single.lists.first;
+    await reading;
+    expect(thirdTold, 0, reason: 'the dropped read tells nothing');
     expect(third.shown.single.lists, hasLength(2));
+    // Two quick writes in the background: the last one is the file.
+    await third.refresh();
+    vk.items.removeAt(0);
+    await third.refresh();
+    await third.cacheWritten;
+    final fourth = background();
+    await fourth.preload();
+    expect(fourth.shown.single.lists, hasLength(1));
   });
 
   test('the next refresh reads only playlists whose time or count moved, '
