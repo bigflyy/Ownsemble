@@ -383,8 +383,12 @@ class _LyricsPageState extends State<LyricsPage> {
             : refreshing
             ? 'Words only, from $label; looking for timed lyrics...'
             : 'Words only, from $label: no source has times for this song';
-        // Plan 18 B2: a kept fit that does not hold here says why.
-        final missNote = fitMissNote(widget.lyrics.fitMissOf(lyrics));
+        // Plan 18 B2: a kept fit that does not hold here says why; B3b: the
+        // user's own choice on this device, and the button to change it.
+        final miss = widget.lyrics.fitMissOf(lyrics);
+        final choice = widget.lyrics.fitChoiceOf(lyrics);
+        final fitNote = fitChoiceNote(choice, fitted: fitted, miss: miss);
+        final choiceAction = fitChoiceAction(choice, miss);
         return LyricsLines(
           lyrics: widget.lyrics.pausedOf(lyrics),
           offsetMs: widget.lyrics.offsetOf(lyrics.source),
@@ -393,15 +397,51 @@ class _LyricsPageState extends State<LyricsPage> {
           seek: widget.seek,
           byWord: widget.byWord,
           isPlaying: widget.isPlaying,
-          header: Text(
-            '$credit$missNote',
-            key: const ValueKey('lyrics-credit'),
-            style: TextStyle(color: colors.dim2, fontSize: 13),
+          header: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$credit$fitNote',
+                key: const ValueKey('lyrics-credit'),
+                style: TextStyle(color: colors.dim2, fontSize: 13),
+              ),
+              if (choiceAction case (final label, final use))
+                TextButton(
+                  key: const ValueKey('lyrics-fit-choice'),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => widget.lyrics.chooseFit(lyrics, use),
+                  child: Text(label),
+                ),
+            ],
           ),
         );
     }
   }
 }
+
+/// The credit line's end about the song's fit on this device (plan 18 B2,
+/// B3b): the user's choice when they made one, else why a kept fit does
+/// not hold here, else nothing.
+String fitChoiceNote(bool? choice, {required bool fitted, FitMiss? miss}) =>
+    switch (choice) {
+      true when fitted => ' (your choice on this device)',
+      false => '; the fit is not used on this device (your choice)',
+      _ => fitMissNote(miss),
+    };
+
+/// The button under the credit line (plan 18 B3b), as its label and the
+/// choice it makes: back to the automatic rule after a choice, or use a
+/// kept fit of another copy or upload anyway; null for none. A fit for
+/// other words is never offered: its times are for another text.
+(String, bool?)? fitChoiceAction(bool? choice, FitMiss? miss) => choice != null
+    ? ('Back to automatic', null)
+    : miss != null && miss.reason != FitMissReason.otherWords
+    ? ('Use the fit anyway', true)
+    : null;
 
 /// The credit line over heard words (I2f): where they come from, and the
 /// rough mark of words the models were not sure of.

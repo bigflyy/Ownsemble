@@ -2306,10 +2306,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
             : ', may not match this recording'}'
         '${other == null ? '' : ', words of another version'}'
         '${offset == 0 ? '' : ', ${lyricsOffsetText(offset)}'}'
-        // Plan 18 B2: a kept fit that does not hold here says why.
-        '${switch (lyrics.fitMissOf(state.lyrics)) {
-          null => '',
-          final miss => ', not fitted here: ${fitMissText(miss)}',
+        // Plan 18 B2, B3b: the user's choice on this device, or why a kept
+        // fit does not hold here.
+        '${switch ((lyrics.fitChoiceOf(state.lyrics), lyrics.fitMissOf(state.lyrics))) {
+          (true, _) when fit?.fits ?? false => ', your choice on this device',
+          (false, _) => ', fit not used on this device (your choice)',
+          (_, final miss?) => ', not fitted here: ${fitMissText(miss)}',
+          _ => '',
         }}';
   }
 

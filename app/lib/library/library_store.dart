@@ -1066,18 +1066,62 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   }
 
   /// Whether the kept fit of [source]'s lines of the upload [ref] came from
-  /// another of the user's devices (plan 18 B2): the newest change for it
-  /// was recorded by another device. False while sync is off, when this
-  /// device made it, and when none is held.
+  /// another of the user's devices (plan 18 B2): another device recorded
+  /// this very fit (the same fitting time). Not only the newest change: a
+  /// device sends received fits again under its own id after an update
+  /// (plan 18 A3), and they are still the other device's (B3c). False
+  /// while sync is off, when this device made it, and when none is kept.
   bool lyricsFitFromAnotherDevice(String ref, String source) {
     final own = changes.device;
     if (own == null) return false;
-    final row = _db.select(
-      'SELECT device FROM sync_changes WHERE kind = ? AND key = ? '
-      'ORDER BY hlc_ms DESC, hlc_n DESC, device ASC, seq ASC LIMIT 1',
-      [ChangeKind.lyricsFit.name, '${_Recording.uploadKey(ref)}/$source'],
-    ).firstOrNull;
-    return row != null && row['device'] != own;
+    final fitted = _db.select(
+      'SELECT fitted_at_ms FROM lyrics_fits WHERE ref = ? AND source = ?',
+      [ref, source],
+    ).firstOrNull?['fitted_at_ms'];
+    if (fitted == null) return false;
+    for (final row in _db.select(
+      'SELECT change FROM sync_changes WHERE kind = ? AND key = ? '
+      'AND device != ? AND device NOT IN (SELECT device FROM sync_own_devices)',
+      [ChangeKind.lyricsFit.name, '${_Recording.uploadKey(ref)}/$source', own],
+    )) {
+      try {
+        final value = SyncChange.parse(row['change'] as String).value;
+        if (value is Map && value['fittedMs'] == fitted) return true;
+      } on FormatException {
+        // A change this build cannot read says nothing about the fit.
+      }
+    }
+    return false;
+  }
+
+  /// The user's choice on this device for [source]'s fit of the upload
+  /// [ref] (plan 18 B3b): true uses it although it does not hold here,
+  /// false never uses it, null leaves it to the automatic rule.
+  bool? lyricsFitChoiceOf(String ref, String source) => switch (_db.select(
+    'SELECT use FROM lyrics_fit_choices WHERE ref = ? AND source = ?',
+    [ref, source],
+  ).firstOrNull) {
+    null => null,
+    final row => row['use'] == 1,
+  };
+
+  /// Keeps the choice of [lyricsFitChoiceOf]; null forgets it. Never
+  /// recorded for sync: it is about this device's own file (user, session
+  /// 119).
+  void saveLyricsFitChoice(String ref, String source, bool? use) {
+    if (use == null) {
+      _db.execute(
+        'DELETE FROM lyrics_fit_choices WHERE ref = ? AND source = ?',
+        [ref, source],
+      );
+      return;
+    }
+    _db.execute(
+      'INSERT INTO lyrics_fit_choices (ref, source, use, chosen_at_ms) '
+      'VALUES (?, ?, ?, ?) ON CONFLICT (ref, source) DO UPDATE SET '
+      'use = excluded.use, chosen_at_ms = excluded.chosen_at_ms',
+      [ref, source, use ? 1 : 0, _now()],
+    );
   }
 
   /// Keeps [fit] for [source]'s lines of the song [ref]; null forgets it.

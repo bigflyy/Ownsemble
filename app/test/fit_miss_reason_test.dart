@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/devices/sync_change.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/lyrics/fitted_lines.dart';
@@ -199,6 +200,36 @@ void main() {
       expect(pc.store.lyricsFitFromAnotherDevice('-1_2', 'lrclib'), isFalse);
       expect(phone.store.lyricsFitFromAnotherDevice('-1_2', 'lrclib'), isTrue);
       expect(phone.store.lyricsFitFromAnotherDevice('-1_2', 'vk'), isFalse);
+    });
+
+    test('a fit the phone sent again under its own id is still from the PC '
+        '(plan 18 B3c: the format-2 resend)', () {
+      pc.store
+        ..saveLyrics('lrclib', '-1_2', lrclibText)
+        ..saveLyricsFit('-1_2', 'lrclib', fitOf(lrclibText));
+      phone.takeFrom(pc);
+      // The phone records the same fit again (as sendFitsWithTextIfDue
+      // does): its own change is now the newest for the item.
+      phone.store.changes.record(
+        ChangeKind.lyricsFit,
+        'vk:-1_2/lrclib',
+        pc.held().lastWhere((c) => c.kind == ChangeKind.lyricsFit.name).value
+            as Map<String, Object?>,
+      );
+      expect(phone.store.lyricsFitFromAnotherDevice('-1_2', 'lrclib'), isTrue);
+      // A fit the phone made itself afterwards is its own.
+      phone.store.saveLyricsFit(
+        '-1_2',
+        'lrclib',
+        StoredFit(
+          lyricsHash: lyricsHashOf(lrclibText),
+          audioBytes: 5,
+          starts: const [1, 2],
+          sureShare: 0.9,
+          fittedAtMs: 99,
+        ),
+      );
+      expect(phone.store.lyricsFitFromAnotherDevice('-1_2', 'lrclib'), isFalse);
     });
 
     test('without sync a fit is always made here', () {

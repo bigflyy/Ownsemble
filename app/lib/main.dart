@@ -645,6 +645,9 @@ Future<void> main(List<String> args) async {
       ?versions.choiceFor(track)?.fileKey,
     },
     fitFromAnotherDevice: store.lyricsFitFromAnotherDevice,
+    // Plan 18 B3b: the user's own fit choices, on this device only.
+    loadFitChoice: store.lyricsFitChoiceOf,
+    saveFitChoice: store.saveLyricsFitChoice,
     // The upload that plays: the account that has the song, or the version
     // chosen for it; logged out, the song's own key (stored lyrics show).
     routeOf: (track) {

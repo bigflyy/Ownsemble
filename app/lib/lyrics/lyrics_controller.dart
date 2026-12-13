@@ -232,6 +232,8 @@ class LyricsController extends ChangeNotifier {
     this.saveFit,
     this.audioBytesOf,
     this.audioSecondsOf,
+    this.loadFitChoice,
+    this.saveFitChoice,
     this.uploadKeysOf,
     this.fitFromAnotherDevice,
     this.loadHeard,
@@ -299,6 +301,43 @@ class LyricsController extends ChangeNotifier {
   /// of another size that plays as long as the fitted file (plan 18 B3a).
   /// Asked only when the sizes differ.
   final double? Function(Track track)? audioSecondsOf;
+
+  /// The user's choice on this device for a source's fit of an upload
+  /// (plan 18 B3b; LibraryStore.lyricsFitChoiceOf): true uses it although
+  /// it does not hold here, false never uses it, null is automatic; and
+  /// keeping one (.saveLyricsFitChoice). Without [saveFitChoice] choices
+  /// last for this run only.
+  final bool? Function(String ref, String source)? loadFitChoice;
+  final void Function(String ref, String source, bool? use)? saveFitChoice;
+  final _fitChoices = <String, bool>{};
+
+  bool? _fitChoiceAt(String key, String source) => saveFitChoice == null
+      ? _fitChoices['$key|$source']
+      : loadFitChoice?.call(key, source);
+
+  /// The kept fit that places [lyrics] for the upload [key] (plan 18 B3):
+  /// none when the user turned it off on this device; else this upload's
+  /// fit for these words on this file ([track] null: the file is not
+  /// checked), or, when the user chose to use it anyway, this upload's fit
+  /// for these words on any file, or another upload's.
+  StoredFit? _usedFit(String key, Track? track, Lyrics lyrics) {
+    final source = lyrics.source;
+    final choice = _fitChoiceAt(key, source);
+    if (choice == false) return null;
+    final fit = _fitAt(key, source);
+    if (fit != null &&
+        fit.isFor(lyrics) &&
+        (choice == true || track == null || _isFittedFile(fit, track))) {
+      return fit;
+    }
+    if (choice != true || track == null) return null;
+    for (final other in uploadKeysOf?.call(track) ?? const <String>[]) {
+      if (other == key) continue;
+      final found = _fitAt(other, source);
+      if (found != null && found.fits && found.isFor(lyrics)) return found;
+    }
+    return null;
+  }
 
   /// Whether the file stored for [track] is the recording [fit] was made
   /// on: none is stored (it streams), it has the fitted size, or it plays
@@ -1092,12 +1131,12 @@ class LyricsController extends ChangeNotifier {
   Lyrics? _fittedLyrics(String key) {
     final track = _shownKey == key ? _track : null;
     for (final source in _allSources) {
-      final fit = _fitAt(key, source);
-      if (fit == null || !fit.fits) continue;
+      // Most songs have no fit and no choice: nothing is read for them.
+      if (_fitAt(key, source) == null && _fitChoiceAt(key, source) != true) {
+        continue;
+      }
       final lyrics = load(source, key)?.lyrics;
-      if (lyrics != null &&
-          fit.isFor(lyrics) &&
-          (track == null || _isFittedFile(fit, track))) {
+      if (lyrics != null && (_usedFit(key, track, lyrics)?.fits ?? false)) {
         return lyrics;
       }
     }
@@ -1443,11 +1482,8 @@ class LyricsController extends ChangeNotifier {
     return _fitForAt(key, track, lyrics);
   }
 
-  StoredFit? _fitForAt(String key, Track track, Lyrics lyrics) {
-    final fit = _fitAt(key, lyrics.source);
-    if (fit == null) return null;
-    return fit.isFor(lyrics) && _isFittedFile(fit, track) ? fit : null;
-  }
+  StoredFit? _fitForAt(String key, Track track, Lyrics lyrics) =>
+      _usedFit(key, track, lyrics);
 
   /// Whether [lyrics] show fitted to the recording.
   bool isFitted(Lyrics lyrics) => fitFor(lyrics)?.fits ?? false;
@@ -1464,6 +1500,9 @@ class LyricsController extends ChangeNotifier {
       return null;
     }
     final source = lyrics.source;
+    // The user's choice on this device says it all ([fitChoiceOf]).
+    if (_fitChoiceAt(key, source) == false) return null;
+    if (_usedFit(key, track, lyrics)?.fits ?? false) return null;
     final fit = _fitAt(key, source);
     if (fit != null) {
       if (fit.isFor(lyrics) && _isFittedFile(fit, track)) {
@@ -1486,6 +1525,37 @@ class LyricsController extends ChangeNotifier {
       );
     }
     return null;
+  }
+
+  /// The user's choice on this device for [lyrics]' fit of the song shown
+  /// (plan 18 B3b): true when they chose to use it anyway, false when they
+  /// turned it off, null for the automatic rule.
+  bool? fitChoiceOf(Lyrics lyrics) {
+    final key = _shownKey;
+    return key == null ? null : _fitChoiceAt(key, lyrics.source);
+  }
+
+  /// Uses the kept fit of [lyrics]' source for the song shown on this
+  /// device although it does not hold here ([use] true: offered for
+  /// another copy or another upload, never for other words), never uses
+  /// it (false), or goes back to the automatic rule (null). Not synced: it
+  /// is about this device's own file (plan 18 B3b). What shows is decided
+  /// again, as after any stored change.
+  void chooseFit(Lyrics lyrics, bool? use) {
+    final key = _shownKey;
+    if (key == null) return;
+    final source = lyrics.source;
+    if (saveFitChoice == null) {
+      if (use == null) {
+        _fitChoices.remove('$key|$source');
+      } else {
+        _fitChoices['$key|$source'] = use;
+      }
+    } else {
+      saveFitChoice!(key, source, use);
+    }
+    log?.call('lyrics fit choice ${use ?? 'automatic'}');
+    _showStored(key);
   }
 
   /// Whether any fit that moved lines is kept on this device for the song

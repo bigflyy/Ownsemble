@@ -135,6 +135,19 @@ class _LyricsChoicesPageState extends State<LyricsChoicesPage> {
     final hearer = widget.hearer;
     // The upload the menu is for, even if the song moves on meanwhile.
     final key = widget.lyrics.shownKey;
+    // Plan 18 B3b: this device's own choice about the row's fit.
+    final rowLyrics = choice.lyrics;
+    final fitChoice = rowLyrics == null || heard
+        ? null
+        : widget.lyrics.fitChoiceOf(rowLyrics);
+    final fitAction = rowLyrics == null || heard
+        ? null
+        : fitChoiceAction(fitChoice, widget.lyrics.fitMissOf(rowLyrics));
+    final canTurnOff =
+        rowLyrics != null &&
+        !heard &&
+        fitChoice == null &&
+        widget.lyrics.isFitted(rowLyrics);
     final action = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
@@ -156,6 +169,18 @@ class _LyricsChoicesPageState extends State<LyricsChoicesPage> {
             key: ValueKey('menu-preview-lyrics'),
             value: 'preview',
             child: Text('Preview'),
+          ),
+        if (fitAction case (final label, final use))
+          PopupMenuItem(
+            key: ValueKey(use == null ? 'menu-fit-automatic' : 'menu-fit-use'),
+            value: use == null ? 'fit-automatic' : 'fit-use',
+            child: Text(use == null ? 'Back to automatic fit' : label),
+          ),
+        if (canTurnOff)
+          const PopupMenuItem(
+            key: ValueKey('menu-fit-off'),
+            value: 'fit-off',
+            child: Text("Don't use the fit on this device"),
           ),
         if (choice.source == editedSource)
           const PopupMenuItem(
@@ -219,6 +244,12 @@ class _LyricsChoicesPageState extends State<LyricsChoicesPage> {
         if (key != null) hearer!.forget(key);
       case 'forget-edit':
         widget.lyrics.forgetEdit();
+      case 'fit-use':
+        widget.lyrics.chooseFit(rowLyrics!, true);
+      case 'fit-off':
+        widget.lyrics.chooseFit(rowLyrics!, false);
+      case 'fit-automatic':
+        widget.lyrics.chooseFit(rowLyrics!, null);
     }
   }
 
@@ -302,6 +333,10 @@ class _LyricsChoicesPageState extends State<LyricsChoicesPage> {
                 miss: choice.lyrics == null
                     ? null
                     : widget.lyrics.fitMissOf(choice.lyrics!),
+                fitOff:
+                    choice.lyrics != null &&
+                    choice.source != heardSource &&
+                    widget.lyrics.fitChoiceOf(choice.lyrics!) == false,
                 inUse: choice.source == heardSource
                     ? shownSource == heardSource
                     : choice.source == editedSource
@@ -529,6 +564,7 @@ class _ChoiceRow extends StatelessWidget {
     this.score,
     this.fitted = false,
     this.miss,
+    this.fitOff = false,
     required this.inUse,
     required this.automatic,
     required this.yours,
@@ -565,6 +601,9 @@ class _ChoiceRow extends StatelessWidget {
   /// A kept fit of these lyrics that does not hold here, and why (plan 18
   /// B2).
   final FitMiss? miss;
+
+  /// The user turned this source's fit off on this device (plan 18 B3b).
+  final bool fitOff;
   final bool inUse;
   final bool automatic;
   final bool yours;
@@ -597,6 +636,12 @@ class _ChoiceRow extends StatelessWidget {
       // not hold here says why.
       if (lyrics != null && lyrics.timed && fitted)
         ('fitted', 'Lines moved to where this recording sings them.'),
+      if (fitOff)
+        (
+          'fit off here',
+          'You chose not to use the fit of these lyrics on this device; the '
+              "row's menu turns it back to automatic.",
+        ),
       if (miss case final miss?)
         (
           'not fitted here',
