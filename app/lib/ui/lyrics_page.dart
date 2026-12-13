@@ -383,6 +383,8 @@ class _LyricsPageState extends State<LyricsPage> {
             : refreshing
             ? 'Words only, from $label; looking for timed lyrics...'
             : 'Words only, from $label: no source has times for this song';
+        // Plan 18 B2: a kept fit that does not hold here says why.
+        final missNote = fitMissNote(widget.lyrics.fitMissOf(lyrics));
         return LyricsLines(
           lyrics: widget.lyrics.pausedOf(lyrics),
           offsetMs: widget.lyrics.offsetOf(lyrics.source),
@@ -392,7 +394,7 @@ class _LyricsPageState extends State<LyricsPage> {
           byWord: widget.byWord,
           isPlaying: widget.isPlaying,
           header: Text(
-            credit,
+            '$credit$missNote',
             key: const ValueKey('lyrics-credit'),
             style: TextStyle(color: colors.dim2, fontSize: 13),
           ),
@@ -420,6 +422,21 @@ String editCredit(String? basedOn) => switch (basedOn) {
   heardSource => 'Edited by you, from the words the app heard',
   final source => "Edited by you, from ${lyricsSourceLabel(source)}'s lyrics",
 };
+
+/// What a kept fit that does not hold here is for (plan 18 B2): "the fit
+/// made on another device is for other words".
+String fitMissText(FitMiss miss) =>
+    '${miss.fromAnotherDevice ? 'the fit made on another device' : 'the kept fit'}'
+    ' is for ${switch (miss.reason) {
+      FitMissReason.otherWords => 'other words',
+      FitMissReason.otherRecording => 'another copy of the recording',
+      FitMissReason.otherUpload => 'another upload of this song',
+    }}';
+
+/// The credit line's end for a kept fit that does not hold here (plan 18
+/// B2), empty for none.
+String fitMissNote(FitMiss? miss) =>
+    miss == null ? '' : '; not fitted here: ${fitMissText(miss)}';
 
 /// The user's moved timing in words (F1): "lines 1.5 s later".
 String lyricsOffsetText(int offsetMs) {

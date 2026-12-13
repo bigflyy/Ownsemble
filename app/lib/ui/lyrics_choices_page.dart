@@ -299,6 +299,9 @@ class _LyricsChoicesPageState extends State<LyricsChoicesPage> {
                 fitted:
                     choice.lyrics != null &&
                     widget.lyrics.isFitted(choice.lyrics!),
+                miss: choice.lyrics == null
+                    ? null
+                    : widget.lyrics.fitMissOf(choice.lyrics!),
                 inUse: choice.source == heardSource
                     ? shownSource == heardSource
                     : choice.source == editedSource
@@ -323,6 +326,20 @@ class _LyricsChoicesPageState extends State<LyricsChoicesPage> {
                     choice.source == heardSource &&
                     widget.hearer?.stageOf(widget.lyrics.shownKey) != null,
                 onRetry: () => unawaited(widget.lyrics.askAll()),
+              ),
+            // Plan 18 B2: no fit of the song has reached this device (a
+            // fit kept that does not hold is tagged on its row instead).
+            if (foundCount > 0 && !widget.lyrics.anyFitKept)
+              Padding(
+                padding: EdgeInsets.fromLTRB(narrow ? 16 : 44, 12, 24, 4),
+                child: Text(
+                  'No fit of these lyrics to the recording is on this device.',
+                  key: const ValueKey('lyrics-no-fit-note'),
+                  style: TextStyle(
+                    color: OwnColors.of(context).dim2,
+                    fontSize: 13,
+                  ),
+                ),
               ),
             if (widget.hearer != null && widget.settings != null)
               _HearDeviceRow(settings: widget.settings!, narrow: narrow),
@@ -511,6 +528,7 @@ class _ChoiceRow extends StatelessWidget {
     required this.choice,
     this.score,
     this.fitted = false,
+    this.miss,
     required this.inUse,
     required this.automatic,
     required this.yours,
@@ -543,6 +561,10 @@ class _ChoiceRow extends StatelessWidget {
   /// Whether the lyrics show fitted to this recording (G2), which times
   /// plain words too (H2).
   final bool fitted;
+
+  /// A kept fit of these lyrics that does not hold here, and why (plan 18
+  /// B2).
+  final FitMiss? miss;
   final bool inUse;
   final bool automatic;
   final bool yours;
@@ -571,6 +593,16 @@ class _ChoiceRow extends StatelessWidget {
                 'Words timed by fitting them to this recording.',
               )
             : ('words only', 'No times: the words scroll by hand.'),
+      // Plan 18 B2: so a fit is found in the list, and one kept that does
+      // not hold here says why.
+      if (lyrics != null && lyrics.timed && fitted)
+        ('fitted', 'Lines moved to where this recording sings them.'),
+      if (miss case final miss?)
+        (
+          'not fitted here',
+          'A fit of these lyrics to the recording is kept, but '
+              '${fitMissText(miss)}: it is not used on this device.',
+        ),
       if (score case final sure?)
         sure >= 0.5
             ? (

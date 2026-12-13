@@ -622,6 +622,14 @@ Future<void> main(List<String> args) async {
       final file = storage.fileAt(path);
       return file.existsSync() ? file.lengthSync() : null;
     },
+    // Plan 18 B2: a fit kept for another upload of the song (another
+    // account's copy, another version picked) is named on the credit line.
+    uploadKeysOf: (track) => {
+      ?track.sourceKey,
+      for (final copy in track.allCopies) ?copy.sourceKey,
+      ?versions.choiceFor(track)?.fileKey,
+    },
+    fitFromAnotherDevice: store.lyricsFitFromAnotherDevice,
     // The upload that plays: the account that has the song, or the version
     // chosen for it; logged out, the song's own key (stored lyrics show).
     routeOf: (track) {

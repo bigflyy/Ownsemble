@@ -2305,7 +2305,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   : ', words timed by fitting to this recording'
             : ', may not match this recording'}'
         '${other == null ? '' : ', words of another version'}'
-        '${offset == 0 ? '' : ', ${lyricsOffsetText(offset)}'}';
+        '${offset == 0 ? '' : ', ${lyricsOffsetText(offset)}'}'
+        // Plan 18 B2: a kept fit that does not hold here says why.
+        '${switch (lyrics.fitMissOf(state.lyrics)) {
+          null => '',
+          final miss => ', not fitted here: ${fitMissText(miss)}',
+        }}';
   }
 
   /// The chooser's count beside its title: how many sources have lyrics.

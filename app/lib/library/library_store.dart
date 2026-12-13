@@ -1064,6 +1064,21 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     }
   }
 
+  /// Whether the kept fit of [source]'s lines of the upload [ref] came from
+  /// another of the user's devices (plan 18 B2): the newest change for it
+  /// was recorded by another device. False while sync is off, when this
+  /// device made it, and when none is held.
+  bool lyricsFitFromAnotherDevice(String ref, String source) {
+    final own = changes.device;
+    if (own == null) return false;
+    final row = _db.select(
+      'SELECT device FROM sync_changes WHERE kind = ? AND key = ? '
+      'ORDER BY hlc_ms DESC, hlc_n DESC, device ASC, seq ASC LIMIT 1',
+      [ChangeKind.lyricsFit.name, '${_Recording.uploadKey(ref)}/$source'],
+    ).firstOrNull;
+    return row != null && row['device'] != own;
+  }
+
   /// Keeps [fit] for [source]'s lines of the song [ref]; null forgets it.
   void saveLyricsFit(String ref, String source, StoredFit? fit) => _recorded(
     ChangeKind.lyricsFit,

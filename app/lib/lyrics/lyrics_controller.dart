@@ -181,6 +181,31 @@ class LyricsChoice {
 }
 
 /// An ask dropped before it started: its song is no longer shown.
+/// Why a kept fit of a source's lines does not place them on this device
+/// (plan 18 B2).
+enum FitMissReason {
+  /// The fit is for another text from the source than the one stored here.
+  otherWords,
+
+  /// The fit is for these words, but the file stored here is not the size
+  /// of the recording that was fitted (StoredFit.audioBytes).
+  otherRecording,
+
+  /// The fit is kept for another upload of the song: another account's
+  /// copy, or another version picked to play.
+  otherUpload,
+}
+
+/// A kept fit that does not hold here, and why (plan 18 B2).
+class FitMiss {
+  const FitMiss(this.reason, {required this.fromAnotherDevice});
+
+  final FitMissReason reason;
+
+  /// The fit came from another of the user's devices by sync.
+  final bool fromAnotherDevice;
+}
+
 class _Dropped implements Exception {
   const _Dropped();
 }
@@ -206,6 +231,8 @@ class LyricsController extends ChangeNotifier {
     this.loadFit,
     this.saveFit,
     this.audioBytesOf,
+    this.uploadKeysOf,
+    this.fitFromAnotherDevice,
     this.loadHeard,
     this.edits,
     int Function()? now,
@@ -265,6 +292,15 @@ class LyricsController extends ChangeNotifier {
   /// The size of a song's stored audio file, null when none is stored: a
   /// fit of another file is not used.
   final int? Function(Track track)? audioBytesOf;
+
+  /// Every upload a song may play from on any device (its copies, the
+  /// version picked to play): a fit kept for one of them that is not the
+  /// one [routeOf] gives here is named as such ([fitMissOf]).
+  final Iterable<String> Function(Track track)? uploadKeysOf;
+
+  /// Whether the kept fit of a source's lines for an upload came from
+  /// another device (LibraryStore.lyricsFitFromAnotherDevice).
+  final bool Function(String ref, String source)? fitFromAnotherDevice;
 
   /// What "Hear the words" heard in an upload (LibraryStore
   /// .heardLyricsOf), I2e. Kept apart from the sources: the chooser's
@@ -1397,6 +1433,58 @@ class LyricsController extends ChangeNotifier {
 
   /// Whether [lyrics] show fitted to the recording.
   bool isFitted(Lyrics lyrics) => fitFor(lyrics)?.fits ?? false;
+
+  /// Why a kept fit of [lyrics]' source does not place them on the song
+  /// shown (plan 18 B2): a fit for this upload made for other words or
+  /// another copy of the recording, else a fit kept for another upload of
+  /// the song. Null when the fit holds, when no fit that moved lines is
+  /// kept, and for heard words.
+  FitMiss? fitMissOf(Lyrics lyrics) {
+    final key = _shownKey;
+    final track = _track;
+    if (key == null || track == null || lyrics.source == heardSource) {
+      return null;
+    }
+    final source = lyrics.source;
+    final fit = _fitAt(key, source);
+    if (fit != null) {
+      if (fit.isFor(lyrics, audioBytes: audioBytesOf?.call(track))) {
+        return null;
+      }
+      if (fit.fits) {
+        return FitMiss(
+          fit.isFor(lyrics)
+              ? FitMissReason.otherRecording
+              : FitMissReason.otherWords,
+          fromAnotherDevice: fitFromAnotherDevice?.call(key, source) ?? false,
+        );
+      }
+    }
+    for (final other in uploadKeysOf?.call(track) ?? const <String>[]) {
+      if (other == key || !(_fitAt(other, source)?.fits ?? false)) continue;
+      return FitMiss(
+        FitMissReason.otherUpload,
+        fromAnotherDevice: fitFromAnotherDevice?.call(other, source) ?? false,
+      );
+    }
+    return null;
+  }
+
+  /// Whether any fit that moved lines is kept on this device for the song
+  /// shown, of any source, for any of its uploads, held or not (plan 18
+  /// B2): false says no fit of the song has reached this device.
+  bool get anyFitKept {
+    final key = _shownKey;
+    final track = _track;
+    if (key == null || track == null) return false;
+    final keys = {key, ...?uploadKeysOf?.call(track)};
+    for (final upload in keys) {
+      for (final source in [..._allSources, editedSource]) {
+        if (_fitAt(upload, source)?.fits ?? false) return true;
+      }
+    }
+    return false;
+  }
 
   /// How many seconds longer (> 0) or shorter the song of [lyrics] is than
   /// the song shown, when they are another version's lyrics (G4a): their
