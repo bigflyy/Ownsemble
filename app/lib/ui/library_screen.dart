@@ -87,7 +87,6 @@ import 'vk_accounts.dart';
 import 'tab_switch_log.dart';
 
 part 'library_screen_phone.dart';
-part 'library_screen_phone_classic.dart';
 part 'library_screen_phone_material.dart';
 
 /// Narrower than this, the side panel gives way to the bottom bar.
@@ -314,13 +313,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// The song lists' padding: the new phone layout's rows run edge to edge
   /// with their own 16 dp margin (plan 17 B6); elsewhere 8 at the sides.
-  EdgeInsets get _listPadding => _phoneStyle == PhoneStyle.material
+  EdgeInsets get _listPadding => _phone
       ? const EdgeInsets.only(bottom: 12)
       : const EdgeInsets.fromLTRB(8, 0, 8, 12);
-
-  /// The phone's layout style (plan 17), read once per build of a place;
-  /// null on the PC.
-  PhoneStyle? get _phoneStyle => _phone ? _settings.phoneStyle : null;
 
   /// What the search box holds while Settings is open: settings, not songs,
   /// so the song search waits for the songs (the user, 2026-12-05: "it
@@ -1292,9 +1287,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  /// Whether menus open as bottom sheets: the phone's new layout (plan 17
-  /// B7). Classic and the PC keep popup menus.
-  bool get _menusAsSheets => _phoneStyle == PhoneStyle.material;
+  /// Whether menus open as bottom sheets: the phone (plan 17 B7). The PC
+  /// keeps popup menus.
+  bool get _menusAsSheets => _phone;
 
   /// A menu at [position]: a popup menu, or a bottom sheet headed by [song]
   /// in the phone's new layout (lib/ui/menu_sheet.dart).
@@ -1332,16 +1327,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         listenable: _settings,
         builder: (context, _) {
           // The row height scrolling to a song counts with (plan 17 B6).
-          library.rowExtent = _settings.phoneStyle == PhoneStyle.material
-              ? phoneRowHeight
-              : rowHeight;
-          return switch (_settings.phoneStyle) {
-            PhoneStyle.classic => _classicPhoneScreen(context),
-            // The + is plain on the new layout (user, 2026-12-11).
-            PhoneStyle.material => PlainAddButtons(
-              child: _materialPhoneScreen(context),
-            ),
-          };
+          library.rowExtent = phoneRowHeight;
+          // The + is plain on the phone (user, 2026-12-11).
+          return PlainAddButtons(child: _materialPhoneScreen(context));
         },
       );
     }
@@ -1679,7 +1667,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         // filter bar, which move into the Filter sheet (plan 17 B6).
         // History has no such line: its plays go by day (B11).
         final phoneLine =
-            _phoneStyle == PhoneStyle.material &&
+            _phone &&
             !view.isPage &&
             view.kind != ViewKind.history &&
             _isPhoneTabPage(view);
@@ -1941,7 +1929,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       devices: widget.devices,
                       // Groups that open pages on the new phone layout
                       // (plan 17 B13).
-                      phoneGroups: _phoneStyle == PhoneStyle.material,
+                      phoneGroups: _phone,
                       // The song playing and the songs being heard,
                       // fitted or made into karaoke keep their files
                       // (plan 13 C1, review).
@@ -1996,7 +1984,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       hearer: widget.lyricsHearer,
                       settings: _settings,
                     )
-                  : statsFilters != null && _phoneStyle == PhoneStyle.material
+                  : statsFilters != null && _phone
                   ? NowPlayingScope(
                       playback: widget.playback,
                       child: _phoneStats(view, statsFilters),
@@ -2039,7 +2027,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         playback: widget.playback,
                         catalog: widget.catalog,
                         onAdd: _addFound,
-                        phone: _phoneStyle == PhoneStyle.material,
+                        phone: _phone,
                       ),
                     )
                   : view.kind == ViewKind.artists && artists != null
@@ -2079,7 +2067,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         playlists: widget.playlists!,
                         library: library,
                         playback: widget.playback,
-                        phone: _phoneStyle == PhoneStyle.material,
+                        phone: _phone,
                       ),
                     )
                   : view.isLater || view.kind == ViewKind.playlists
@@ -2879,12 +2867,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final part = catalog != null && catalog.active ? catalog : null;
     // The new phone layout's search has its own sections (plan 17 B9).
     final phoneSearch =
-        _phoneStyle == PhoneStyle.material &&
+        _phone &&
         _phoneSearching(library.view) &&
         library.searchText.text.trim().isNotEmpty;
-    final phoneHistory =
-        _phoneStyle == PhoneStyle.material &&
-        library.view.kind == ViewKind.history;
+    final phoneHistory = _phone && library.view.kind == ViewKind.history;
     if (!phoneSearch && !phoneHistory) library.rowOffset = null;
     final history = phoneHistory ? _historyInfo() : null;
     if (library.visible.isEmpty && part == null && !phoneSearch) {
@@ -3024,7 +3010,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   (remover?.leaving.contains(track.id) ?? false),
               flashing: remover?.flashing == track.id,
               child: _SongRow(
-                phone: _phoneStyle,
+                phone: _phone,
                 note: play?.note,
                 trailing: play?.trailing,
                 number: index + 1,
@@ -3360,7 +3346,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           leaving: remover?.leaving.contains(track.id) ?? false,
           flashing: remover?.flashing == track.id,
           child: _SongRow(
-            phone: _phoneStyle,
+            phone: _phone,
             number: number,
             track: track,
             periodPlays: filters?.periodPlays(track.id),
@@ -3437,7 +3423,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final copy = part.libraryCopyOf(track.id);
     final filters = library.filters;
     return _SongRow(
-      phone: _phoneStyle,
+      phone: _phone,
       key: ValueKey('found-${track.id}'),
       number: index + 1,
       track: track,
@@ -4764,7 +4750,7 @@ class _LaterPage extends StatelessWidget {
 
 class _SongRow extends StatelessWidget {
   const _SongRow({
-    this.phone,
+    this.phone = false,
     this.note,
     this.trailing,
     super.key,
@@ -4807,13 +4793,9 @@ class _SongRow extends StatelessWidget {
   /// song (plan 06, C3).
   final Widget? action;
 
-  /// The phone's row (plan 14 C2): tighter, no heart, and a menu button at
-  /// the end, since a finger has no right click. Null on the PC; otherwise
-  /// the phone's layout (plan 17), whose rows differ.
-  final PhoneStyle? phone;
-
-  /// Whether this is a phone's row, in either layout.
-  bool get _onPhone => phone != null;
+  /// The phone's row (plan 17 B6): 64 dp, cover, two lines and a menu
+  /// button, since a finger has no right click. False on the PC.
+  final bool phone;
 
   /// The mark instead of the stored-audio one: a found song's globe, or
   /// the cloud once it is added.
@@ -4922,7 +4904,7 @@ class _SongRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (phone == PhoneStyle.material) return _materialRow(context);
+    if (phone) return _materialRow(context);
     final colors = OwnColors.of(context);
     // A song gone from VK without stored audio cannot play: shown faded.
     final unplayable = track.isGone && stored.path == null;
@@ -5031,8 +5013,8 @@ class _SongRow extends StatelessWidget {
                   opacity: unplayable ? 0.5 : 1,
                   child: Padding(
                     padding: EdgeInsets.only(
-                      left: dragHandle == null ? (_onPhone ? 8 : 14) : 0,
-                      right: _onPhone ? 0 : 14,
+                      left: dragHandle == null ? 14 : 0,
+                      right: 14,
                     ),
                     child: Row(
                       children: [
@@ -5164,7 +5146,7 @@ class _SongRow extends StatelessWidget {
                           ),
                         ] else if (!tagsUnderTitle)
                           ...tags(compact: true),
-                        if (!_onPhone || action != null) ...[
+                        ...[
                           const SizedBox(width: _heartGap),
                           SizedBox(
                             width: _heartWidth,
@@ -5183,7 +5165,7 @@ class _SongRow extends StatelessWidget {
                                   ),
                           ),
                         ],
-                        SizedBox(width: _onPhone ? 8 : 14),
+                        const SizedBox(width: 14),
                         if (mark != null)
                           SizedBox(width: 18, child: mark)
                         else
@@ -5226,23 +5208,6 @@ class _SongRow extends StatelessWidget {
                           versions: versions,
                           color: colors.dim2,
                         ),
-                        if (_onPhone)
-                          Builder(
-                            builder: (button) => IconButton(
-                              key: ValueKey('row-more-${track.id}'),
-                              tooltip: 'More for ${track.title}',
-                              onPressed: () {
-                                final box =
-                                    button.findRenderObject() as RenderBox;
-                                onMenu(
-                                  box.localToGlobal(
-                                    box.size.bottomRight(Offset.zero),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(Icons.more_vert, size: 20),
-                            ),
-                          ),
                       ],
                     ),
                   ),

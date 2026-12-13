@@ -1,6 +1,7 @@
-// Widget tests for the phone's new layout (plan 17, Design 2 the user picked
-// on 2026-12-10): the stored "Phone layout" choice and the screen it picks.
-// Classic, today's bottom tabs, keeps its own tests in phone_layout_test.dart.
+// Widget tests for the phone's layout (plan 17, Design 2 the user picked on
+// 2026-12-10). The older Classic layout (bottom tabs) was removed in session
+// 117 (user, 2026-12-13); phone_layout_test.dart keeps the phone's
+// navigation tests.
 //
 // The screen is LibraryScreen given Android's PlatformFeatures, as main.dart
 // gives it on Android, at a phone's size.
@@ -37,50 +38,6 @@ import 'package:ownsemble/ui/wavy_seek.dart';
 import 'phone_support.dart';
 
 void main() {
-  group('the Phone layout setting', () {
-    /// Settings read from [stored], with every write kept in [written].
-    ShellSettings settingsWith(
-      Map<String, String> stored,
-      Map<String, String?> written,
-    ) => ShellSettings(
-      read: (key) => stored[key],
-      write: (key, value) => written[key] = value,
-      cores: 8,
-    );
-
-    test('is New when nothing or something unknown is stored (C1); a '
-        'stored Classic stays', () {
-      expect(settingsWith({}, {}).phoneStyle, PhoneStyle.material);
-      expect(
-        settingsWith({'ui.phone_layout': 'tiles'}, {}).phoneStyle,
-        PhoneStyle.material,
-      );
-      expect(
-        settingsWith({'ui.phone_layout': 'classic'}, {}).phoneStyle,
-        PhoneStyle.classic,
-      );
-    });
-
-    test('reads and writes ui.phone_layout and tells its listeners', () {
-      final written = <String, String?>{};
-      final settings = settingsWith({'ui.phone_layout': 'material'}, written);
-      expect(settings.phoneStyle, PhoneStyle.material);
-      var told = 0;
-      settings.addListener(() => told++);
-      settings.setPhoneStyle(PhoneStyle.material);
-      expect(told, 0, reason: 'the same choice again changes nothing');
-      expect(written, isEmpty);
-      settings.setPhoneStyle(PhoneStyle.classic);
-      expect(told, 1);
-      expect(written, {'ui.phone_layout': 'classic'});
-      expect(
-        settingsWith({...written.cast<String, String>()}, {}).phoneStyle,
-        PhoneStyle.classic,
-        reason: 'the next run reads what was written',
-      );
-    });
-  });
-
   group('the colors (B3)', () {
     test('Material 3 violet tones, dark as in the mock-ups and light', () {
       final dark = buildPhoneTheme(dark: true);
@@ -112,7 +69,7 @@ void main() {
       }
     });
 
-    test("the PC's and Classic's colors are unchanged", () {
+    test("the PC's colors are unchanged", () {
       final dark = buildTheme(OwnColors.dark);
       expect(dark.extension<OwnColors>(), same(OwnColors.dark));
       expect(dark.scaffoldBackgroundColor, const Color(0xFF0F1115));
@@ -165,7 +122,7 @@ void main() {
       ]);
       collections = CollectionsController(store);
       library = LibraryController(store.loadAll(), collections: collections);
-      settings = ShellSettings.inMemory()..setPhoneStyle(PhoneStyle.material);
+      settings = ShellSettings.inMemory();
     });
     tearDown(() {
       store.close();
@@ -208,9 +165,7 @@ void main() {
         CoverScope(
           store: SilentCovers(),
           child: MaterialApp(
-            theme:
-                platform == AppPlatform.android &&
-                    settings.phoneStyle == PhoneStyle.material
+            theme: platform == AppPlatform.android
                 ? buildPhoneTheme(dark: true)
                 : buildTheme(OwnColors.dark),
             home: LibraryScreen(
@@ -233,29 +188,6 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
     }
-
-    testWidgets('switching the layout keeps the place and the song', (
-      tester,
-    ) async {
-      final playback = await pumpScreen(tester);
-      await playback.playFrom(library.visible, 2);
-      library.goTo(const LibraryView(ViewKind.favorites));
-      await settle(tester);
-      expect(find.byKey(const ValueKey('phone-top-row')), findsOneWidget);
-      final song = playback.player.current;
-
-      settings.setPhoneStyle(PhoneStyle.classic);
-      await settle(tester);
-      expect(library.view.kind, ViewKind.favorites);
-      expect(playback.player.current, song);
-      expect(find.byKey(const ValueKey('phone-title')), findsOneWidget);
-
-      settings.setPhoneStyle(PhoneStyle.material);
-      await settle(tester);
-      expect(library.view.kind, ViewKind.favorites);
-      expect(playback.player.current, song);
-      expect(tester.takeException(), isNull);
-    });
 
     /// Taps the widget with [key] and lets it finish.
     Future<void> tapKey(WidgetTester tester, String key) async {
@@ -517,7 +449,6 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mini-player')));
       await settle(tester);
       expect(find.byType(TonalFullPlayer), findsOneWidget);
-      expect(find.byType(FullPlayer), findsNothing);
       expect(find.text('Now playing'), findsOneWidget);
       expect(find.byType(WavySeekBar), findsOneWidget);
       // Repeat, Previous, Pause, Next, Shuffle from left to right.
@@ -1148,7 +1079,7 @@ void main() {
         );
       }
       expect(find.text('Playback'), findsNothing);
-      expect(find.text('Dark · covers in lists · new layout'), findsOneWidget);
+      expect(find.text('Dark · covers in lists'), findsOneWidget);
       expect(find.text('Follow the singing by word'), findsOneWidget);
       // No PC-style form on the list of groups.
       expect(find.byKey(const ValueKey('setting-covers')), findsNothing);
@@ -1180,37 +1111,23 @@ void main() {
       expect(find.byType(AlertDialog), findsNothing);
       // Back returns to the list of groups, which says so.
       await tapKey(tester, 'settings-group-back');
-      expect(find.text('Light · no covers · new layout'), findsOneWidget);
+      expect(find.text('Light · no covers'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Settings switches the layout both ways', (tester) async {
+    testWidgets('Settings has no Phone layout choice; a Classic stored by '
+        'an earlier build opens this layout', (tester) async {
+      settings = ShellSettings(
+        read: (key) => key == 'ui.phone_layout' ? 'classic' : null,
+        write: (_, _) {},
+        cores: 8,
+      );
       await pumpScreen(tester);
+      expect(find.byKey(const ValueKey('phone-top-row')), findsOneWidget);
+      expect(find.byKey(const ValueKey('tab-library')), findsNothing);
       await tapKey(tester, 'phone-settings');
       await tapKey(tester, 'settings-group-look');
-      await tapKey(tester, 'setting-choices-Phone layout');
-      await tapKey(tester, 'setting-phone-layout-classic');
-      expect(settings.phoneStyle, PhoneStyle.classic);
-      // Back from the group's page shows Classic's Settings.
-      expect(await pressBack(tester), isTrue);
-      expect(find.byKey(const ValueKey('tab-library')), findsOneWidget);
-      expect(library.view.kind, ViewKind.settings);
-      final again = find.byKey(const ValueKey('setting-phone-layout-new'));
-      await tester.scrollUntilVisible(
-        again,
-        200,
-        scrollable: find
-            .descendant(
-              of: find.byKey(const ValueKey('settings-page')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
-      await tester.tap(again);
-      await settle(tester);
-      expect(settings.phoneStyle, PhoneStyle.material);
-      expect(find.byKey(const ValueKey('tab-library')), findsNothing);
-      expect(find.byKey(const ValueKey('settings-group-look')), findsOne);
+      expect(find.text('Phone layout'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

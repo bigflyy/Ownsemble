@@ -226,8 +226,7 @@ ThemeData buildTheme(OwnColors colors) {
 /// The phone's new layout's colors (plan 17 B3, Design 2): Material 3's
 /// baseline violet scheme, dark (as drawn in the mock-ups) and light, with
 /// the surface tones listed explicitly so the screens use tones in place of
-/// outlines. The PC's [buildTheme] and the phone's Classic layout do not use
-/// it.
+/// outlines. The PC's [buildTheme] does not use it.
 ColorScheme phoneColorScheme({required bool dark}) => dark
     ? const ColorScheme(
         brightness: Brightness.dark,

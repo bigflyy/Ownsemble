@@ -241,7 +241,6 @@ void main() {
       () => library.visible.isNotEmpty,
       what: 'the library songs shown',
     );
-    say('phone layout: ${classicPhoneLayout ? 'classic' : 'new'}');
     await shot(tester, '1-library');
 
     // 2. Search: a word of a random song's title (often Cyrillic) finds that

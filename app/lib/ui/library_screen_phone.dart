@@ -1,11 +1,11 @@
 part of 'library_screen.dart';
 
-// What the phone's two layouts share (plan 14 C2, plan 17 B2): the system
-// Back button going back like Alt+Left, the places each tab comes back to,
-// Settings and Lyrics opened over a tab, and the Stacks page. The places,
-// their songs and pages are the desktop's (_content); only the frame
-// differs: library_screen_phone_classic.dart (bottom tabs) and
-// library_screen_phone_material.dart (plan 17, top tabs).
+// The phone's navigation (plan 14 C2, plan 17 B2): the system Back button
+// going back like Alt+Left, the places each tab comes back to, Settings and
+// Lyrics opened over a tab, and the Stacks page. The places, their songs
+// and pages are the desktop's (_content); the frame is
+// library_screen_phone_material.dart (plan 17, top tabs). The Classic
+// bottom-tab layout was removed in session 117 (user, 2026-12-13).
 
 /// The phone's bottom tabs, in their order on screen.
 enum PhoneTab { forYou, library, search, history }
@@ -71,9 +71,7 @@ extension _PhoneScreen on _LibraryScreenState {
       _fullPlayerOpen.value = false;
       return;
     }
-    if (_settings.phoneStyle == PhoneStyle.material &&
-        _phoneTab == PhoneTab.search &&
-        library.view.kind == ViewKind.songs) {
+    if (_phoneTab == PhoneTab.search && library.view.kind == ViewKind.songs) {
       // The new layout's Search is a bar over the place it was opened
       // from (plan 17 B4): Back closes it and goes back there.
       _phoneSearchOpen.value = false;
@@ -187,37 +185,31 @@ extension _PhoneScreen on _LibraryScreenState {
   }
 
   /// The full player over the whole screen, opened from the mini player:
-  /// Classic's, or the new layout's tonal one (plan 17 B10), with the same
-  /// buttons doing the same.
+  /// the tonal one (plan 17 B10).
   Widget _phoneFullPlayer(BuildContext context) => Positioned.fill(
-    child:
-        (_phoneStyle == PhoneStyle.material
-        ? TonalFullPlayer.new
-        : FullPlayer.new)(
-          playback: widget.playback,
-          collections: widget.collections,
-          onClose: () => _fullPlayerOpen.value = false,
-          onUpNext: () => showUpNextSheet(
-            context,
-            playback: widget.playback,
-            thumbnails: _settings.thumbnails,
-          ),
-          onLyrics: widget.lyrics == null ? null : _openLyricsFromPlayer,
-          similarOf: (track) => canFindSimilar(widget.forYou, track)
-              ? () {
-                  _fullPlayerOpen.value = false;
-                  unawaited(
-                    openSimilar(context, widget.forYou!, library, track),
-                  );
-                }
-              : null,
-          onOpenFrom: () {
-            _fullPlayerOpen.value = false;
-            // The list's own tab shows, not an empty Search box.
-            _phoneSearchOpen.value = false;
-            _openPlayedFrom();
-          },
-        ),
+    child: TonalFullPlayer(
+      playback: widget.playback,
+      collections: widget.collections,
+      onClose: () => _fullPlayerOpen.value = false,
+      onUpNext: () => showUpNextSheet(
+        context,
+        playback: widget.playback,
+        thumbnails: _settings.thumbnails,
+      ),
+      onLyrics: widget.lyrics == null ? null : _openLyricsFromPlayer,
+      similarOf: (track) => canFindSimilar(widget.forYou, track)
+          ? () {
+              _fullPlayerOpen.value = false;
+              unawaited(openSimilar(context, widget.forYou!, library, track));
+            }
+          : null,
+      onOpenFrom: () {
+        _fullPlayerOpen.value = false;
+        // The list's own tab shows, not an empty Search box.
+        _phoneSearchOpen.value = false;
+        _openPlayedFrom();
+      },
+    ),
   );
 
   /// Every Stack, the Stacks chip's page; a tap opens one as a list.

@@ -11,8 +11,6 @@
 // Runs as a profile build with flutter drive, like android_speed_test.dart:
 //   flutter drive --profile --driver test_driver/integration_test.dart
 //       --target integration_test/android_tab_switch_test.dart -d emulator-5660
-// --dart-define=OWNSEMBLE_BENCH_LAYOUT=classic|material stores that phone
-// layout in the copy first; unset keeps what the copy has.
 // --dart-define=OWNSEMBLE_TABS_OWN_DATA=true uses the app's own data folder
 // (the emulator's test account: real artist photos and VK playlists) in
 // place of the gate copy. --dart-define=OWNSEMBLE_TABS_TRACE=true taps
@@ -28,13 +26,9 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart' show debugProfileBuildsEnabled;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/main.dart' as app;
 import 'package:ownsemble/platform/platform_features.dart';
 import 'package:path/path.dart' as p;
-
-/// The phone layout to measure in; empty keeps the stored one.
-const benchLayout = String.fromEnvironment('OWNSEMBLE_BENCH_LAYOUT');
 
 /// The tabs in the order they are tapped (the keys after `chip-`): the
 /// user's Artists / Playlists pair several times, then every tab.
@@ -103,11 +97,6 @@ void main() {
       isTrue,
       reason: 'no gate folder: run checks-92.sh gate first',
     );
-    if (benchLayout.isNotEmpty) {
-      final store = LibraryStore.open(p.join(dataDir, 'library.db'));
-      store.writeSetting('ui.phone_layout', benchLayout);
-      store.close();
-    }
     final perfLog = File(p.join(dataDir, 'perf.log'));
     final perfBefore = perfLog.existsSync() ? perfLog.lengthSync() : 0;
 
@@ -117,21 +106,13 @@ void main() {
     ]);
     final clock = Stopwatch()..start();
     final songsTab = find.byKey(const ValueKey('chip-songs'));
-    final classicLibrary = find.byKey(const ValueKey('tab-library'));
-    while (songsTab.evaluate().isEmpty && classicLibrary.evaluate().isEmpty) {
+    while (songsTab.evaluate().isEmpty) {
       if (clock.elapsed > const Duration(seconds: 60)) {
-        fail('no Songs chip or Library tab after 60 s');
+        fail('no Songs chip after 60 s');
       }
       await tester.pump(const Duration(milliseconds: 50));
     }
-    final classic = classicLibrary.evaluate().isNotEmpty;
-    say(
-      'app up ${clock.elapsedMilliseconds} ms, layout ${classic ? 'classic' : 'new'}',
-    );
-    if (classic) {
-      await tester.tap(classicLibrary);
-      await tester.pump();
-    }
+    say('app up ${clock.elapsedMilliseconds} ms');
     // Let the start's own work (the artist index, covers, a sync) settle.
     await Future<void>.delayed(const Duration(seconds: 8));
 

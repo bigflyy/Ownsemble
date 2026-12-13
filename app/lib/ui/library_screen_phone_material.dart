@@ -6,7 +6,7 @@ part of 'library_screen.dart';
 // tabs, no bottom tab bar. Built in stages (plan 17 B4-B14); the places
 // themselves are still the shared _content until their own stages.
 //
-// Navigation is Classic's (library_screen_phone.dart): a tab is a page of
+// Navigation is in library_screen_phone.dart: a tab is a page of
 // the library's place history, Search and Settings open over the tab they
 // were opened from, and the system Back button goes back like Alt+Left.
 
@@ -245,7 +245,7 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
   /// pages that have heading buttons (Artists' sort, Playlists' New).
   /// Stacks keeps the PC's.
   bool _phoneDrawsHeading(LibraryView view) {
-    if (_phoneStyle != PhoneStyle.material) return false;
+    if (!_phone) return false;
     if (view.kind == ViewKind.artists) return widget.artists != null;
     if (view.kind == ViewKind.playlists) return widget.playlists != null;
     // History's plays need no heading; Stats has its period line there

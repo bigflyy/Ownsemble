@@ -7,13 +7,11 @@
 // Run from app/:
 //   flutter test tool/phone_shots_test.dart \
 //       --dart-define=OWNSEMBLE_SHOTS=<folder>
-//       [--dart-define=OWNSEMBLE_PHONE_STYLE=material]
 //
-// OWNSEMBLE_PHONE_STYLE picks the phone's layout (plan 17): classic (the
-// default, today's bottom tabs) or material (the new layout, its colors and
-// top tabs). The new layout renders every place dark and light, a few
-// places with very long and very short names (*-long-*), and a few on the
-// phone's side (*-side-*) (plan 17 C1).
+// Every place of the phone's layout (plan 17), dark and light, a few places
+// with very long and very short names (*-long-*), and a few on the phone's
+// side (*-side-*) (plan 17 C1). The Classic layout was removed in session
+// 117.
 
 import 'dart:async';
 import 'dart:io';
@@ -63,13 +61,6 @@ const shotsDir = String.fromEnvironment(
   'OWNSEMBLE_SHOTS',
   defaultValue: 'build/shots-phone',
 );
-
-/// The phone layout shot: classic or material (plan 17).
-const _style = String.fromEnvironment(
-  'OWNSEMBLE_PHONE_STYLE',
-  defaultValue: 'classic',
-);
-const _material = _style == 'material';
 
 class _ShotPlayer extends PlayerService {
   _ShotPlayer({super.storage}) : super(muted: true, dataDir: '.');
@@ -257,7 +248,7 @@ void main() {
     bool longNames = false,
   }) async {
     _long = longNames;
-    final saved = <String, String?>{'ui.phone_layout': _style};
+    final saved = <String, String?>{};
     final store = LibraryStore.open(':memory:');
     addTearDown(store.close);
     store.changes.start(const DeviceIdentity('this'));
@@ -420,9 +411,7 @@ void main() {
             sources: sources,
             child: MaterialApp(
               debugShowCheckedModeBanner: false,
-              theme: _material
-                  ? buildPhoneTheme(dark: dark)
-                  : buildTheme(dark ? OwnColors.dark : OwnColors.light),
+              theme: buildPhoneTheme(dark: dark),
               home: LibraryScreen(
                 library: library,
                 playback: playback,
@@ -469,16 +458,14 @@ void main() {
   Future<void> view(LibraryController library, ViewKind kind) async =>
       library.showView(LibraryView(kind));
 
-  /// Opens Classic's bottom tab [tab]; in the new layout its top tab
-  /// (Library's is Songs) or, for Search, the app bar's Search.
+  /// Opens the top tab [tab] (Library's is Songs) or, for Search, the
+  /// Search button at the end of the tabs.
   Future<void> tapTab(WidgetTester tester, String tab) async {
-    final key = !_material
-        ? 'tab-$tab'
-        : switch (tab) {
-            'library' => 'chip-songs',
-            'search' => 'phone-open-search',
-            _ => 'chip-$tab',
-          };
+    final key = switch (tab) {
+      'library' => 'chip-songs',
+      'search' => 'phone-open-search',
+      _ => 'chip-$tab',
+    };
     // A top tab may be past the edge of its row.
     await tester.ensureVisible(find.byKey(ValueKey(key)));
     await tester.pump(const Duration(milliseconds: 200));
@@ -514,82 +501,13 @@ void main() {
               .value =
           playing;
 
-  /// Opens Settings, and in the new layout the group [group] if given.
+  /// Opens Settings, and the group [group] if given.
   Future<void> openSettings(WidgetTester tester, [String? group]) async {
-    if (!_material) await tapTab(tester, 'library');
     await tester.tap(find.byKey(const ValueKey('phone-settings')));
     await tester.pumpAndSettle();
     if (group == null) return;
     await tester.tap(find.byKey(ValueKey('settings-group-$group')));
     await tester.pumpAndSettle();
-  }
-
-  if (!_material) {
-    // Classic: the same shots as in plan 17 A1.
-    for (final dark in [true, false]) {
-      final theme = dark ? 'dark' : 'light';
-      testWidgets('library $theme', (tester) async {
-        await shoot(
-          tester,
-          name: 'library-$theme',
-          dark: dark,
-          open: (tester, library) => tapTab(tester, 'library'),
-        );
-      });
-
-      testWidgets('full player $theme', (tester) async {
-        await shoot(
-          tester,
-          name: 'player-$theme',
-          dark: dark,
-          open: (tester, library) => openPlayer(tester),
-        );
-      });
-    }
-
-    testWidgets('full player while playing', (tester) async {
-      await shoot(
-        tester,
-        name: 'player-playing-dark',
-        open: (tester, library) async {
-          await openPlayer(tester);
-          setPlaying(tester, true);
-        },
-      );
-      // Paused again, so the controller's save timer stops with the test.
-      setPlaying(tester, false);
-      await tester.pump();
-    });
-
-    final classic =
-        <String, Future<void> Function(WidgetTester, LibraryController)>{
-          'artists': (tester, library) async {
-            await tapTab(tester, 'library');
-            await view(library, ViewKind.artists);
-          },
-          'foryou': (tester, library) => tapTab(tester, 'forYou'),
-          'search': (tester, library) async {
-            await tapTab(tester, 'search');
-            await typeSearch(tester, 'ada');
-          },
-          'history': (tester, library) => tapTab(tester, 'history'),
-          'stats': (tester, library) async {
-            await tapTab(tester, 'history');
-            await view(library, ViewKind.stats);
-          },
-          'settings': (tester, library) => openSettings(tester),
-        };
-    for (final MapEntry(key: name, value: open) in classic.entries) {
-      testWidgets(name, (tester) async {
-        await shoot(
-          tester,
-          name: '$name-dark',
-          recommendations: name == 'foryou',
-          open: open,
-        );
-      });
-    }
-    return;
   }
 
   // The new layout (plan 17 C1): every place, dark and light.

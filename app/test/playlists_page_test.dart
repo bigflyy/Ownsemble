@@ -521,8 +521,7 @@ void main() {
             playback: playback,
             catalog: catalog,
             playlists: playlists,
-            settings: ShellSettings.inMemory()
-              ..setPhoneStyle(PhoneStyle.material),
+            settings: ShellSettings.inMemory(),
             features: PlatformFeatures.of(AppPlatform.android),
           ),
         ),
@@ -564,8 +563,7 @@ void main() {
             playback: playback,
             catalog: catalog,
             playlists: playlists,
-            settings: ShellSettings.inMemory()
-              ..setPhoneStyle(PhoneStyle.material),
+            settings: ShellSettings.inMemory(),
             features: PlatformFeatures.of(AppPlatform.android),
           ),
         ),

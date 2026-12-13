@@ -10,8 +10,8 @@
 //   4. Search with its scope chips, and Back;
 //   5. the full player, its Up next sheet, Lyrics and Back to the player;
 //   6. Settings and each of its group pages, and Back;
-//   7. Settings > Look > Phone layout: Classic (bottom tabs show), then New
-//      again (top tabs show).
+//   7. Settings > Look has no Phone layout choice (Classic was removed in
+//      session 117), and Back leads out of Settings to the top tabs.
 //
 // Picking songs is not checked: the phone has no way to pick yet (plan 17 B7).
 // Screenshots go to files/c2-shots in the app's folder (the host script pulls
@@ -33,7 +33,6 @@ import 'package:ownsemble/platform/platform_features.dart';
 import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
-import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:path/path.dart' as p;
 
 import 'phone_places.dart';
@@ -134,17 +133,7 @@ void main() {
     player = screen.player;
     final sync = screen.sync!;
     await waitUntil(tester, () => player.isReady, what: 'player ready');
-    // Step 7 switches to Classic and back: a run that fails between them
-    // must not leave the phone in Classic for the next check.
-    final settings = screen.shellSettings!;
-    addTearDown(() => settings.setPhoneStyle(PhoneStyle.material));
-    say('phone layout at start: ${settings.phoneStyle.name}');
-    if (settings.phoneStyle != PhoneStyle.material) {
-      // Left by an earlier run that stopped in step 7 (not the default).
-      settings.setPhoneStyle(PhoneStyle.material);
-      await tester.pump(const Duration(milliseconds: 600));
-    }
-    expect(shows('phone-open-search'), isTrue, reason: 'the new layout');
+    expect(shows('phone-open-search'), isTrue, reason: 'the top tabs');
     expect(shows('tab-library'), isFalse, reason: 'no bottom tabs');
     await waitUntil(
       tester,
@@ -319,35 +308,17 @@ void main() {
       expect(shows('settings-group-$group'), isTrue, reason: 'Back to groups');
     }
 
-    // 7. Classic and back to New, from Settings > Look.
+    // 7. No Phone layout choice any more; Back leads out to the tabs.
     await tapKey(tester, 'settings-group-look');
-    await tapKey(tester, 'setting-choices-Phone layout');
-    await tapKey(tester, 'setting-phone-layout-classic');
     await tester.pump(const Duration(milliseconds: 600));
-    // Out of Settings to the places.
-    for (var i = 0; i < 4 && !shows('tab-library'); i++) {
-      await systemBack(tester);
-    }
-    expect(shows('tab-library'), isTrue, reason: 'Classic bottom tabs');
-    // (Classic's page chips are keyed phone-tabs too: the new layout's own
-    // mark is its app bar's Search button.)
-    expect(shows('phone-open-search'), isFalse);
-    await shot(tester, '7a-classic');
-    await openPhoneSettings(tester, tapKey);
-    await tester.pump(const Duration(milliseconds: 600));
-    if (!shows('setting-phone-layout-new')) {
-      await tapKey(tester, 'setting-choices-Phone layout');
-    }
-    await tapKey(tester, 'setting-phone-layout-new');
-    await tester.pump(const Duration(milliseconds: 600));
+    expect(shows('setting-choices-Phone layout'), isFalse);
     for (var i = 0; i < 4 && !shows('phone-open-search'); i++) {
       await systemBack(tester);
     }
-    expect(shows('phone-open-search'), isTrue, reason: 'New again');
+    expect(shows('phone-open-search'), isTrue, reason: 'out of Settings');
     expect(shows('phone-tabs'), isTrue);
     expect(shows('tab-library'), isFalse);
-    await shot(tester, '7b-new-again');
-    say('layout switch: Classic and back to New');
+    say('Look has no Phone layout; Back leads to the tabs');
 
     await player.stop();
     await tester.pump();

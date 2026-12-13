@@ -11,10 +11,6 @@
 //   flutter drive --profile --driver test_driver/integration_test.dart
 //       --target integration_test/android_speed_test.dart -d emulator-5660
 //
-// --dart-define=OWNSEMBLE_BENCH_LAYOUT=classic|material stores that phone
-// layout in the gate copy before the start (plan 17 C2: the same bench in
-// both layouts, back to back); unset keeps what the copy has.
-//
 // Prints numbers only (times, counts, the bench's fixed queries): no titles,
 // links or cookies.
 import 'dart:convert';
@@ -23,16 +19,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/main.dart' as app;
 import 'package:ownsemble/platform/platform_features.dart';
 import 'package:path/path.dart' as p;
 
 /// The bench parts that measure the targets of AGENTS.md.
 const parts = ['search', 'scroll', 'scrollCovers', 'playCached', 'playStream'];
-
-/// The phone layout to bench in; empty keeps the stored one.
-const benchLayout = String.fromEnvironment('OWNSEMBLE_BENCH_LAYOUT');
 
 void say(String line) {
   // ignore: avoid_print
@@ -77,11 +69,6 @@ void main() {
       final file = File(path);
       if (file.existsSync()) file.deleteSync();
     }
-    if (benchLayout.isNotEmpty) {
-      final store = LibraryStore.open(p.join(dataDir, 'library.db'));
-      store.writeSetting('ui.phone_layout', benchLayout);
-      store.close();
-    }
     Map<String, Object?>? result;
     app.benchResultHook = (r) => result = r;
 
@@ -96,23 +83,18 @@ void main() {
       '--bench-parts',
       parts.join(','),
     ]);
-    // The bench reads the Songs list: Classic's Library tab, or the new
-    // layout's Songs tab (plan 17 B4).
+    // The bench reads the Songs list: the Songs tab (plan 17 B4).
     final clock = Stopwatch()..start();
-    final classicTab = find.byKey(const ValueKey('tab-library'));
     final songsTab = find.byKey(const ValueKey('chip-songs'));
-    while (classicTab.evaluate().isEmpty && songsTab.evaluate().isEmpty) {
+    while (songsTab.evaluate().isEmpty) {
       if (clock.elapsed > const Duration(seconds: 60)) {
-        fail('no Library or Songs tab after 60 s');
+        fail('no Songs tab after 60 s');
       }
       await tester.pump(const Duration(milliseconds: 50));
     }
-    await tester.tap(classicTab.evaluate().isNotEmpty ? classicTab : songsTab);
+    await tester.tap(songsTab);
     await tester.pump();
-    say(
-      'Library tab tapped ${clock.elapsedMilliseconds} ms after main(), '
-      'layout ${classicTab.evaluate().isNotEmpty ? 'classic' : 'new'}',
-    );
+    say('Songs tab tapped ${clock.elapsedMilliseconds} ms after main()');
 
     while (result == null) {
       if (clock.elapsed > const Duration(minutes: 12)) {

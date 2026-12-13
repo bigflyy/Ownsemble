@@ -1,5 +1,5 @@
-// Fakes the phone layout tests share (phone_layout_test.dart for Classic,
-// phone_material_test.dart for the new layout of plan 17).
+// Fakes the phone tests share (phone_layout_test.dart for navigation,
+// phone_material_test.dart for the screens of plan 17).
 
 import 'dart:async';
 

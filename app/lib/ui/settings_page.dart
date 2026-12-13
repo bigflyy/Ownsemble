@@ -325,10 +325,6 @@ class _SettingsPageState extends State<SettingsPage> {
         return [
           s.dark ? 'Dark' : 'Light',
           s.thumbnails ? 'covers in lists' : 'no covers',
-          if (widget._offered.phoneLayout)
-            s.phoneStyle == PhoneStyle.material
-                ? 'new layout'
-                : 'classic layout',
         ].join(' · ');
       case 'lyrics':
         return 'Follow the singing ${s.lyricsByWord ? 'by word' : 'by line'}';
@@ -407,30 +403,6 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: s.setThumbnails,
           ),
         ),
-        // The phone's layout (plan 17): the new one is being built while
-        // the user decides, so Classic stays one tap away.
-        if (widget._offered.phoneLayout)
-          _SettingRow(
-            label: 'Phone layout',
-            hint: 'New: places as tabs at the top. Classic: tabs at the bottom',
-            control: _Choices(
-              label: 'Phone layout',
-              options: [
-                _Option(
-                  'phone-layout-new',
-                  'New',
-                  s.phoneStyle == PhoneStyle.material,
-                  () => s.setPhoneStyle(PhoneStyle.material),
-                ),
-                _Option(
-                  'phone-layout-classic',
-                  'Classic',
-                  s.phoneStyle == PhoneStyle.classic,
-                  () => s.setPhoneStyle(PhoneStyle.classic),
-                ),
-              ],
-            ),
-          ),
         // The phone has tabs and its own player, not these (plan 14 C2).
         if (!widget._offered.phoneLayout) ...[
           _SettingRow(

@@ -1,9 +1,11 @@
-// Widget tests for the phone layout (plan 14 C1), the layout the user chose
-// on 2026-12-05 (docs/mockups/14-android, layout 1): bottom tabs For you,
-// Library, Search and History; Settings behind a gear at the top of For you
-// and Library; Library's chips; the mini player bar above the tabs that opens
-// into the full player with Up next, Lyrics and Similar; the system Back
-// button going back like Alt+Left; and the Windows-only parts absent.
+// Widget tests for the phone's layout (plan 14 C1, plan 17): the places as
+// scrolling top tabs (For you, Songs, Favorites, Stacks, Downloads, History,
+// Stats), with Search and the Settings gear at the end of the tab row; the
+// mini player bar at the bottom that opens into the full player with Up
+// next, Lyrics and Similar; the system Back button going back like Alt+Left;
+// and the Windows-only parts absent. The look of each part (plan 17 B3-B14)
+// is tested in phone_material_test.dart; this file keeps the phone sizes,
+// the navigation between places and what the phone leaves out.
 //
 // The screen is LibraryScreen given Android's PlatformFeatures, as main.dart
 // gives it on Android, at phone sizes in portrait and landscape.
@@ -25,7 +27,6 @@ import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/ui/lyrics_page.dart';
-import 'package:ownsemble/ui/settings_page.dart';
 import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/sidebar.dart';
 import 'package:ownsemble/ui/theme.dart';
@@ -91,8 +92,7 @@ void main() {
     ]);
     collections = CollectionsController(store);
     library = LibraryController(store.loadAll(), collections: collections);
-    // Classic, the bottom tabs, whatever the default is (plan 17 B2).
-    settings = ShellSettings.inMemory()..setPhoneStyle(PhoneStyle.classic);
+    settings = ShellSettings.inMemory();
   });
   tearDown(() {
     store.close();
@@ -169,54 +169,57 @@ void main() {
     return used;
   }
 
-  /// Taps a chip; the chips scroll sideways, so it is scrolled to first.
-  Future<void> tapChip(WidgetTester tester, String name) async {
-    final chip = find.byKey(ValueKey('chip-$name'));
-    await tester.ensureVisible(chip);
+  /// Taps the widget with [key] and lets it finish; it is scrolled into
+  /// sight first, as a top tab may be past the edge of its row.
+  Future<void> tapKey(WidgetTester tester, String key) async {
+    final target = find.byKey(ValueKey(key));
+    await tester.ensureVisible(target);
     await settle(tester);
-    await tester.tap(chip);
-    await settle(tester);
-  }
-
-  Finder tab(String name) => find.byKey(ValueKey('tab-$name'));
-
-  Future<void> tapTab(WidgetTester tester, String name) async {
-    await tester.tap(tab(name));
+    await tester.tap(target);
     await settle(tester);
   }
 
-  group('bottom tabs', () {
-    testWidgets('four tabs at the bottom, no sidebar and no desktop buttons, '
-        'on every phone size', (tester) async {
+  /// Taps the top tab keyed `chip-<name>`.
+  Future<void> tapChip(WidgetTester tester, String name) =>
+      tapKey(tester, 'chip-$name');
+
+  group('top tabs', () {
+    testWidgets('the top tabs below the status bar, no sidebar and no '
+        'desktop buttons, on every phone size', (tester) async {
       for (final phone in _phones) {
         await pumpPhone(tester, phone: phone);
-        expect(find.byKey(const ValueKey('phone-tabs')), findsOneWidget);
+        final tabs = find.byKey(const ValueKey('phone-tabs'));
+        expect(tabs, findsOneWidget, reason: '$phone');
         for (final (name, label) in const [
           ('forYou', 'For you'),
-          ('library', 'Library'),
-          ('search', 'Search'),
+          ('songs', 'Songs'),
           ('history', 'History'),
         ]) {
           expect(
-            find.descendant(of: tab(name), matching: find.text(label)),
+            find.descendant(
+              of: find.byKey(ValueKey('chip-$name')),
+              matching: find.text(label),
+            ),
             findsOneWidget,
             reason: '$phone: $label',
           );
         }
-        // The tabs sit at the bottom, above the gesture bar.
-        final tabs = tester.getRect(find.byKey(const ValueKey('phone-tabs')));
-        expect(tabs.bottom, closeTo(phone.height, 0.5), reason: '$phone');
-        final label = tester.getRect(
-          find.descendant(of: tab('library'), matching: find.text('Library')),
-        );
-        expect(
-          label.bottom,
-          lessThanOrEqualTo(phone.height - _gestureBar),
-          reason: '$phone: a label under the gesture bar',
-        );
-        // The heading starts below the status bar.
-        final title = tester.getRect(find.byKey(const ValueKey('phone-title')));
-        expect(title.top, greaterThanOrEqualTo(_statusBar), reason: '$phone');
+        // The tab row and its Search and Settings start below the status
+        // bar; no bar of tabs at the bottom.
+        for (final key in const [
+          'phone-tabs',
+          'phone-open-search',
+          'phone-settings',
+        ]) {
+          final rect = tester.getRect(find.byKey(ValueKey(key)));
+          expect(
+            rect.top,
+            greaterThanOrEqualTo(_statusBar),
+            reason: '$phone: $key',
+          );
+          expect(rect.right, lessThanOrEqualTo(phone.width), reason: '$phone');
+        }
+        expect(find.byType(NavigationBar), findsNothing, reason: '$phone');
         // None of the desktop's chrome.
         expect(find.byType(Sidebar), findsNothing, reason: '$phone');
         for (final key in const [
@@ -230,25 +233,6 @@ void main() {
       }
     });
 
-    testWidgets('the app starts on Library: Songs, with the heading Library', (
-      tester,
-    ) async {
-      await pumpPhone(tester, playing: false);
-      expect(library.view.kind, ViewKind.songs);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('phone-title')),
-          matching: find.text('Library'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('Песня 1'), findsOneWidget);
-      final bar = tester.widget<NavigationBar>(
-        find.byKey(const ValueKey('phone-tabs')),
-      );
-      expect(bar.selectedIndex, 1);
-    });
-
     testWidgets('a tap on a song plays it: one tap, no double click', (
       tester,
     ) async {
@@ -258,7 +242,7 @@ void main() {
       expect(player.played, [ids[2]]);
     });
 
-    testWidgets('Library has chips for its pages; a chip opens its page', (
+    testWidgets('the library\'s pages are tabs; a tab opens its page', (
       tester,
     ) async {
       await pumpPhone(tester, playing: false);
@@ -289,7 +273,7 @@ void main() {
       expect(library.view.kind, ViewKind.songs);
     });
 
-    testWidgets('the Stacks chip lists the Stacks; one opens as a list', (
+    testWidgets('the Stacks tab lists the Stacks; one opens as a list', (
       tester,
     ) async {
       final id = collections.createStack('Вечер');
@@ -304,28 +288,12 @@ void main() {
       expect(find.text('Песня 3'), findsOneWidget);
     });
 
-    testWidgets('History shows the songs played', (tester) async {
-      await pumpPhone(tester);
-      await tapTab(tester, 'history');
-      expect(library.view.kind, ViewKind.history);
-      final bar = tester.widget<NavigationBar>(
-        find.byKey(const ValueKey('phone-tabs')),
-      );
-      expect(bar.selectedIndex, 3);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('phone-title')),
-          matching: find.text('History'),
-        ),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('Search opens a focused box over the songs; Library shows all '
-        'songs again; Back brings the search back', (tester) async {
+    testWidgets('Search opens a focused box that finds the songs typed', (
+      tester,
+    ) async {
       await pumpPhone(tester, playing: false);
       expect(find.byKey(const ValueKey('phone-search')), findsNothing);
-      await tapTab(tester, 'search');
+      await tapKey(tester, 'phone-open-search');
       final box = find.byKey(const ValueKey('phone-search'));
       expect(box, findsOneWidget);
       final field = tester.widget<EditableText>(
@@ -337,44 +305,6 @@ void main() {
       await settle(tester);
       expect(find.text('Песня 3'), findsOneWidget);
       expect(find.text('Песня 1'), findsNothing);
-
-      await tapTab(tester, 'library');
-      expect(find.byKey(const ValueKey('phone-search')), findsNothing);
-      expect(library.searchText.text, isEmpty);
-      expect(find.text('Песня 1'), findsOneWidget);
-
-      expect(await pressBack(tester), isTrue);
-      final bar = tester.widget<NavigationBar>(
-        find.byKey(const ValueKey('phone-tabs')),
-      );
-      expect(bar.selectedIndex, 2);
-      expect(library.searchText.text, 'песня 3');
-      expect(find.text('Песня 1'), findsNothing);
-    });
-
-    testWidgets('the gear opens Settings from Library and For you only', (
-      tester,
-    ) async {
-      await pumpPhone(tester, playing: false);
-      final gear = find.byKey(const ValueKey('phone-settings'));
-      expect(gear, findsOneWidget);
-      expect(tester.widget<IconButton>(gear).tooltip, 'Settings');
-      await tapTab(tester, 'search');
-      expect(gear, findsNothing);
-      await tapTab(tester, 'history');
-      expect(gear, findsNothing);
-      await tapTab(tester, 'library');
-      await tester.tap(gear);
-      await settle(tester);
-      expect(library.view.kind, ViewKind.settings);
-      expect(find.byType(SettingsPage), findsOneWidget);
-      // Settings is no page of Library: none of its chips (emulator, c2).
-      expect(find.byKey(const ValueKey('chip-songs')), findsNothing);
-      // Settings has its own Back arrow at the top left.
-      expect(find.byKey(const ValueKey('phone-back')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('phone-back')));
-      await settle(tester);
-      expect(library.view.kind, ViewKind.songs);
     });
   });
 
@@ -384,16 +314,21 @@ void main() {
       expect(find.byKey(const ValueKey('mini-player')), findsNothing);
     });
 
-    testWidgets('the bar sits just above the tabs with the song, Pause and '
-        'Next, a long name cut, on every phone size', (tester) async {
+    testWidgets('the bar sits at the bottom, just above the gesture bar, with '
+        'the song, Pause and Next, a long name cut, on every phone size', (
+      tester,
+    ) async {
       for (final phone in _phones) {
         await pumpPhone(tester, phone: phone);
         final mini = find.byKey(const ValueKey('mini-player'));
         expect(mini, findsOneWidget, reason: '$phone');
         final bar = tester.getRect(mini);
-        final tabs = tester.getRect(find.byKey(const ValueKey('phone-tabs')));
-        expect(bar.bottom, lessThanOrEqualTo(tabs.top + 0.5), reason: '$phone');
-        expect(bar.bottom, greaterThan(tabs.top - 12), reason: '$phone');
+        expect(
+          bar.bottom,
+          closeTo(phone.height - _gestureBar, 0.5),
+          reason: '$phone',
+        );
+        expect(bar.width, closeTo(phone.width, 0.5), reason: '$phone');
         expect(
           find.descendant(of: mini, matching: find.text(_longTitle)),
           findsOneWidget,
@@ -441,19 +376,31 @@ void main() {
       );
     });
 
-    testWidgets('the bar stays on every tab and on Settings', (tester) async {
+    testWidgets('the bar stays on every tab, on Search and on Settings', (
+      tester,
+    ) async {
       await pumpPhone(tester);
-      for (final name in const ['forYou', 'search', 'history', 'library']) {
-        await tapTab(tester, name);
-        expect(
-          find.byKey(const ValueKey('mini-player')),
-          findsOneWidget,
-          reason: name,
-        );
+      final mini = find.byKey(const ValueKey('mini-player'));
+      for (final name in const [
+        'forYou',
+        'favorites',
+        'stacks',
+        'downloads',
+        'history',
+        'stats',
+        'songs',
+      ]) {
+        await tapChip(tester, name);
+        expect(mini, findsOneWidget, reason: name);
       }
-      await tester.tap(find.byKey(const ValueKey('phone-settings')));
-      await settle(tester);
-      expect(find.byKey(const ValueKey('mini-player')), findsOneWidget);
+      await tapKey(tester, 'phone-open-search');
+      expect(find.byKey(const ValueKey('phone-search')), findsOneWidget);
+      expect(mini, findsOneWidget, reason: 'Search');
+      await pressBack(tester);
+      await tapKey(tester, 'phone-settings');
+      expect(library.view.kind, ViewKind.settings);
+      expect(mini, findsOneWidget, reason: 'Settings');
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -631,12 +578,12 @@ void main() {
   });
 
   group('system Back', () {
-    testWidgets('goes back through places like Alt+Left: a chip, then a tab', (
+    testWidgets('goes back through places like Alt+Left: tab after tab', (
       tester,
     ) async {
       await pumpPhone(tester, playing: false);
       await tapChip(tester, 'favorites');
-      await tapTab(tester, 'history');
+      await tapChip(tester, 'history');
       expect(library.view.kind, ViewKind.history);
 
       expect(await pressBack(tester), isTrue);
@@ -645,33 +592,21 @@ void main() {
       expect(library.view.kind, ViewKind.songs);
     });
 
-    testWidgets('History has History and Stats chips; Back from Stats goes '
-        'to History', (tester) async {
-      // The chosen mock-up has no place for Stats; it sits beside History,
-      // where the listening is (assumption, plan 14 C1).
-      await pumpPhone(tester, playing: false);
-      await tapTab(tester, 'history');
-      expect(find.byKey(const ValueKey('chip-history')), findsOneWidget);
-      await tapChip(tester, 'stats');
-      expect(library.view.kind, ViewKind.stats);
-      final bar = tester.widget<NavigationBar>(
-        find.byKey(const ValueKey('phone-tabs')),
-      );
-      expect(bar.selectedIndex, 3);
-      expect(await pressBack(tester), isTrue);
-      expect(library.view.kind, ViewKind.history);
-    });
-
     testWidgets('Settings goes back to the tab it was opened from', (
       tester,
     ) async {
       await pumpPhone(tester, playing: false);
-      await tapTab(tester, 'forYou');
-      await tapTab(tester, 'library');
-      await tester.tap(find.byKey(const ValueKey('phone-settings')));
-      await settle(tester);
+      await tapChip(tester, 'favorites');
+      await tapChip(tester, 'forYou');
+      await tapKey(tester, 'phone-settings');
+      expect(library.view.kind, ViewKind.settings);
       expect(await pressBack(tester), isTrue);
-      expect(library.view.kind, ViewKind.songs);
+      expect(library.view.kind, ViewKind.forYou);
+      // Settings' own Back arrow does the same.
+      await tapChip(tester, 'favorites');
+      await tapKey(tester, 'phone-settings');
+      await tapKey(tester, 'phone-back');
+      expect(library.view.kind, ViewKind.favorites);
     });
 
     testWidgets('the full player closes first, the place stays', (
@@ -710,41 +645,29 @@ void main() {
       expect(player.pauseToggles, 0);
     });
 
-    testWidgets('a search typed goes back to the empty box, then to the '
-        'list without it', (tester) async {
-      await pumpPhone(tester, playing: false);
-      await tapTab(tester, 'search');
-      await tester.enterText(find.byKey(const ValueKey('phone-search')), 'п');
-      await settle(tester);
-      expect(await pressBack(tester), isTrue);
-      expect(library.searchText.text, isEmpty);
-      expect(find.byKey(const ValueKey('phone-search')), findsOneWidget);
-      expect(await pressBack(tester), isTrue);
-      expect(find.byKey(const ValueKey('phone-search')), findsNothing);
-      expect(library.view.kind, ViewKind.songs);
-    });
-
     // Review findings (session 89), each failing before its fix.
 
-    testWidgets('a search started from For you goes back through the empty '
-        'box to For you, never to Library', (tester) async {
+    testWidgets('a search typed and started from For you: Back closes it, '
+        'its text cleared, and goes back to For you, never to Songs', (
+      tester,
+    ) async {
       await pumpPhone(tester, playing: false);
-      await tapTab(tester, 'forYou');
-      await tapTab(tester, 'search');
+      await tapChip(tester, 'forYou');
+      await tapKey(tester, 'phone-open-search');
       await tester.enterText(find.byKey(const ValueKey('phone-search')), 'п');
       await settle(tester);
-      await pressBack(tester);
-      expect(find.byKey(const ValueKey('phone-search')), findsOneWidget);
-      expect(find.byKey(const ValueKey('chip-songs')), findsNothing);
-      await pressBack(tester);
+      expect(await pressBack(tester), isTrue);
+      expect(find.byKey(const ValueKey('phone-search')), findsNothing);
+      expect(library.searchText.text, isEmpty);
       expect(library.view.kind, ViewKind.forYou);
+      expect(find.byKey(const ValueKey('phone-tabs')), findsOneWidget);
     });
 
     testWidgets('Back works after the place history changed without a '
         'rebuild', (tester) async {
       await pumpPhone(tester, playing: false);
       // Only canPop computed at the last build would know of none.
-      await tapTab(tester, 'history');
+      await tapChip(tester, 'history');
       library.goTo(const LibraryView(ViewKind.favorites));
       expect(await pressBack(tester), isTrue);
       expect(library.view.kind, ViewKind.history);
@@ -783,7 +706,7 @@ void main() {
       expect(library.view.kind, ViewKind.lyricsChoices);
     });
 
-    testWidgets('Playing from leaves the empty Search tab', (tester) async {
+    testWidgets('Playing from leaves the empty search box', (tester) async {
       await pumpPhone(tester, playing: false);
       final playback = tester
           .widget<LibraryScreen>(find.byType(LibraryScreen))
@@ -794,38 +717,21 @@ void main() {
         from: const PlayedFrom(label: 'Все песни', key: 'songs'),
       );
       library.notePlayedFrom();
-      await tapTab(tester, 'search');
+      await tapChip(tester, 'favorites');
+      await tapKey(tester, 'phone-open-search');
+      expect(find.byKey(const ValueKey('phone-search')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mini-player')));
       await settle(tester);
       await tester.tap(find.text('Все песни'));
       await settle(tester);
       expect(find.byKey(const ValueKey('full-player')), findsNothing);
-      final bar = tester.widget<NavigationBar>(
-        find.byKey(const ValueKey('phone-tabs')),
-      );
-      expect(bar.selectedIndex, 1);
+      // The list's own tab shows, not the empty search box.
       expect(find.byKey(const ValueKey('phone-search')), findsNothing);
-    });
-
-    testWidgets('the Search tab opens the box from a place opened while '
-        'searching', (tester) async {
-      await pumpPhone(tester, playing: false);
-      await tapTab(tester, 'search');
-      // A song's versions, as its menu opens them from the results.
-      library.goTo(LibraryView(ViewKind.versions, versionsOf: ids[1]));
-      await settle(tester);
-      expect(
-        tester
-            .widget<NavigationBar>(find.byKey(const ValueKey('phone-tabs')))
-            .selectedIndex,
-        2,
-      );
-      await tapTab(tester, 'search');
+      expect(find.byKey(const ValueKey('phone-tabs')), findsOneWidget);
       expect(library.view.kind, ViewKind.songs);
-      expect(find.byKey(const ValueKey('phone-search')), findsOneWidget);
     });
 
-    testWidgets('started again on Settings, Back goes to Library', (
+    testWidgets('started again on Settings, Back goes to Songs', (
       tester,
     ) async {
       // As after a restart: the saved view, no place before it.
@@ -840,17 +746,6 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('phone-back')));
       await settle(tester);
       expect(library.view.kind, ViewKind.songs);
-    });
-
-    testWidgets('Library comes back to the page its gear was tapped on', (
-      tester,
-    ) async {
-      await pumpPhone(tester, playing: false);
-      await tapChip(tester, 'favorites');
-      await tester.tap(find.byKey(const ValueKey('phone-settings')));
-      await settle(tester);
-      await tapTab(tester, 'library');
-      expect(library.view.kind, ViewKind.favorites);
     });
 
     testWidgets('Back ends picking songs first', (tester) async {
@@ -868,26 +763,57 @@ void main() {
         'dock, Windows, readable files or Backup; a note says what is left '
         'out', (tester) async {
       await pumpPhone(tester, playing: false);
-      await tester.tap(find.byKey(const ValueKey('phone-settings')));
-      await settle(tester);
-      final page = find.byType(SettingsPage);
-      // Scroll through the whole page so every row was built once.
+      await tapKey(tester, 'phone-settings');
+      // Settings is a list of groups, each opening a page of its own: every
+      // group is opened and scrolled through, so every row was built once.
       final seen = <String>{};
-      void collect() {
+      void collect(Finder of) {
         for (final element
             in find
-                .descendant(of: page, matching: find.byType(Text))
+                .descendant(of: of, matching: find.byType(Text))
                 .evaluate()) {
           final data = (element.widget as Text).data;
           if (data != null) seen.add(data);
         }
       }
 
-      collect();
-      for (var i = 0; i < 20; i++) {
-        await tester.drag(page, const Offset(0, -300));
-        await settle(tester);
-        collect();
+      Future<void> scrollThrough(Finder list, void Function() each) async {
+        each();
+        for (var i = 0; i < 8; i++) {
+          await tester.drag(list, const Offset(0, -300));
+          await settle(tester);
+          each();
+        }
+      }
+
+      final groupList = find.byKey(const ValueKey('settings-page'));
+      final groups = <String>[];
+      await scrollThrough(groupList, () {
+        collect(groupList);
+        for (final element
+            in find
+                .descendant(
+                  of: groupList,
+                  matching: find.byWidgetPredicate((widget) {
+                    final key = widget.key;
+                    return key is ValueKey<String> &&
+                        key.value.startsWith('settings-group-');
+                  }),
+                )
+                .evaluate()) {
+          final key = (element.widget.key! as ValueKey<String>).value;
+          if (!groups.contains(key)) groups.add(key);
+        }
+      });
+      expect(groups, isNotEmpty);
+      for (final group in groups) {
+        await tapKey(tester, group);
+        final id = group.substring('settings-group-'.length);
+        final page = find.byKey(ValueKey('settings-group-page-$id'));
+        expect(page, findsOneWidget, reason: group);
+        await scrollThrough(page, () => collect(page));
+        await tapKey(tester, 'settings-group-back');
+        expect(page, findsNothing, reason: group);
       }
       expect(seen, contains('Song covers in lists'));
       expect(seen, contains('Song cache'));

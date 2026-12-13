@@ -645,35 +645,20 @@ void main() {
               playback: playback,
               catalog: catalog,
               forYou: forYou,
-              // Classic's bottom tabs (plan 17 B2).
-              settings: ShellSettings.inMemory()
-                ..setPhoneStyle(PhoneStyle.classic),
+              settings: ShellSettings.inMemory(),
               features: PlatformFeatures.of(AppPlatform.android),
             ),
           ),
         ),
       );
-      await tester.tap(find.byKey(const ValueKey('tab-forYou')));
+      // The tab may be past the edge of its row, as on a real phone.
+      final tab = find.byKey(const ValueKey('chip-forYou'));
+      await tester.ensureVisible(tab);
+      await tester.pumpAndSettle();
+      await tester.tap(tab);
       await tester.pump();
       await tester.pumpAndSettle();
     }
-
-    testWidgets('the For you tab shows VK Mix and the lists, with the gear', (
-      tester,
-    ) async {
-      await openPhoneForYou(tester);
-      expect(library.view.kind, ViewKind.forYou);
-      expect(find.byKey(const ValueKey('vk-mix-card')), findsOneWidget);
-      expect(find.byKey(const ValueKey('phone-settings')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('phone-title')),
-          matching: find.text('For you'),
-        ),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-    });
 
     testWidgets('a card opens its list under the For you tab; Back returns', (
       tester,
@@ -682,10 +667,6 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('list-card-For you')));
       await tester.pumpAndSettle();
       expect(library.view.kind, ViewKind.vkList);
-      final bar = tester.widget<NavigationBar>(
-        find.byKey(const ValueKey('phone-tabs')),
-      );
-      expect(bar.selectedIndex, 0);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(library.view.kind, ViewKind.forYou);
@@ -729,8 +710,7 @@ void main() {
               playback: playback,
               catalog: catalog,
               forYou: forYou,
-              settings: ShellSettings.inMemory()
-                ..setPhoneStyle(PhoneStyle.material),
+              settings: ShellSettings.inMemory(),
               features: PlatformFeatures.of(AppPlatform.android),
             ),
           ),
@@ -844,8 +824,7 @@ void main() {
               playback: playback,
               catalog: catalog,
               forYou: forYou,
-              settings: ShellSettings.inMemory()
-                ..setPhoneStyle(PhoneStyle.material),
+              settings: ShellSettings.inMemory(),
               features: PlatformFeatures.of(AppPlatform.android),
             ),
           ),

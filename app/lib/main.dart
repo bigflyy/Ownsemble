@@ -1792,11 +1792,9 @@ class OwnsembleApp extends StatelessWidget {
         builder: (context, _) => MaterialApp(
           title: 'Ownsemble v2',
           debugShowCheckedModeBanner: false,
-          // The phone's new layout has its own Material 3 colors (plan 17
-          // B3); Classic and the PC keep the app's.
-          theme:
-              PlatformFeatures.current.phoneLayout &&
-                  settings.phoneStyle == PhoneStyle.material
+          // The phone has its own Material 3 colors (plan 17 B3); the PC
+          // keeps the app's.
+          theme: PlatformFeatures.current.phoneLayout
               ? buildPhoneTheme(dark: settings.dark)
               : buildTheme(settings.dark ? OwnColors.dark : OwnColors.light),
           home: LibraryScreen(
