@@ -548,6 +548,7 @@ Future<void> main(List<String> args) async {
     apiOfSource: (sourceId) => clientOfSource(sourceId)?.call,
     outside: outside,
     cacheDir: options.dataDir,
+    cacheInBackground: true,
     log: logPerf,
   );
   // The library's artists (plan 09): the index is built after the first
@@ -1355,6 +1356,11 @@ Future<void> main(List<String> args) async {
   // kept from the last run builds it when the list asks.
   WidgetsBinding.instance.addPostFrameCallback((_) {
     Timer(const Duration(milliseconds: 600), artists.warmUp);
+  });
+  // The Playlists tab's cache is read in the background a moment later, so
+  // the tab's first open does not parse it on the UI thread (plan 17 D6).
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    Timer(const Duration(seconds: 1), () => unawaited(playlists.preload()));
   });
   // Sync between devices starts a moment after the first frame (the
   // Keystore answers only asynchronously); the speed gate's runs keep their

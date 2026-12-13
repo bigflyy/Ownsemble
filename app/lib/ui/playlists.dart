@@ -25,6 +25,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
@@ -99,6 +100,7 @@ class VkPlaylists extends ChangeNotifier implements ListCatalog {
     required this.apiOfSource,
     required this.outside,
     this.cacheDir,
+    this.cacheInBackground = false,
     this.log,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
@@ -112,6 +114,10 @@ class VkPlaylists extends ChangeNotifier implements ListCatalog {
 
   /// Where playlists.json is kept; null keeps nothing (tests).
   final String? cacheDir;
+
+  /// Writes the cache file in a background isolate (the app); off, it is
+  /// written at once (most tests read it straight after a change).
+  final bool cacheInBackground;
 
   /// One line to perf.log: times and counts only.
   final void Function(String line)? log;
@@ -843,29 +849,10 @@ class VkPlaylists extends ChangeNotifier implements ListCatalog {
     if (_loadedCache) return;
     _loadedCache = true;
     final file = _cacheFile;
-    if (file == null || !file.existsSync()) return;
+    if (file == null) return;
     try {
-      final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-      if (json['version'] != songCacheVersion) return;
-      for (final MapEntry(:key, :value)
-          in (json['accounts'] as Map<String, dynamic>).entries) {
-        final account = value as Map<String, dynamic>;
-        final id = int.parse(key);
-        _lists[id] = [
-          for (final list in account['lists'] as List)
-            VkPlaylist.fromJson(list as Map<String, dynamic>),
-        ];
-        _fetchedAt[id] = DateTime.fromMillisecondsSinceEpoch(
-          account['savedAtMs'] as int,
-        );
-      }
-      for (final MapEntry(:key, :value)
-          in (json['songs'] as Map<String, dynamic>).entries) {
-        _songs[key] = [
-          for (final song in value as List)
-            recSongFromJson(song as Map<String, dynamic>),
-        ];
-      }
+      final read = readPlaylistsCache(file.path);
+      if (read != null) _useCache(read);
     } catch (error) {
       // A broken cache is as if there were none: VK is asked.
       _lists.clear();
@@ -875,31 +862,76 @@ class VkPlaylists extends ChangeNotifier implements ListCatalog {
     }
   }
 
+  void _useCache(PlaylistsCache read) {
+    _lists.addAll(read.lists);
+    _songs.addAll(read.songs);
+    for (final MapEntry(:key, :value) in read.savedAtMs.entries) {
+      _fetchedAt[key] = DateTime.fromMillisecondsSinceEpoch(value);
+    }
+  }
+
+  /// Reads the cache file in a background isolate, so that the place's
+  /// first open finds it read (plan 17 D6: parsing the 4 MB file of two
+  /// accounts took up to 0.2 s on the PC, several times that on the phone,
+  /// on the UI thread). Anything that needs the playlists before it ends
+  /// reads the file at once, and this read is then dropped.
+  Future<void> preload() async {
+    final file = _cacheFile;
+    if (_loadedCache || file == null) return;
+    final path = file.path;
+    final clock = Stopwatch()..start();
+    PlaylistsCache? read;
+    try {
+      read = await _readInBackground(path);
+    } catch (_) {
+      // The read at first use says why.
+      return;
+    }
+    if (_loadedCache || _disposed) return;
+    _loadedCache = true;
+    if (read != null) _useCache(read);
+    log?.call(
+      'playlists cache read in the background in '
+      '${clock.elapsedMilliseconds} ms',
+    );
+    _notify();
+  }
+
+  /// Writes the cache file; with [cacheInBackground] the encoding and the
+  /// write run in a background isolate, one after another in order.
   void _saveCache() {
     final file = _cacheFile;
     if (file == null) return;
-    final json = {
-      'version': songCacheVersion,
-      'accounts': {
-        for (final MapEntry(:key, :value) in _lists.entries)
-          '$key': {
-            'savedAtMs': (_fetchedAt[key] ?? _now()).millisecondsSinceEpoch,
-            'lists': [for (final list in value) list.toJson()],
-          },
-      },
-      'songs': {
-        for (final MapEntry(:key, :value) in _songs.entries)
-          key: [for (final song in value) recSongToJson(song)],
-      },
+    final path = file.path;
+    final lists = Map.of(_lists);
+    final songs = Map.of(_songs);
+    final savedAtMs = {
+      for (final key in _lists.keys)
+        key: (_fetchedAt[key] ?? _now()).millisecondsSinceEpoch,
     };
-    try {
-      final temp = File('${file.path}.tmp')
-        ..writeAsStringSync(jsonEncode(json), flush: true);
-      temp.renameSync(file.path);
-    } on FileSystemException catch (error) {
-      log?.call('playlists cache not saved: ${error.osError?.errorCode}');
+    if (!cacheInBackground) {
+      final error = writePlaylistsCache(path, lists, songs, savedAtMs);
+      if (error != null) log?.call('playlists cache not saved: $error');
+      return;
     }
+    final before = _writing ?? Future<void>.value();
+    _writing = before.then((_) async {
+      try {
+        final error = await _writeInBackground(path, lists, songs, savedAtMs);
+        if (error != null) log?.call('playlists cache not saved: $error');
+      } catch (error) {
+        // A failed write leaves the last file; the next write still runs.
+        log?.call('playlists cache not saved: ${error.runtimeType}');
+      }
+    });
   }
+
+  /// The last background write of the cache file; null before the first.
+  Future<void>? _writing;
+
+  /// Ends when every cache write asked so far is done (tests).
+  @visibleForTesting
+  Future<void> get cacheWritten => _writing ?? Future<void>.value();
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -959,3 +991,85 @@ class CombinedLists implements ListCatalog {
   @override
   Map<int, int> libraryIdsByVkTrackId(Iterable<int> vkTrackIds) => const {};
 }
+
+/// The playlists cache file as read: each account's playlists and when they
+/// came from VK, and the songs of each playlist.
+typedef PlaylistsCache = ({
+  Map<int, List<VkPlaylist>> lists,
+  Map<String, List<VkRecSong>> songs,
+  Map<int, int> savedAtMs,
+});
+
+/// Reads the playlists cache file at [path]; null when there is none or it
+/// is of another version. Throws on a broken file. Runs in any isolate.
+PlaylistsCache? readPlaylistsCache(String path) {
+  final file = File(path);
+  if (!file.existsSync()) return null;
+  final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+  if (json['version'] != songCacheVersion) return null;
+  final lists = <int, List<VkPlaylist>>{};
+  final savedAtMs = <int, int>{};
+  for (final MapEntry(:key, :value)
+      in (json['accounts'] as Map<String, dynamic>).entries) {
+    final account = value as Map<String, dynamic>;
+    final id = int.parse(key);
+    lists[id] = [
+      for (final list in account['lists'] as List)
+        VkPlaylist.fromJson(list as Map<String, dynamic>),
+    ];
+    savedAtMs[id] = account['savedAtMs'] as int;
+  }
+  final songs = <String, List<VkRecSong>>{};
+  for (final MapEntry(:key, :value)
+      in (json['songs'] as Map<String, dynamic>).entries) {
+    songs[key] = [
+      for (final song in value as List)
+        recSongFromJson(song as Map<String, dynamic>),
+    ];
+  }
+  return (lists: lists, songs: songs, savedAtMs: savedAtMs);
+}
+
+/// Writes the playlists cache file at [path] through a temporary file;
+/// returns the OS error code when it fails, else null. Runs in any isolate.
+String? writePlaylistsCache(
+  String path,
+  Map<int, List<VkPlaylist>> lists,
+  Map<String, List<VkRecSong>> songs,
+  Map<int, int> savedAtMs,
+) {
+  final json = {
+    'version': songCacheVersion,
+    'accounts': {
+      for (final MapEntry(:key, :value) in lists.entries)
+        '$key': {
+          'savedAtMs': savedAtMs[key],
+          'lists': [for (final list in value) list.toJson()],
+        },
+    },
+    'songs': {
+      for (final MapEntry(:key, :value) in songs.entries)
+        key: [for (final song in value) recSongToJson(song)],
+    },
+  };
+  try {
+    final temp = File('$path.tmp')
+      ..writeAsStringSync(jsonEncode(json), flush: true);
+    temp.renameSync(path);
+    return null;
+  } on FileSystemException catch (error) {
+    return '${error.osError?.errorCode}';
+  }
+}
+
+// The isolate jobs are made here, outside VkPlaylists: a closure made in its
+// methods would carry the object itself, which cannot be sent.
+Future<PlaylistsCache?> _readInBackground(String path) =>
+    Isolate.run(() => readPlaylistsCache(path));
+
+Future<String?> _writeInBackground(
+  String path,
+  Map<int, List<VkPlaylist>> lists,
+  Map<String, List<VkRecSong>> songs,
+  Map<int, int> savedAtMs,
+) => Isolate.run(() => writePlaylistsCache(path, lists, songs, savedAtMs));

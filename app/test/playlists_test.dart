@@ -135,6 +135,42 @@ void main() {
     expect(logs.last, contains('3 of 3 playlists read'));
   });
 
+  // Plan 17 D6: the app writes and reads the cache in a background isolate,
+  // so the Playlists tab's first open does not parse it on the UI thread.
+  test('the cache written in the background is read back in the '
+      'background by the next start', () async {
+    VkPlaylists background() => VkPlaylists(
+      accounts: () => [_account],
+      apiOfSource: (id) => id == _account.id ? vk.call : null,
+      outside: OutsideSongs(libraryCopyOfSong: (_) => null),
+      cacheDir: dir.path,
+      cacheInBackground: true,
+      log: logs.add,
+    );
+    final first = background();
+    await first.refresh();
+    await first.cacheWritten;
+    final next = background();
+    var told = 0;
+    next.addListener(() => told++);
+    await next.preload();
+    expect(told, 1, reason: 'the place is told the lists are in');
+    expect(logs.last, contains('read in the background'));
+    final reads = vk.calls.length;
+    expect(
+      [for (final list in next.shown.single.lists) list.title],
+      ['Мой плейлист', 'сладкая вата'],
+    );
+    final ref = next.refOf(_account.id, next.shown.single.lists.first);
+    expect(next.cached(ref), hasLength(3));
+    expect(vk.calls, hasLength(reads), reason: 'VK is not asked');
+    // A read that comes after the lists were needed changes nothing.
+    final third = background();
+    expect(third.hasLists, isTrue);
+    await third.preload();
+    expect(third.shown.single.lists, hasLength(2));
+  });
+
   test('the next refresh reads only playlists whose time or count moved, '
       'and drops one VK no longer lists', () async {
     final playlists = make();
