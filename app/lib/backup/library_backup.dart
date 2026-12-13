@@ -238,11 +238,21 @@ class LibraryBackup extends ChangeNotifier {
     _changed();
   });
 
+  /// Counts copies made in this run of the app, for unique copy names.
+  static int _copyNumber = 0;
+
   Future<BackupOutcome> _backUp() async {
     _changed();
     final started = _clock();
+    // Numbered too: two backups started at the same clock time (a test's
+    // fixed clock, or a backup swapped in while one runs) never share a
+    // copy file; on Windows one deleting it under the other failed with
+    // PathAccessException (unit run 118a).
     final copyFile = File(
-      p.join(_dataDir, 'backup-copy-${started.microsecondsSinceEpoch}.db'),
+      p.join(
+        _dataDir,
+        'backup-copy-${started.microsecondsSinceEpoch}-${_copyNumber++}.db',
+      ),
     );
     final token = _tokens.read();
     try {
