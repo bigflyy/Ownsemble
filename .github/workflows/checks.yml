@@ -51,11 +51,15 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
+      # subosito/flutter-action needs unzip, which the Windows image lacks
+      # (first run, 2026-12-13): Flutter is cloned at its release tag instead.
+      - name: Install Flutter
+        working-directory: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          git clone --quiet --depth 1 --branch $env:FLUTTER_VERSION https://github.com/flutter/flutter.git flutter
+          "$env:RUNNER_TEMP\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - run: flutter --version
       - run: flutter pub get
       - run: flutter build windows --release
       - run: flutter test test
