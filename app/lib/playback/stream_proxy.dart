@@ -550,7 +550,7 @@ class StreamProxy {
     );
     // Another recording reaches mpv through no request (Stage K): a later
     // one waits with the first until the stream is let go.
-    if (stream.otherRecordingFacts != null) {
+    Future<void> holdBack() async {
       await stream._letGo.future;
       response
         ..statusCode = HttpStatus.badGateway
@@ -561,6 +561,10 @@ class StreamProxy {
         // mpv hung up meanwhile.
       }
       _report(trace, 'held back: another recording');
+    }
+
+    if (stream.otherRecordingFacts != null) {
+      await holdBack();
       return;
     }
     // mpv's second and third requests (plan 14 D2b): the first whole-file
@@ -627,6 +631,15 @@ class StreamProxy {
       response.statusCode = HttpStatus.badGateway;
       await response.close();
       _report(trace, 'upstream error');
+      return;
+    }
+
+    // Another request's check found another recording while this one
+    // waited for the audio server (CI on Linux, 2026-12-13): its answer
+    // would skip the check, so it is held back the same way.
+    if (stream.otherRecordingFacts != null) {
+      unawaited(upstream.listen(null).cancel());
+      await holdBack();
       return;
     }
 

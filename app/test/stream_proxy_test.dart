@@ -1047,13 +1047,26 @@ void main() {
     final slowListed = songOf(219.2, tag: id3Tag('Ты и я', padding: 200000));
     late HttpServer songs;
     late Directory dir;
+    // Whole-file requests seen for '/swapped-late'.
+    var lateAsks = 0;
 
     setUp(() async {
       dir = Directory.systemTemp.createTempSync('ownsemble_check');
       songs = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      lateAsks = 0;
       songs.listen((request) async {
         final slow = request.uri.path == '/slow-listed';
-        final song = request.uri.path == '/swapped'
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        if (request.uri.path == '/swapped-late' &&
+            (range == null || range == 'bytes=0-')) {
+          // The first whole-file answer comes after 100 ms, later ones after
+          // 500 ms: after the first answer's length check has ended. (The
+          // proxy's ask for the file's end is not counted.)
+          await Future<void>.delayed(
+            Duration(milliseconds: lateAsks++ == 0 ? 100 : 500),
+          );
+        }
+        final song = request.uri.path.startsWith('/swapped')
             ? swapped
             : slow
             ? slowListed
@@ -1199,6 +1212,65 @@ void main() {
       expect(body(early), isEmpty);
       expect(body(late), isEmpty);
     });
+
+    test(
+      'a request whose audio server answers after the check found '
+      'another recording gets none of it (CI on Linux, 2026-12-13)',
+      () async {
+        // Both requests reach the audio server before the save starts; the
+        // second answer comes after the first one's check has ended.
+        final target = File('${dir.path}/vk_1_10.mp3');
+        final stream = proxy.add(
+          at('/swapped-late'),
+          cacheTo: target,
+          expectSeconds: 219,
+        );
+        final uri = stream.localUri;
+        Future<(List<int>, Future<void>, Socket)> open(String? range) async {
+          final socket = await Socket.connect(uri.host, uri.port);
+          socket.write(
+            'GET ${uri.path} HTTP/1.1\r\nHost: ${uri.host}\r\n'
+            '${range == null ? '' : 'Range: $range\r\n'}\r\n',
+          );
+          final received = <int>[];
+          final ended = Completer<void>();
+          socket.listen(
+            received.addAll,
+            onError: (_) {
+              if (!ended.isCompleted) ended.complete();
+            },
+            onDone: () {
+              if (!ended.isCompleted) ended.complete();
+            },
+          );
+          return (received, ended.future, socket);
+        }
+
+        String body(List<int> received) {
+          final text = String.fromCharCodes(received);
+          final at = text.indexOf('\r\n\r\n');
+          return at < 0 ? '' : text.substring(at + 4);
+        }
+
+        final (first, firstEnded, firstSocket) = await open('bytes=0-');
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        final (second, secondEnded, secondSocket) = await open(null);
+        await stream.otherRecording;
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        expect(lateAsks, 2, reason: 'both went to the audio server');
+        expect(body(first), isEmpty);
+        expect(body(second), isEmpty);
+        proxy.songChanged(stream, heard: Duration.zero);
+        await Future.wait([firstEnded, secondEnded])
+            .timeout(const Duration(seconds: 5));
+        for (final socket in [firstSocket, secondSocket]) {
+          socket.destroy();
+        }
+        expect(body(first), isEmpty);
+        expect(body(second), isEmpty);
+        expect(target.existsSync(), isFalse);
+      },
+    );
 
     test('while the length is checked, nothing reaches mpv from the save '
         '(review finding, session 93)', () async {
