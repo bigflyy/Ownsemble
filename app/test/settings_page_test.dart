@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/library/file_print.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/search_index.dart';
+import 'package:ownsemble/platform/platform_features.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/platform/auto_start.dart';
 import 'package:ownsemble/storage/audio_storage.dart';
@@ -195,6 +196,9 @@ void main() {
             openFolder: openFolder,
             search: search,
             autoStart: autoStart,
+            // The page as Windows shows it, wherever the tests run (CI runs
+            // them on Linux too, where the Hear rows are not offered).
+            features: PlatformFeatures.of(AppPlatform.windows),
           ),
         ),
       ),

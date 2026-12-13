@@ -445,5 +445,5 @@ void main() {
       files.remove(added);
       expect(files.load(), hasLength(1));
     });
-  });
+  }, skip: Platform.isWindows ? false : 'DPAPI is Windows only');
 }

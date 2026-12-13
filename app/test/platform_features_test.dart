@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/platform/platform_features.dart';
 import 'package:path/path.dart' as p;
@@ -60,7 +62,7 @@ void main() {
 
     test('the tests run on Windows, so current is Windows', () {
       expect(PlatformFeatures.current.platform, AppPlatform.windows);
-    });
+    }, skip: Platform.isWindows ? false : 'Windows only: names this platform');
   });
 
   group('defaultDataDir', () {

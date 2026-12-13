@@ -94,8 +94,11 @@ void main() {
     expect(await task.result, 4);
     expect(seen, [1, 2, 3, 4]);
     final memory = task.memory!;
-    expect(memory.peakWorkingSet, greaterThan(0));
-    expect(memory.afterWorkingSet, greaterThan(0));
+    // Process memory is read on Windows only (platform/process_memory.dart).
+    if (Platform.isWindows) {
+      expect(memory.peakWorkingSet, greaterThan(0));
+      expect(memory.afterWorkingSet, greaterThan(0));
+    }
     expect(logged.single, startsWith('stt count: ok in '));
     expect(logged.single, contains('peak '));
   });

@@ -557,7 +557,9 @@ void main() {
     var ran = false;
     void look() => ran |= files.running;
     files.addListener(look);
-    files.setFolder('${music.path.toUpperCase()}${p.separator}');
+    // Windows folder names ignore case; elsewhere only the end differs.
+    final music2 = Platform.isWindows ? music.path.toUpperCase() : music.path;
+    files.setFolder('$music2${p.separator}');
     await files.whenIdle();
     files.removeListener(look);
     expect(ran, isFalse);

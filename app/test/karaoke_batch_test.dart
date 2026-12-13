@@ -286,7 +286,7 @@ void main() {
       expect(batch.details(), contains('b: VK refused the song.'));
       expect(
         batch.folderIn(Directory(r'C:\Videos\Ownsemble')).path,
-        endsWith(r'Ownsemble\В дорогу_ лето_'),
+        endsWith('Ownsemble${Platform.pathSeparator}В дорогу_ лето_'),
       );
     });
 
@@ -299,7 +299,7 @@ void main() {
       );
       expect(
         KaraokeBatch(name: 'Лето').folderIn(root).path,
-        endsWith(r'Ownsemble\Лето'),
+        endsWith('Ownsemble${Platform.pathSeparator}Лето'),
       );
     });
 
@@ -451,7 +451,10 @@ void main() {
       await tester.pump();
       expect(find.textContaining('Песня 3: No timed lyrics'), findsOne);
       expect(find.textContaining('Песня 5: it is not in your'), findsOne);
-      expect(find.textContaining(r'Ownsemble\Лето'), findsOne);
+      expect(
+        find.textContaining('Ownsemble${Platform.pathSeparator}Лето'),
+        findsOne,
+      );
       await tester.tap(find.text('Both').first);
       await tester.pump();
       expect(find.text('Make 2 videos'), findsOne);

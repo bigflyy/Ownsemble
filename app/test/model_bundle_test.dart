@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,9 @@ void main() {
   final cutOnce = <String, int>{};
   // Paths that send 1 KB at once, then one byte every 20 ms.
   final trickle = <String>{};
+  // Paths that send 16 KB pieces 5 ms apart, so a stop lands mid-file
+  // (on Linux one write of 300 KB arrived before the stop was seen).
+  final paced = <String>{};
 
   setUp(() async {
     final faked = HttpOverrides.current;
@@ -34,6 +38,7 @@ void main() {
     missing.clear();
     cutOnce.clear();
     trickle.clear();
+    paced.clear();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       final path = request.uri.path;
@@ -82,6 +87,20 @@ void main() {
         socket.add(part.sublist(0, cut));
         await socket.flush();
         await socket.close();
+        return;
+      }
+      if (paced.remove(path)) {
+        response.bufferOutput = false;
+        try {
+          for (var i = 0; i < part.length; i += 16384) {
+            response.add(part.sublist(i, min(i + 16384, part.length)));
+            await response.flush();
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+          await response.close();
+        } on Object {
+          // The client gave up.
+        }
         return;
       }
       response.add(part);
@@ -158,6 +177,7 @@ void main() {
       serve('/a.onnx', 'a.onnx', 100000),
       serve('/b.onnx', 'b.onnx', 300000, seed: 3),
     ]);
+    paced.add('/b.onnx');
     final stop = DownloadStop();
     await expectLater(
       downloadBundle(
