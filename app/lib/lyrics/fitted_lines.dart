@@ -20,6 +20,7 @@ class StoredFit {
   const StoredFit({
     required this.lyricsHash,
     required this.audioBytes,
+    this.audioMs,
     required this.starts,
     required this.sureShare,
     required this.fittedAtMs,
@@ -47,6 +48,26 @@ class StoredFit {
   /// The size of the recording's file that was fitted: VK can swap an
   /// upload's audio, and a fit of the old recording is wrong for the new.
   final int audioBytes;
+
+  /// How long the fitted file plays, by its MP3 frames (mp3_length.dart
+  /// measureFile), milliseconds; null for a fit kept before this was (plan
+  /// 18 B3a). VK rewrites an upload's file over time with other bytes of
+  /// the same recording, so a copy of another size that plays as long is
+  /// the recording that was fitted ([playsAsLong]).
+  final int? audioMs;
+
+  /// Whether a stored copy of another size that plays [seconds] (null: not
+  /// readable) is the recording that was fitted (plan 18 B3a): within
+  /// [fitSameLengthSeconds] of the fitted file, or, for a fit that has no
+  /// length, within [fitListedLengthSeconds] of the song's [listedSeconds]
+  /// (whole seconds, so a wider margin).
+  bool playsAsLong(double? seconds, {required int listedSeconds}) {
+    if (seconds == null) return false;
+    final fitted = audioMs;
+    return fitted == null
+        ? (seconds - listedSeconds).abs() <= fitListedLengthSeconds
+        : (seconds - fitted / 1000).abs() <= fitSameLengthSeconds;
+  }
 
   /// The new start of every line, by index; null when the lyrics did not
   /// fit the recording (fewer than half the lines were sure), so nothing
@@ -112,6 +133,14 @@ class StoredFit {
       ? null
       : [for (final start in jsonDecode(json) as List) (start as num).toInt()];
 }
+
+/// How far a copy's length may be from the fitted file's for the fit to hold
+/// on it (plan 18 B3a; user: "use the fit when the length matches").
+const fitSameLengthSeconds = 0.5;
+
+/// The same for a fit kept before fits had a length: the song's listed
+/// length is in whole seconds.
+const fitListedLengthSeconds = 1.0;
 
 /// A short, stable fingerprint of [lyrics]' words and line times (word
 /// times left out: lyrics that gain them are still the lyrics fitted).

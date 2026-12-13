@@ -39,6 +39,7 @@ import 'lyrics/lyrics_controller.dart';
 import 'lyrics/lyrics_fitter.dart';
 import 'lyrics/lyrics_sources.dart';
 import 'lyrics/recording_fit.dart';
+import 'playback/mp3_length.dart' show measureFile;
 import 'playback/playback_controller.dart';
 import 'platform/app_tray.dart';
 import 'platform/auto_start.dart';
@@ -599,6 +600,8 @@ Future<void> main(List<String> args) async {
   );
   // Lyrics of the playing song (plan 10), asked only when shown or when a
   // song is downloaded, through the song's own account.
+  // Stored files' lengths by path, size and time (plan 18 B3a).
+  final storedSeconds = <String, double?>{};
   final lyrics = LyricsController(
     load: store.lyricsOf,
     save: store.saveLyrics,
@@ -621,6 +624,18 @@ Future<void> main(List<String> args) async {
       if (path == null) return null;
       final file = storage.fileAt(path);
       return file.existsSync() ? file.lengthSync() : null;
+    },
+    // Plan 18 B3a: how long the stored file plays, for a fit made on a copy
+    // of another size; asked only when the sizes differ, kept per file.
+    audioSecondsOf: (track) {
+      final path = storage.stateOf(track).path;
+      if (path == null) return null;
+      final file = storage.fileAt(path);
+      final stat = file.statSync();
+      if (stat.type == FileSystemEntityType.notFound) return null;
+      final key =
+          '${file.path}|${stat.size}|${stat.modified.millisecondsSinceEpoch}';
+      return storedSeconds.putIfAbsent(key, () => measureFile(file)?.seconds);
     },
     // Plan 18 B2: a fit kept for another upload of the song (another
     // account's copy, another version picked) is named on the credit line.

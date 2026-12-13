@@ -231,6 +231,7 @@ class LyricsController extends ChangeNotifier {
     this.loadFit,
     this.saveFit,
     this.audioBytesOf,
+    this.audioSecondsOf,
     this.uploadKeysOf,
     this.fitFromAnotherDevice,
     this.loadHeard,
@@ -292,6 +293,24 @@ class LyricsController extends ChangeNotifier {
   /// The size of a song's stored audio file, null when none is stored: a
   /// fit of another file is not used.
   final int? Function(Track track)? audioBytesOf;
+
+  /// How long a song's stored file plays (mp3_length.dart measureFile),
+  /// null when none is stored or it cannot be read: a fit holds on a copy
+  /// of another size that plays as long as the fitted file (plan 18 B3a).
+  /// Asked only when the sizes differ.
+  final double? Function(Track track)? audioSecondsOf;
+
+  /// Whether the file stored for [track] is the recording [fit] was made
+  /// on: none is stored (it streams), it has the fitted size, or it plays
+  /// as long (plan 18 B3a).
+  bool _isFittedFile(StoredFit fit, Track track) {
+    final bytes = audioBytesOf?.call(track);
+    if (bytes == null || bytes == fit.audioBytes) return true;
+    return fit.playsAsLong(
+      audioSecondsOf?.call(track),
+      listedSeconds: track.durationSec,
+    );
+  }
 
   /// Every upload a song may play from on any device (its copies, the
   /// version picked to play): a fit kept for one of them that is not the
@@ -1072,12 +1091,13 @@ class LyricsController extends ChangeNotifier {
   /// the song shown (its track says which file is stored).
   Lyrics? _fittedLyrics(String key) {
     final track = _shownKey == key ? _track : null;
-    final audioBytes = track == null ? null : audioBytesOf?.call(track);
     for (final source in _allSources) {
       final fit = _fitAt(key, source);
       if (fit == null || !fit.fits) continue;
       final lyrics = load(source, key)?.lyrics;
-      if (lyrics != null && fit.isFor(lyrics, audioBytes: audioBytes)) {
+      if (lyrics != null &&
+          fit.isFor(lyrics) &&
+          (track == null || _isFittedFile(fit, track))) {
         return lyrics;
       }
     }
@@ -1426,9 +1446,7 @@ class LyricsController extends ChangeNotifier {
   StoredFit? _fitForAt(String key, Track track, Lyrics lyrics) {
     final fit = _fitAt(key, lyrics.source);
     if (fit == null) return null;
-    return fit.isFor(lyrics, audioBytes: audioBytesOf?.call(track))
-        ? fit
-        : null;
+    return fit.isFor(lyrics) && _isFittedFile(fit, track) ? fit : null;
   }
 
   /// Whether [lyrics] show fitted to the recording.
@@ -1448,7 +1466,7 @@ class LyricsController extends ChangeNotifier {
     final source = lyrics.source;
     final fit = _fitAt(key, source);
     if (fit != null) {
-      if (fit.isFor(lyrics, audioBytes: audioBytesOf?.call(track))) {
+      if (fit.isFor(lyrics) && _isFittedFile(fit, track)) {
         return null;
       }
       if (fit.fits) {

@@ -21,6 +21,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../library/track.dart';
+import '../playback/mp3_length.dart' show measureFile;
 import 'audio_decode.dart' show DecodeError;
 import 'fit_model.dart';
 import 'fitted_lines.dart';
@@ -472,6 +473,9 @@ class LyricsFitter extends ChangeNotifier {
       }
       // Measured before the fit reads it: the size names the recording.
       final audioBytes = File(path).lengthSync();
+      // Plan 18 B3a: how long it plays, measured as every device measures
+      // its own copy, so the fit holds on another copy that plays as long.
+      final audioFileMs = measureFile(File(path))?.seconds;
       _set(job, const FitRunning(0));
       final result = await fit(
         key,
@@ -487,6 +491,7 @@ class LyricsFitter extends ChangeNotifier {
       final stored = StoredFit(
         lyricsHash: lyricsHashOf(shown),
         audioBytes: audioBytes,
+        audioMs: audioFileMs == null ? null : (audioFileMs * 1000).round(),
         starts: !fits
             ? null
             : result.plain

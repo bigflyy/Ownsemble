@@ -1043,8 +1043,8 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   /// G2), or null when never fitted.
   StoredFit? lyricsFitOf(String ref, String source) {
     final row = _db.select(
-      'SELECT lyrics_hash, audio_bytes, starts, sure_share, fitted_at_ms, '
-      'words, placed FROM lyrics_fits '
+      'SELECT lyrics_hash, audio_bytes, audio_ms, starts, sure_share, '
+      'fitted_at_ms, words, placed FROM lyrics_fits '
       'WHERE ref = ? AND source = ?',
       [ref, source],
     ).firstOrNull;
@@ -1053,6 +1053,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       return StoredFit(
         lyricsHash: row['lyrics_hash'] as String,
         audioBytes: row['audio_bytes'] as int,
+        audioMs: row['audio_ms'] as int?,
         starts: StoredFit.startsFromJson(row['starts'] as String?),
         sureShare: (row['sure_share'] as num).toDouble(),
         fittedAtMs: row['fitted_at_ms'] as int,
@@ -1096,13 +1097,14 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
         '''
       INSERT INTO lyrics_fits
         (ref, source, lyrics_hash, audio_bytes, starts, sure_share,
-         fitted_at_ms, words, placed)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         fitted_at_ms, words, placed, audio_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (ref, source) DO UPDATE SET
         lyrics_hash = excluded.lyrics_hash,
         audio_bytes = excluded.audio_bytes, starts = excluded.starts,
         sure_share = excluded.sure_share, fitted_at_ms = excluded.fitted_at_ms,
-        words = excluded.words, placed = excluded.placed
+        words = excluded.words, placed = excluded.placed,
+        audio_ms = excluded.audio_ms
     ''',
         [
           ref,
@@ -1114,6 +1116,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
           fit.fittedAtMs,
           fit.wordsToJson(),
           fit.placedToJson(),
+          fit.audioMs,
         ],
       );
     },

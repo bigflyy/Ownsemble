@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// Schema version this build reads and writes (`PRAGMA user_version`).
 ///
 /// 0 is the speed-gate build's single `tracks` table (or an empty file).
-const librarySchemaVersion = 30;
+const librarySchemaVersion = 31;
 
 /// How many colors sources can have; the theme has one per slot, from 1.
 const sourceColorCount = 6;
@@ -70,6 +70,7 @@ void migrateLibrary(Database db, {String? dataDir}) {
     if (version < 28) _addReadableFiles(db);
     if (version < 29) _addChangeLog(db);
     if (version < 30) _addPlayDevices(db);
+    if (version < 31) _addFitLengthsAndChoices(db);
     db.execute('PRAGMA user_version = $librarySchemaVersion');
     db.execute('COMMIT');
   } catch (_) {
@@ -765,6 +766,29 @@ void _addChangeLog(Database db) {
       'ALTER TABLE tracks ADD COLUMN elsewhere INTEGER NOT NULL DEFAULT 0',
     );
   }
+}
+
+/// Version 31 (plan 18 B3): `lyrics_fits.audio_ms` keeps how long the
+/// fitted file plays (StoredFit.audioMs), so a fit holds on a copy of
+/// another size that plays as long; null for a fit kept before.
+/// `lyrics_fit_choices` keeps the user's choice on this device to use a
+/// source's fit for an upload although it does not hold here (`use` 1), or
+/// not to use one that does (`use` 0). It never syncs: it is about this
+/// device's own file (user, session 119).
+void _addFitLengthsAndChoices(Database db) {
+  final columns = db.select('PRAGMA table_info(lyrics_fits)');
+  if (!columns.any((column) => column['name'] == 'audio_ms')) {
+    db.execute('ALTER TABLE lyrics_fits ADD COLUMN audio_ms INTEGER');
+  }
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS lyrics_fit_choices (
+      ref TEXT NOT NULL,
+      source TEXT NOT NULL,
+      use INTEGER NOT NULL,
+      chosen_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (ref, source)
+    ) WITHOUT ROWID
+  ''');
 }
 
 /// Version 30 (plan 16): which device each play was heard on, for Stats by

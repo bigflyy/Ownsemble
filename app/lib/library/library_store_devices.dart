@@ -392,14 +392,18 @@ extension _Recording on LibraryStore {
 
   Map<String, Object?>? _fitValue(String ref, String source) =>
       switch (_db.select(
-        'SELECT lyrics_hash, audio_bytes, starts, words, placed, sure_share, '
-        'fitted_at_ms FROM lyrics_fits WHERE ref = ? AND source = ?',
+        'SELECT lyrics_hash, audio_bytes, audio_ms, starts, words, placed, '
+        'sure_share, fitted_at_ms FROM lyrics_fits '
+        'WHERE ref = ? AND source = ?',
         [ref, source],
       ).firstOrNull) {
         null => null,
         final row => {
           'lyricsHash': row['lyrics_hash'],
           'audioBytes': row['audio_bytes'],
+          // Plan 18 B3a: how long the fitted file plays; an older build
+          // reading the change leaves it out.
+          if (row['audio_ms'] != null) 'audioMs': row['audio_ms'],
           'starts': _json(row['starts']),
           'words': _json(row['words']),
           'placed': _json(row['placed']),
@@ -1077,14 +1081,15 @@ extension LibraryMerge on LibraryStore {
             '''
             INSERT INTO lyrics_fits
               (ref, source, lyrics_hash, audio_bytes, starts, sure_share,
-               fitted_at_ms, words, placed)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               fitted_at_ms, words, placed, audio_ms)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (ref, source) DO UPDATE SET
               lyrics_hash = excluded.lyrics_hash,
               audio_bytes = excluded.audio_bytes, starts = excluded.starts,
               sure_share = excluded.sure_share,
               fitted_at_ms = excluded.fitted_at_ms,
-              words = excluded.words, placed = excluded.placed
+              words = excluded.words, placed = excluded.placed,
+              audio_ms = excluded.audio_ms
             ''',
             [
               ref,
@@ -1096,6 +1101,7 @@ extension LibraryMerge on LibraryStore {
               value['fittedMs'],
               text(value['words']),
               text(value['placed']),
+              (value['audioMs'] as num?)?.toInt(),
             ],
           );
           _keepFittedText(ref, source, value);
