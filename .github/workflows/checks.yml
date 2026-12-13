@@ -1,0 +1,84 @@
+# Plan 19 stage A: checks on every push (docs/plans/19-ci.md, local).
+# Only what needs no secret: analyze, the unit suite on fake data, and builds.
+# No VK account, session, sync pass or release key is ever used here; the live
+# checks (real VK, real sync, the speed gate) stay on the developer's PC.
+name: checks
+
+on:
+  push:
+    branches: [v2, main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The same Flutter as on the developer's PC (.local/toolchains/flutter).
+  FLUTTER_VERSION: 3.47.7
+
+jobs:
+  ubuntu:
+    name: Analyze and unit tests (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Errors and warnings fail the run; style hints (infos) do not.
+      - run: flutter analyze --no-fatal-infos lib test integration_test tool
+      - run: flutter test test
+
+  windows:
+    name: Release build and unit tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - run: flutter test test
+
+  android:
+    name: Debug apk build (Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Unsigned debug build: proves the app builds. The signed release is
+      # built on the developer's PC only.
+      - run: flutter build apk --debug
