@@ -178,7 +178,8 @@ void main() {
     while (!done) {
       store.upsertAll(vk, [_song(10000 + writes)]);
       writes++;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // Short: a fast computer (CI on Linux) copies in under 20 ms.
+      await Future<void>.delayed(const Duration(milliseconds: 1));
     }
     expect(await running, BackupOutcome.stored);
     expect(writes, greaterThan(1), reason: 'the app wrote during the copy');
