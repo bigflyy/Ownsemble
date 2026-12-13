@@ -204,22 +204,29 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
     );
   }
 
+  /// What a card's Play plays: [songs] as tracks without the ones VK gives
+  /// no file for. A song VK blocks in the playlist plays as the library's
+  /// song when the library has it (its row is the library's, as a click
+  /// plays).
+  List<Track> _playableOf(List<VkRecSong> songs, int sourceId) => [
+    for (final track in _tracksOf(songs, sourceId))
+      if (playlists.outside.restrictionOf(track.id) == null) track,
+  ];
+
   Widget _card(int sourceId, VkPlaylist list, OwnColors colors) {
     final songs = playlists.songsOf(list.key);
-    final tracks = _tracksOf(songs, sourceId);
     final ref = playlists.refOf(sourceId, list);
     return ListCard(
       key: ValueKey('playlist-${list.key}'),
       title: list.title,
       detail: _detailOf(list),
       coverUrl: list.coverUrl,
-      songs: tracks,
-      // A song VK blocks in the playlist plays as the library's song when
-      // the library has it (its row is the library's, as a click plays).
-      playable: [
-        for (final track in tracks)
-          if (playlists.outside.restrictionOf(track.id) == null) track,
-      ],
+      // The tracks are made only when Play is pressed (plan 17 D6). Play is
+      // on when a song plays; only a list of blocked songs asks the library.
+      canPlay:
+          songs.any((song) => song.playable) ||
+          songs.isNotEmpty && _playableOf(songs, sourceId).isNotEmpty,
+      playableOf: () => _playableOf(songs, sourceId),
       onPlay: (songs, index) => _play(songs, index, ref),
       listKey: playedFromList(ref).key,
       onOpen: () => widget.library.openList(ref),

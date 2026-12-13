@@ -421,7 +421,6 @@ class _ForYouPageState extends State<ForYouPage> {
                       },
                       coverUrl: list.coverUrl,
                       tint: list.tint,
-                      songs: [for (final track in tracks) _ownOr(track)],
                       playable: _playableOf(tracks),
                       onPlay: (songs, index) => _play(songs, index, ref),
                       listKey: playedFromList(ref).key,
@@ -616,7 +615,6 @@ extension on _ForYouPageState {
                   },
                   coverUrl: list.coverUrl,
                   tint: list.tint,
-                  songs: [for (final track in tracks) _ownOr(track)],
                   playable: _playableOf(tracks),
                   onPlay: (songs, index) => _play(songs, index, ref),
                   listKey: playedFromList(ref).key,
@@ -1273,8 +1271,9 @@ class ListCard extends StatelessWidget {
     required this.detail,
     this.coverUrl,
     this.tint,
-    required this.songs,
-    required this.playable,
+    this.playable = const [],
+    this.playableOf,
+    this.canPlay = false,
     required this.onPlay,
     required this.onOpen,
     required this.colors,
@@ -1298,10 +1297,17 @@ class ListCard extends StatelessWidget {
   final String detail;
   final String? coverUrl;
   final int? tint;
-  final List<Track> songs;
 
-  /// [songs] without those VK gives no file for: what Play plays.
+  /// The list's songs without those VK gives no file for: what Play plays.
   final List<Track> playable;
+
+  /// Makes what Play plays when Play is pressed, in place of [playable];
+  /// [canPlay] says whether Play is on. A playlist's songs become tracks
+  /// only then: making every card's tracks at each build froze the phone's
+  /// Playlists tab for about 1.4 s (plan 17 D6). Such a card is marked as
+  /// playing by its [listKey] only.
+  final List<Track> Function()? playableOf;
+  final bool canPlay;
   final Future<void> Function(List<Track> songs, int index) onPlay;
   final VoidCallback onOpen;
   final OwnColors colors;
@@ -1319,7 +1325,12 @@ class ListCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = NowPlaying.listStateFor(context, playable, key: listKey);
+    final playableOf = this.playableOf;
+    final state = NowPlaying.listStateFor(
+      context,
+      playableOf == null ? playable : const [],
+      key: listKey,
+    );
     final tint = this.tint;
     final color = tint == null ? colors.accentBg : Color(tint);
     return SizedBox(
@@ -1397,7 +1408,16 @@ class ListCard extends StatelessWidget {
                     child: CardPlayButton(
                       key: ValueKey('list-play-$title'),
                       state: state,
-                      onPlay: playable.isEmpty
+                      onPlay: playableOf != null
+                          ? canPlay
+                                ? () async {
+                                    final songs = playableOf();
+                                    if (songs.isNotEmpty) {
+                                      await onPlay(songs, 0);
+                                    }
+                                  }
+                                : null
+                          : playable.isEmpty
                           ? null
                           : () => onPlay(playable, 0),
                     ),

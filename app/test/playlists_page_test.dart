@@ -225,6 +225,42 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
+  // Plan 17 D6: on the Redmi the first switch to the Playlists tab froze the
+  // UI thread for about 1.4 s. Each build turned every card's songs into
+  // tracks, asking the library for each song's copy (which rebuilds the
+  // library's matcher after a sync change). The cards only need their
+  // count; the tracks are made when Play is pressed.
+  testWidgets('the page builds without looking up every card\'s songs; '
+      'Play still plays them', (tester) async {
+    var lookups = 0;
+    playlists = VkPlaylists(
+      accounts: () => catalog.accounts,
+      apiOfSource: playlists.apiOfSource,
+      outside: OutsideSongs(
+        libraryCopyOfSong: (song) {
+          lookups++;
+          return catalog.libraryCopyOfSong(song);
+        },
+      ),
+    );
+    library.vkLists = playlists;
+    await openPlaylists(tester);
+    expect(find.text('4 songs'), findsOneWidget);
+    // A rebuild of the page, as each sync batch or playback change makes.
+    library.showView(const LibraryView(ViewKind.playlists));
+    await tester.pumpAndSettle();
+    expect(lookups, 0, reason: 'no card looks up its songs until Play');
+    await tapCardPlay(tester, find.byKey(const ValueKey('list-play-В дорогу')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(lookups, greaterThan(0));
+    expect(player.current?.title, 'Закрой за мной дверь');
+    expect(player.current?.inLibrary, isTrue);
+    expect(playback.queue.context, hasLength(3));
+    player.playing.value = false;
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   testWidgets('the heading\'s Shuffle turns shuffle on and plays', (
     tester,
   ) async {
