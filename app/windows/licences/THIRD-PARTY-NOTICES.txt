@@ -1,0 +1,57 @@
+Ownsemble for Windows - libraries shipped beside the app
+=========================================================
+
+The files in the app folder that come from other projects, their licences,
+and where their source is. The licence texts are in this folder or beside
+the file they belong to.
+
+libmpv-2.dll (playback)
+-----------------------
+mpv v0.36.0-403-g652a1dd907 built as a library with FFmpeg and the
+libraries mpv needs (libass, FreeType, HarfBuzz, FriBidi, Little CMS,
+libarchive, OpenAL Soft, MuJS, uchardet, libjpeg, libpng, zlib), linked
+into this one DLL.
+
+- mpv is built with -Dgpl=false: LGPL version 2.1 or later.
+- FFmpeg is built with --disable-gpl --disable-nonfree --enable-version3:
+  LGPL version 3 or later (the DLL itself says "license: LGPL version 3 or
+  later").
+- The DLL as a whole is therefore under the GNU Lesser General Public
+  License version 3 or later: LGPL-3.0.txt, which adds to GPL-3.0.txt.
+- The other libraries in it have permissive licences (MIT, BSD, ISC,
+  zlib, libpng, IJG, FreeType) or the LGPL.
+
+Built by the media_kit project, unchanged by Ownsemble:
+  build recipe: https://github.com/media-kit/libmpv-win32-audio-build
+  release 2023-09-24, file mpv-dev-x86_64-20230924-git-652a1dd.7z
+  mpv source: https://github.com/mpv-player/mpv (commit 652a1dd907)
+  FFmpeg source: https://ffmpeg.org
+
+Ownsemble loads libmpv-2.dll as a separate file: you may replace it with
+your own build of the same library.
+
+libsodium.dll (sync encryption)
+-------------------------------
+libsodium 1.0.22, ISC licence: libsodium-LICENSE.txt.
+Source: https://github.com/jedisct1/libsodium
+
+sqlite3.dll (the library database)
+----------------------------------
+SQLite, public domain: https://sqlite.org/copyright.html
+
+onnxruntime.dll (lyrics fitting)
+--------------------------------
+ONNX Runtime, MIT licence: onnxruntime-LICENSE.txt and
+onnxruntime-ThirdPartyNotices.txt in the app folder.
+Source: https://github.com/microsoft/onnxruntime
+
+ownsemble_whisper.dll
+---------------------
+Built by Ownsemble from whisper.cpp's headers, MIT licence:
+whisper.cpp-LICENSE.txt in the app folder.
+Source: https://github.com/ggml-org/whisper.cpp
+
+flutter_windows.dll and the Dart packages
+-----------------------------------------
+The Flutter engine and every Dart package the app uses list their
+licences in data/flutter_assets/NOTICES.Z (gzip-compressed text).

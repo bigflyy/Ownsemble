@@ -102,6 +102,12 @@ install(FILES "${WHISPER_BRIDGE_DIR}/whisper.cpp-1.9.5/LICENSE"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" RENAME "whisper.cpp-LICENSE.txt"
   COMPONENT Runtime)
 
+# Licences of the libraries shipped beside the app (libmpv, libsodium, ...)
+# and where their source is (plan 19 B9), in a "licences" folder.
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/licences/"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/licences"
+  COMPONENT Runtime)
+
 # ownsemble_hear.exe, the helper that runs "Hear the words" (plan 10 I2i5).
 include(hear_helper.cmake)
 
