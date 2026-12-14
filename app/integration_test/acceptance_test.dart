@@ -2505,6 +2505,43 @@ void main() {
       await File(covers.storedPath(withLargeCover.coverLargeUrl!)!)
           .readAsBytes(),
     )!;
+
+    // Ctrl+plus zooms the real cover around the middle, Ctrl+0 shows it
+    // whole again (session 120); the biggest file stays the one shown.
+    final shownCover = find.descendant(
+      of: viewer,
+      matching: find.byType(TrackTile),
+    );
+    double shownWidth() =>
+        tester.getSize(shownCover).width *
+        tester
+            .widget<InteractiveViewer>(find.byKey(const ValueKey('cover-zoom')))
+            .transformationController!
+            .value
+            .getMaxScaleOnAxis();
+    final wholeWidth = shownWidth();
+    final wholeMiddle = tester.getCenter(shownCover);
+    for (var press = 0; press < 2; press++) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+    final zoomedWidth = shownWidth();
+    final zoomedMiddle = tester.getCenter(shownCover);
+    expect(zoomedWidth, closeTo(wholeWidth * 1.5625, 1), reason: 'Ctrl+plus');
+    expect((zoomedMiddle - wholeMiddle).distance, lessThan(1));
+    expect(viewerPixels(), fullFile.width, reason: 'still the biggest file');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(shownWidth(), closeTo(wholeWidth, 0.01), reason: 'Ctrl+0');
+    // ignore: avoid_print
+    print(
+      'cover viewer: Ctrl+plus twice ${wholeWidth.round()} -> '
+      '${zoomedWidth.round()} px wide (file ${fullFile.width} px), Ctrl+0 back',
+    );
     await closeViewerByEsc();
 
     await tester.tap(find.byKey(const ValueKey('open-cover')));
