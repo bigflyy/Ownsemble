@@ -13,6 +13,7 @@ import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/storage/cover_store.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/cover_tile.dart';
+import 'package:ownsemble/ui/cover_viewer.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/ui/player_bar.dart';
@@ -1878,6 +1879,74 @@ void main() {
       expect(find.byKey(viewer), findsOneWidget, reason: 'a pinch is no tap');
 
       await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.byKey(viewer), findsNothing);
+    });
+
+    testWidgets('Ctrl+plus and Ctrl+minus zoom the cover around the middle, '
+        'Ctrl+0 puts it back (session 120)', (tester) async {
+      await shellPlaying(tester, ids[1]);
+      await tester.tap(find.byKey(openCover));
+      await tester.pumpAndSettle();
+      final tile = find.descendant(
+        of: find.byKey(viewer),
+        matching: find.byType(TrackTile),
+      );
+      double shownWidth() =>
+          tester.getBottomRight(tile).dx - tester.getTopLeft(tile).dx;
+      final before = shownWidth();
+      final topLeft = tester.getTopLeft(tile);
+      final middle = tester.getCenter(tile);
+
+      Future<void> ctrl(LogicalKeyboardKey key, {bool shift = false}) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(key);
+        if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      }
+
+      // Ctrl+= is the plus key without Shift; Ctrl+Shift+= and the number
+      // pad's + count as plus too.
+      await ctrl(LogicalKeyboardKey.equal);
+      expect(shownWidth(), closeTo(before * 1.25, 1));
+      expect(tester.getCenter(tile).dx, closeTo(middle.dx, 1));
+      expect(tester.getCenter(tile).dy, closeTo(middle.dy, 1));
+      await ctrl(LogicalKeyboardKey.equal, shift: true);
+      await ctrl(LogicalKeyboardKey.numpadAdd);
+      expect(shownWidth(), closeTo(before * 1.25 * 1.25 * 1.25, 1));
+
+      for (var press = 0; press < 12; press++) {
+        await ctrl(LogicalKeyboardKey.equal);
+      }
+      expect(
+        shownWidth(),
+        closeTo(before * coverViewerMaxZoom, 1),
+        reason: 'stops at the most a pinch may zoom',
+      );
+
+      await ctrl(LogicalKeyboardKey.minus);
+      expect(shownWidth(), closeTo(before * coverViewerMaxZoom / 1.25, 1));
+      await ctrl(LogicalKeyboardKey.digit0);
+      expect(shownWidth(), closeTo(before, 0.01));
+      expect(tester.getTopLeft(tile), topLeft);
+
+      // Zoom in, drag the cover aside, then zoom all the way out with minus:
+      // it ends where it started, not moved off the window.
+      await ctrl(LogicalKeyboardKey.equal);
+      await ctrl(LogicalKeyboardKey.equal);
+      await tester.dragFrom(middle, const Offset(300, 200));
+      await tester.pumpAndSettle();
+      for (var press = 0; press < 4; press++) {
+        await ctrl(LogicalKeyboardKey.numpadSubtract);
+      }
+      expect(shownWidth(), closeTo(before, 0.01));
+      expect(tester.getTopLeft(tile).dx, closeTo(topLeft.dx, 0.01));
+      expect(tester.getTopLeft(tile).dy, closeTo(topLeft.dy, 0.01));
+      expect(find.byKey(viewer), findsOneWidget, reason: 'keys do not close');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byKey(viewer), findsNothing);
     });
