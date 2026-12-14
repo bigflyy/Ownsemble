@@ -75,19 +75,33 @@ class ConnectionWatch {
   void report(Object? error) {
     if (error == null) {
       if (_lost) _back('a request got through');
+      // VK answered while a check runs: the check does not count as lost.
+      if (_checking) _answered = true;
       return;
     }
     if (_lost || _checking || !mayBeNoConnection(error)) return;
-    unawaited(_checkAfterFailure(error));
+    unawaited(_checkAfterFailure(error.runtimeType.toString()));
   }
 
-  Future<void> _checkAfterFailure(Object error) async {
+  /// Checks once whether VK can be reached, with no failed request to go
+  /// on: at start and after a failed sync, whose requests run in another
+  /// isolate and so are not reported here.
+  void checkNow(String why) {
+    if (_lost || _checking || _disposed) return;
+    unawaited(_checkAfterFailure(why));
+  }
+
+  /// Set when VK answers a request while a check runs.
+  bool _answered = false;
+
+  Future<void> _checkAfterFailure(String why) async {
     _checking = true;
+    _answered = false;
     final reachable = await probe();
     _checking = false;
-    if (reachable || _lost || _disposed) return;
+    if (reachable || _answered || _lost || _disposed) return;
     _lost = true;
-    log?.call('connection: lost (${error.runtimeType}); offline mode on');
+    log?.call('connection: lost ($why); offline mode on');
     mode.setNoInternet(true);
     _again = Timer.periodic(every, (_) => unawaited(_checkAgain()));
   }

@@ -1519,6 +1519,7 @@ class LibraryController extends ChangeNotifier {
   /// must not end a jump. A new mark on a row is the list's own business: it
   /// listens to the storage itself.
   void _onStorageChanged() {
+    _storedChanges++;
     final offlineChip =
         _view.kind == ViewKind.songs &&
         filters?.filter.ruleFor(FilterField.offline) != null;
@@ -1528,6 +1529,9 @@ class LibraryController extends ChangeNotifier {
     _rebuildBase();
     if (_sameSongs(before, _base)) {
       _base = before;
+      // Pages without a song list (Artists, an artist, Playlists) build
+      // their own from what is stored while offline mode is on.
+      if (offlineMode && _view.isPage) notifyListeners();
       return;
     }
     _applySearch();
@@ -1545,6 +1549,11 @@ class LibraryController extends ChangeNotifier {
     jump.clear();
     notifyListeners();
   }
+
+  /// Counts changes of stored audio, so lists built from what is stored
+  /// (the Artists of offline mode) know when to build again.
+  int get storedChanges => _storedChanges;
+  int _storedChanges = 0;
 
   /// Whether the view on screen was built with offline mode on.
   bool _offlineApplied = false;

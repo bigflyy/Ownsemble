@@ -698,9 +698,20 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
     );
   }
 
+  /// The search's scope as shown: VK's chip is gone while offline mode is
+  /// on (plan 20), so a VK choice then searches everywhere (review: the
+  /// page waited for VK, which is never asked offline).
+  PhoneSearchScope get _phoneScope {
+    final scope = _phoneSearchScope.value;
+    final offline = library.offline?.on ?? false;
+    return offline && scope == PhoneSearchScope.vk
+        ? PhoneSearchScope.everywhere
+        : scope;
+  }
+
   /// The search's chips under its bar: Everywhere, Your library, VK.
   Widget _searchScopeChips() {
-    final scope = _phoneSearchScope.value;
+    final scope = _phoneScope;
     return SizedBox(
       key: const ValueKey('search-scopes'),
       height: 48,
@@ -742,7 +753,7 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
   }) {
     final scheme = Theme.of(context).colorScheme;
     final colors = OwnColors.of(context);
-    final scope = _phoneSearchScope.value;
+    final scope = _phoneScope;
     final query = library.searchText.text.trim();
     final artists = widget.artists;
     final artistHits = scope == PhoneSearchScope.vk || artists == null

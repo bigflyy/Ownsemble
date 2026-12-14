@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
@@ -132,6 +133,44 @@ void main() {
       async.flushMicrotasks();
       expect(probes, 2);
       expect(mode.on, isTrue);
+    });
+  });
+
+  test('VK answering during the check: not lost (review)', () {
+    fakeAsync((async) {
+      final gate = Completer<bool>();
+      final slowWatch = ConnectionWatch(mode: mode, probe: () => gate.future);
+      addTearDown(slowWatch.dispose);
+      slowWatch.report(noLookup);
+      slowWatch.report(null);
+      gate.complete(false);
+      async.flushMicrotasks();
+      expect(mode.on, isFalse);
+      expect(slowWatch.lost, isFalse);
+    });
+  });
+
+  test('a check at start or after a failed sync, with no request', () {
+    fakeAsync((async) {
+      watch.checkNow('start');
+      async.flushMicrotasks();
+      expect(probes, 1);
+      expect(mode.reason, OfflineReason.noInternet);
+      watch.checkNow('sync failed');
+      async.flushMicrotasks();
+      expect(probes, 1, reason: 'already lost');
+    });
+  });
+
+  test('an old offer does not come back with the connection (review)', () {
+    fakeAsync((async) {
+      mode.offer();
+      watch.report(noLookup);
+      async.flushMicrotasks();
+      reachable = true;
+      async.elapse(const Duration(seconds: 30));
+      expect(mode.on, isFalse);
+      expect(mode.offered, isFalse);
     });
   });
 

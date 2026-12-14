@@ -204,6 +204,15 @@ void main() {
         .firstWhere((artist) => artist.name == 'Исполнитель 2')
         .key;
     expect(artists.shownArtistOf(key), isNull);
+    // Stored songs change while it is on (review): the list follows.
+    final path = storage.relativePathFor(songs[2]);
+    storage.fileAt(path)
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync([1, 2, 3]);
+    storage.recordStored(songs[2], path, 3, pinned: true);
+    storage.removeStored(songs[1]);
+    expect(names(), ['Исполнитель 2', 'Исполнитель 3']);
+    expect(artists.shownArtistOf(key), isNotNull);
     mode.setByHand(false);
     expect(names(), hasLength(5));
     expect(artists.shownArtistOf(key), isNotNull);

@@ -234,6 +234,7 @@ class LibraryArtists extends ChangeNotifier implements ListCatalog {
   ArtistIndex? _ofSource;
   int? _ofSourceId;
   bool _ofSourceOffline = false;
+  int _ofSourceStored = -1;
   List<Track>? _ofSourceFor;
 
   /// Whether offline mode is on (plan 20): only songs that play without
@@ -253,6 +254,7 @@ class LibraryArtists extends ChangeNotifier implements ListCatalog {
     if (_ofSource == null ||
         _ofSourceId != source ||
         _ofSourceOffline != offline ||
+        (offline && _ofSourceStored != library.storedChanges) ||
         !identical(_ofSourceFor, tracks)) {
       final clock = Stopwatch()..start();
       final keeps = library.offline?.keeps;
@@ -269,6 +271,7 @@ class LibraryArtists extends ChangeNotifier implements ListCatalog {
       );
       _ofSourceId = source;
       _ofSourceOffline = offline;
+      _ofSourceStored = library.storedChanges;
       _ofSourceFor = tracks;
       _sorted = null;
       log?.call(

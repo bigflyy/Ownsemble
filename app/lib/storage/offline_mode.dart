@@ -95,6 +95,8 @@ class OfflineMode extends ChangeNotifier {
   void setNoInternet(bool value) {
     if (value == _noInternet) return;
     _noInternet = value;
+    // An offer from before the connection went is old news when it is back.
+    if (value) _offered = false;
     notifyListeners();
   }
 }
