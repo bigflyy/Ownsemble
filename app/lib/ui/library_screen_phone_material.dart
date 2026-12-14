@@ -147,6 +147,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (library.offline case final offline?)
+                        OfflineBar(offline: offline),
                       if (searching)
                         _searchAppBar(scheme)
                       // No row with the app's name over the tabs (user,

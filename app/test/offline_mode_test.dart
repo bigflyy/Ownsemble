@@ -1,12 +1,17 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/track.dart';
+import 'package:ownsemble/playback/playback_controller.dart';
+import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/storage/offline_mode.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/library_controller.dart';
+import 'package:ownsemble/ui/library_screen.dart';
 
 /// Offline mode (plan 20): while it is on, only songs whose audio is stored
 /// are shown.
@@ -169,6 +174,108 @@ void main() {
       );
       addTearDown(again.dispose);
       expect(titles(again), ['Song 1', 'Song 3']);
+    });
+  });
+
+  group('the switch, the bar and Ctrl+O', () {
+    late OfflineMode mode;
+    late LibraryController library;
+
+    setUp(() {
+      mode = offlineMode();
+      library = LibraryController(
+        store.loadAll(),
+        storage: storage,
+        offline: mode,
+      );
+    });
+
+    Future<void> pumpScreen(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1100, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LibraryScreen(
+            library: library,
+            playback: PlaybackController(
+              player: PlayerService(
+                muted: true,
+                dataDir: dir.path,
+                storage: storage,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    Future<void> pressCtrlO(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    final bar = find.byKey(const ValueKey('offline-bar'));
+
+    testWidgets('Ctrl+O turns it on with the bar; Turn off ends it', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      expect(bar, findsNothing);
+      expect(find.text('Song 2'), findsOneWidget);
+
+      await pressCtrlO(tester);
+      expect(mode.byHand, isTrue);
+      expect(bar, findsOneWidget);
+      expect(
+        find.text('Offline mode: only songs that play without internet'),
+        findsOneWidget,
+      );
+      expect(find.text('Song 2'), findsNothing);
+      expect(find.text('Song 3'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('offline-bar-off')));
+      await tester.pump();
+      expect(mode.on, isFalse);
+      expect(bar, findsNothing);
+      expect(find.text('Song 2'), findsOneWidget);
+
+      await pressCtrlO(tester);
+      await pressCtrlO(tester);
+      expect(mode.on, isFalse, reason: 'Ctrl+O again turns it off');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('no internet has its own bar text', (tester) async {
+      await pumpScreen(tester);
+      mode.setNoInternet(true);
+      await tester.pump();
+      expect(
+        find.text('No internet: only songs that play without it'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the switch in Settings > Storage', (tester) async {
+      await pumpScreen(tester);
+      library.showView(const LibraryView(ViewKind.settings));
+      await tester.pump();
+      final toggle = find.byKey(const ValueKey('setting-offline'));
+      await tester.ensureVisible(toggle);
+      await tester.pump();
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(mode.byHand, isTrue);
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      expect(bar, findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(mode.on, isFalse);
+      expect(tester.takeException(), isNull);
     });
   });
 }

@@ -14,6 +14,7 @@ import '../library/search_text.dart';
 import '../platform/auto_start.dart';
 import '../platform/platform_features.dart';
 import '../storage/audio_storage.dart';
+import '../storage/offline_mode.dart';
 import '../storage/readable_files.dart';
 import 'accounts_dialog.dart';
 import 'catalog_search.dart';
@@ -49,6 +50,7 @@ class SettingsPage extends StatefulWidget {
     this.sources,
     this.catalog,
     this.storage,
+    this.offline,
     this.readable,
     this.pickFolder,
     this.inUse,
@@ -94,6 +96,9 @@ class SettingsPage extends StatefulWidget {
 
   /// The stored audio; no Storage section without it.
   final AudioStorage? storage;
+
+  /// Offline mode (plan 20): its switch is in Storage.
+  final OfflineMode? offline;
 
   /// Readable copies of downloaded songs; no such rows without it.
   final ReadableFiles? readable;
@@ -154,6 +159,7 @@ class _SettingsPageState extends State<SettingsPage> {
     sources: widget.sources,
     catalog: widget.catalog,
     storage: widget.storage,
+    offline: widget.offline,
     readable: widget.readable,
     pickFolder: widget.pickFolder,
     inUse: widget.inUse,
@@ -656,9 +662,25 @@ class _SettingsPageState extends State<SettingsPage> {
     final limit = storage.limitBytes;
     final keep = widget.inUse ?? () => const <int>{};
     final shown = [for (final gb in cacheLimitChoices) gb * _gb];
+    final offline = widget.offline;
     return _Section(
       title: 'Storage',
       rows: [
+        if (offline != null)
+          _SettingRow(
+            label: 'Offline mode',
+            hint:
+                'Show and play only songs that play without internet: '
+                'downloaded or cached.',
+            control: ListenableBuilder(
+              listenable: offline,
+              builder: (context, _) => Switch(
+                key: const ValueKey('setting-offline'),
+                value: offline.on,
+                onChanged: offline.setByHand,
+              ),
+            ),
+          ),
         _SettingRow(
           label: 'Song cache',
           hint:

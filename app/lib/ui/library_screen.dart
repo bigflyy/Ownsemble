@@ -57,6 +57,7 @@ import 'lyrics_edit_page.dart';
 import 'lyrics_fit_button.dart';
 import 'lyrics_page.dart';
 import 'menu_sheet.dart';
+import 'offline_bar.dart';
 import 'outside_songs.dart';
 import 'playing_mark.dart';
 import 'player_bar.dart';
@@ -648,9 +649,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// edit text, nor under a dialog or menu, where the arrows choose. Letters
   /// always need Ctrl: plain letters stay free for jumping to a song by typing.
   bool _onPlayerKey(KeyEvent event) {
-    if (_typing || _covered || !widget.player.isReady) return false;
+    if (_typing || _covered) return false;
     final keyboard = HardwareKeyboard.instance;
     if (keyboard.isAltPressed || keyboard.isShiftPressed) return false;
+    // Offline mode on or off (plan 20), also with no song loaded.
+    if (keyboard.isControlPressed &&
+        event is KeyDownEvent &&
+        event.physicalKey == PhysicalKeyboardKey.keyO) {
+      if (library.offline case final offline?) {
+        offline.setByHand(!offline.on);
+        return true;
+      }
+    }
+    if (!widget.player.isReady) return false;
     final playback = widget.playback;
     final key = event.logicalKey;
     if (!keyboard.isControlPressed) {
@@ -1417,6 +1428,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
                 body: Column(
                   children: [
+                    if (library.offline case final offline?)
+                      OfflineBar(offline: offline),
                     Expanded(
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1922,6 +1935,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       sources: widget.sources,
                       catalog: widget.catalog,
                       storage: _storage,
+                      offline: library.offline,
                       backup: widget.backup,
                       readable: widget.readable,
                       search: _settingsSearch,

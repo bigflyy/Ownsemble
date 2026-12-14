@@ -13,6 +13,7 @@ const shortcuts = <(String keys, String action)>[
   ('Ctrl + R', 'Repeat: off, list, this song'),
   ('Ctrl + F', 'Search'),
   ('Ctrl + L', 'Go to the playing song in its list'),
+  ('Ctrl + O', 'Offline mode on or off'),
   (
     'Alt + Left, Alt + Right',
     'Previous or next place, as the mouse side buttons',
