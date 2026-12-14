@@ -2401,6 +2401,67 @@ void main() {
     );
     library.showView(LibraryView.songs);
     await tester.pump();
+
+    // Offline mode (plan 20): Ctrl+O keeps Songs to the stored songs under
+    // its bar; Next plays only stored songs, from disk; For you says it
+    // needs internet; the bar's Turn off brings every song back.
+    final offlineMode = library.offline!;
+    final everySong = library.visible.length;
+    Future<void> pressCtrl(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await pressCtrl(LogicalKeyboardKey.keyO);
+    expect(offlineMode.byHand, isTrue, reason: 'Ctrl+O');
+    expect(find.byKey(const ValueKey('offline-bar')), findsOneWidget);
+    expect(library.visible.map((t) => t.id).toSet(), storedIds());
+    expect(library.visible.length, greaterThanOrEqualTo(2));
+    expect(library.visible.length, lessThan(everySong));
+    final offlineFirst = await playByTap(
+      tester,
+      // Not the song playing: a click on it would pause it.
+      library.visible.firstWhere((t) => t.id != player.current?.id),
+      label: 'first song in offline mode',
+    );
+    expect(offlineFirst.ok && offlineFirst.cached, isTrue);
+    final offlineNexts = <String>[];
+    for (var press = 0; press < 2; press++) {
+      final result = player.timings.first;
+      await pressCtrl(LogicalKeyboardKey.arrowRight);
+      PlayTiming? timing;
+      unawaited(result.then((t) => timing = t));
+      await waitUntil(
+        tester,
+        () => timing != null,
+        timeout: const Duration(seconds: 25),
+        what: 'Next in offline mode',
+      );
+      expect(timing!.ok && timing!.cached, isTrue, reason: 'Next offline');
+      expect(storedNow(player.current!), isTrue);
+      offlineNexts.add('${timing!.toSoundMs} ms');
+    }
+    library.showView(const LibraryView(ViewKind.forYou));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('for-you-offline-off')), findsOneWidget);
+    library.showView(LibraryView.songs);
+    await tester.pump();
+    final offlineShown = library.visible.length;
+    await tester.tap(find.byKey(const ValueKey('offline-bar-off')));
+    await tester.pump();
+    expect(offlineMode.on, isFalse);
+    expect(find.byKey(const ValueKey('offline-bar')), findsNothing);
+    expect(library.visible.length, everySong);
+    // ignore: avoid_print
+    print(
+      'offline mode: Ctrl+O showed $offlineShown of $everySong songs, all '
+      'stored; Next twice played from disk (${offlineNexts.join(', ')} to '
+      'sound); For you said it needs internet; Turn off showed $everySong',
+    );
     // Download of the song whose own file was broken: it keeps the own file
     // whole, or fails with a message and keeps nothing; never another copy's
     // file.
