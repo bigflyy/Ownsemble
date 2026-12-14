@@ -1,0 +1,127 @@
+import 'dart:async';
+import 'dart:io';
+
+import '../storage/offline_mode.dart';
+import 'vk_client.dart';
+
+/// Whether [error] may mean the connection is gone: a failure on the way to
+/// VK, not an answer from VK. Only a check ([ConnectionWatch.probe]) decides.
+bool mayBeNoConnection(Object error) => switch (error) {
+  SocketException() ||
+  HandshakeException() ||
+  HttpException() ||
+  TimeoutException() => true,
+  // A stalled request; VK's own refusals carry a code.
+  VkException(:final transient, :final code) => transient && code == null,
+  _ => false,
+};
+
+/// Whether VK can be reached at all: a secure connection to its API server
+/// opens within [timeout]. Sends nothing. Secure, because some networks'
+/// name servers answer for any name: a plain connection to a made-up host
+/// opened on the PC's network (session 121), a secure one cannot.
+Future<bool> canReachVk({Duration timeout = const Duration(seconds: 5)}) async {
+  try {
+    final socket = await SecureSocket.connect(
+      'api.vk.ru',
+      443,
+      timeout: timeout,
+      // The handshake has no limit of its own.
+    ).timeout(timeout * 2);
+    socket.destroy();
+    return true;
+  } on Object {
+    return false;
+  }
+}
+
+/// Turns offline mode on by itself when VK cannot be reached, and off again
+/// when it can (plan 20 B1, B2).
+///
+/// A failed request that may mean no connection ([mayBeNoConnection]) makes
+/// it check once ([probe]); when the check fails too, the connection counts
+/// as lost ([OfflineMode.setNoInternet]) and is checked every [every] until
+/// a check or a request gets through. Turning offline mode off by hand while
+/// the connection counts as lost starts over: the next failure checks again.
+class ConnectionWatch {
+  ConnectionWatch({
+    required this.mode,
+    Future<bool> Function()? probe,
+    this.every = const Duration(seconds: 30),
+    this.log,
+  }) : probe = probe ?? canReachVk {
+    mode.addListener(_onModeChanged);
+  }
+
+  final OfflineMode mode;
+
+  /// Whether VK can be reached now.
+  final Future<bool> Function() probe;
+
+  /// How often a lost connection is checked again.
+  final Duration every;
+
+  final void Function(String line)? log;
+
+  bool _lost = false;
+  bool _checking = false;
+  Timer? _again;
+
+  /// Whether the connection counts as lost.
+  bool get lost => _lost;
+
+  /// A VK request ended: [error] is null when VK answered.
+  void report(Object? error) {
+    if (error == null) {
+      if (_lost) _back('a request got through');
+      return;
+    }
+    if (_lost || _checking || !mayBeNoConnection(error)) return;
+    unawaited(_checkAfterFailure(error));
+  }
+
+  Future<void> _checkAfterFailure(Object error) async {
+    _checking = true;
+    final reachable = await probe();
+    _checking = false;
+    if (reachable || _lost || _disposed) return;
+    _lost = true;
+    log?.call('connection: lost (${error.runtimeType}); offline mode on');
+    mode.setNoInternet(true);
+    _again = Timer.periodic(every, (_) => unawaited(_checkAgain()));
+  }
+
+  Future<void> _checkAgain() async {
+    if (_checking || !_lost) return;
+    _checking = true;
+    final reachable = await probe();
+    _checking = false;
+    if (reachable && _lost && !_disposed) _back('VK can be reached again');
+  }
+
+  void _back(String why) {
+    _lost = false;
+    _again?.cancel();
+    _again = null;
+    log?.call('connection: back ($why); offline mode off unless by hand');
+    mode.setNoInternet(false);
+  }
+
+  /// Turned off by hand while lost: start over, so the next failure checks
+  /// again instead of being taken as already known.
+  void _onModeChanged() {
+    if (_lost && !mode.noInternet) {
+      _lost = false;
+      _again?.cancel();
+      _again = null;
+    }
+  }
+
+  bool _disposed = false;
+
+  void dispose() {
+    _disposed = true;
+    _again?.cancel();
+    mode.removeListener(_onModeChanged);
+  }
+}

@@ -78,6 +78,7 @@ import 'ui/sources_scope.dart';
 import 'ui/sync_controller.dart';
 import 'ui/theme.dart';
 import 'ui/vk_accounts.dart';
+import 'vk/connection_watch.dart';
 import 'vk/vk_client.dart';
 import 'vk/sealed_session_folder.dart';
 import 'vk/vk_login_window.dart';
@@ -403,6 +404,9 @@ Future<void> main(List<String> args) async {
     readSetting: store.readSetting,
     writeSetting: store.writeSetting,
   );
+  // It turns on by itself while VK cannot be reached (plan 20 B1).
+  final connection = ConnectionWatch(mode: offline, log: logPerf);
+  vkNetworkReport = connection.report;
   final library = LibraryController(
     tracks,
     filters: filters,

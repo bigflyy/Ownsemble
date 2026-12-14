@@ -107,6 +107,12 @@ typedef VkApiCall = Future<Object?> Function(
   Map<String, String> params,
 );
 
+/// Called after every request of a [VkClient]: null when VK answered (also
+/// with an error of its own), else the error the request failed with. The
+/// app sets it to its connection watch (plan 20); null leaves requests
+/// unwatched, as in tests and tools.
+void Function(Object? error)? vkNetworkReport;
+
 /// Minimal VK web API client working from a saved browser session.
 ///
 /// Gets a short-lived web token from the session cookies and refreshes it
@@ -259,19 +265,30 @@ class VkClient {
       link.path.toLowerCase().endsWith('.m3u8');
 
   /// POSTs a form with the session cookies and decodes the JSON reply.
-  Future<Map<String, dynamic>> _postForm(Uri uri, Map<String, String> form) {
+  /// Tells [vkNetworkReport] whether VK answered.
+  Future<Map<String, dynamic>> _postForm(
+    Uri uri,
+    Map<String, String> form,
+  ) async {
     final cookieHeader = _cookies
         .where((cookie) => cookie.appliesTo(uri.host))
         .map((cookie) => '${cookie.name}=${cookie.value}')
         .join('; ');
-    return postVkForm(
-      _http,
-      uri,
-      form: form,
-      cookieHeader: cookieHeader,
-      silence: silenceTimeout,
-      total: requestTimeout,
-    );
+    try {
+      final reply = await postVkForm(
+        _http,
+        uri,
+        form: form,
+        cookieHeader: cookieHeader,
+        silence: silenceTimeout,
+        total: requestTimeout,
+      );
+      vkNetworkReport?.call(null);
+      return reply;
+    } catch (error) {
+      vkNetworkReport?.call(error);
+      rethrow;
+    }
   }
 
   void close() => _http.close(force: true);

@@ -671,7 +671,8 @@ class _SettingsPageState extends State<SettingsPage> {
             label: 'Offline mode',
             hint:
                 'Show and play only songs that play without internet: '
-                'downloaded or cached.',
+                'downloaded or cached. It also turns on by itself while VK '
+                'cannot be reached.',
             control: ListenableBuilder(
               listenable: offline,
               builder: (context, _) => Switch(
