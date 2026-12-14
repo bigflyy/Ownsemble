@@ -10,8 +10,9 @@ String offlineBarText(OfflineReason reason) => switch (reason) {
 };
 
 /// The bar's question when the connection is slow (plan 20 B3).
-const offlineOfferText =
-    'Slow connection: show only songs that play without internet?';
+/// Short: on a phone it shares the bar with two buttons (121c cut the
+/// longer one).
+const offlineOfferText = 'Slow connection. Turn on offline mode?';
 
 /// A thin bar at the top of every page while offline mode is on (plan 20),
 /// so missing songs never look like a fault: what is on, and Turn off. On a
