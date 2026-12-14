@@ -166,8 +166,34 @@ class PlayQueue {
   /// The song to play when the current one ends by itself ([auto]) or Next
   /// is pressed, or null to stop. A queued song comes first, even on repeat
   /// one: a song the user asked for must not wait forever.
+  ///
+  /// With [playable] set, songs it refuses are passed over: a queued one
+  /// stays queued for later, a list song is skipped.
   Track? next({required bool auto}) {
-    if (_queued.isNotEmpty) return _startQueued(_queued.removeAt(0));
+    final keep = playable;
+    if (keep == null) {
+      if (_queued.isNotEmpty) return _startQueued(_queued.removeAt(0));
+      return _nextInList(auto: auto);
+    }
+    final queuedIndex = _queued.indexWhere(keep);
+    if (queuedIndex >= 0) return _startQueued(_queued.removeAt(queuedIndex));
+    // A new round of shuffle may start on the way: up to the rest of this
+    // round and a whole next one.
+    for (var tries = 0; tries <= 2 * _order.length; tries++) {
+      final track = _nextInList(auto: auto);
+      if (track == null || keep(track)) return track;
+      // Repeat one would only find the same song again.
+      if (auto && repeat == Repeat.one) return null;
+    }
+    return null;
+  }
+
+  /// Which songs may play now; null for all. Offline mode (plan 20) sets it
+  /// to the songs that play without internet.
+  bool Function(Track track)? playable;
+
+  /// [next] past the queue: the next song of the list.
+  Track? _nextInList({required bool auto}) {
     if (_position < 0) return null;
     if (auto && repeat == Repeat.one) return current;
     var position = _position + 1;
@@ -187,11 +213,31 @@ class PlayQueue {
 
   /// What Previous does at [position] into the current song: null means
   /// restart the current song; otherwise the song to play instead.
+  ///
+  /// With [playable] set, songs it refuses are stepped over; with none
+  /// before the current song that may play, the current song restarts.
   Track? previous(Duration position) {
     if (_position < 0) return null;
     if (position > restartAfter) return null;
+    final keep = playable;
+    if (keep == null) return _stepBack();
+    final order = [..._order];
+    final at = _position;
+    // Previous wraps: every other song once, not the current one again.
+    for (var tries = 0; tries < order.length - 1; tries++) {
+      final track = _stepBack();
+      if (track != null && keep(track)) return track;
+    }
+    _order = order;
+    _position = at;
+    return null;
+  }
+
+  /// One step back along the play order.
+  Track? _stepBack() {
     // A queued song plays once: going back past it takes it out of the way.
     if (!_isListEntry(_order[_position])) _order.removeAt(_position);
+    if (_order.isEmpty) return null;
     _position = (_position - 1) % _order.length;
     return current;
   }
@@ -213,7 +259,10 @@ class PlayQueue {
         position = 0;
       }
       if (position == _position) break;
-      if (_isListEntry(_order[position])) result.add(_order[position]);
+      final entry = _order[position];
+      if (_isListEntry(entry) && (playable?.call(_context[entry]) ?? true)) {
+        result.add(entry);
+      }
     }
     return result;
   }

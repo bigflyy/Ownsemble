@@ -14,6 +14,7 @@ import '../playback/play_queue.dart';
 import '../playback/stream_route.dart';
 import '../playback/version_book.dart';
 import '../storage/audio_storage.dart';
+import '../storage/offline_mode.dart';
 import 'albums.dart';
 import 'collections_controller.dart';
 import 'place_history.dart';
@@ -253,6 +254,7 @@ class LibraryController extends ChangeNotifier {
     this.versions,
     this.filters,
     this.removedSongs,
+    this.offline,
     String? Function(String key)? readSetting,
     this._writeSetting,
   }) : _index = SearchIndex(_all),
@@ -264,10 +266,14 @@ class LibraryController extends ChangeNotifier {
     storage?.addListener(_onStorageChanged);
     versions?.addListener(_onVersionsChanged);
     filters?.addListener(_onFiltersChanged);
+    offline?.addListener(_onOfflineChanged);
     final saved = _decodeView(readSetting?.call(viewSetting));
     if (saved != null) _view = saved;
     _source = int.tryParse(readSetting?.call(sourceSetting) ?? '');
-    if (saved != null || _source != null || (filters?.active ?? false)) {
+    if (saved != null ||
+        _source != null ||
+        (filters?.active ?? false) ||
+        (offline?.on ?? false)) {
       _rebuildBase();
       _applySearch();
     }
@@ -391,6 +397,10 @@ class LibraryController extends ChangeNotifier {
 
   /// Stored audio, for the Downloads and On this computer views.
   final AudioStorage? storage;
+
+  /// Offline mode (plan 20): while on, every view keeps only the songs that
+  /// play without internet.
+  final OfflineMode? offline;
 
   /// Albums' songs; without it no album opens.
   final AlbumCatalog? albums;
@@ -1512,7 +1522,8 @@ class LibraryController extends ChangeNotifier {
     final offlineChip =
         _view.kind == ViewKind.songs &&
         filters?.filter.ruleFor(FilterField.offline) != null;
-    if (!_view.listsStorage && !offlineChip) return;
+    final offlineMode = offline?.on ?? false;
+    if (!_view.listsStorage && !offlineChip && !offlineMode) return;
     final before = _base;
     _rebuildBase();
     if (_sameSongs(before, _base)) {
@@ -1523,6 +1534,20 @@ class LibraryController extends ChangeNotifier {
     jump.clear();
     notifyListeners();
   }
+
+  /// Offline mode turned on or off (plan 20): the view keeps only the songs
+  /// that play without internet, or shows all of them again.
+  void _onOfflineChanged() {
+    final on = offline?.on ?? false;
+    if (on == _offlineApplied) return;
+    _rebuildBase();
+    _applySearch();
+    jump.clear();
+    notifyListeners();
+  }
+
+  /// Whether the view on screen was built with offline mode on.
+  bool _offlineApplied = false;
 
   /// Whether [a] and [b] are the same songs in the same order.
   static bool _sameSongs(List<Track>? a, List<Track>? b) {
@@ -1615,6 +1640,26 @@ class LibraryController extends ChangeNotifier {
         _base = const [];
     }
     _filterBaseBySource();
+    _filterBaseOffline();
+  }
+
+  /// Keeps only the songs that play without internet while offline mode is
+  /// on (plan 20), with their entry ids.
+  void _filterBaseOffline() {
+    final offline = this.offline;
+    _offlineApplied = offline?.on ?? false;
+    if (offline == null || !offline.on) return;
+    final base = _base ?? _all;
+    final ids = _baseEntryIds;
+    final tracks = <Track>[];
+    final keptIds = ids == null ? null : <int>[];
+    for (var i = 0; i < base.length; i++) {
+      if (!offline.playsOffline(base[i])) continue;
+      tracks.add(base[i]);
+      keptIds?.add(ids![i]);
+    }
+    _base = tracks;
+    _baseEntryIds = keptIds;
   }
 
   /// Keeps only the songs [_source] has in the view's songs, with their entry
@@ -1737,6 +1782,7 @@ class LibraryController extends ChangeNotifier {
     storage?.removeListener(_onStorageChanged);
     versions?.removeListener(_onVersionsChanged);
     filters?.removeListener(_onFiltersChanged);
+    offline?.removeListener(_onOfflineChanged);
     _versionList?.removeListener(_onVersionListChanged);
     jump.dispose();
     picks.dispose();

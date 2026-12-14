@@ -22,6 +22,77 @@ void main() {
   late PlayQueue queue;
   setUp(() => queue = PlayQueue(random: Random(7)));
 
+  group('offline mode skips songs that need internet (plan 20)', () {
+    // Even ids play offline.
+    bool even(Track track) => track.id.isEven;
+
+    test('next and auto-advance pass over list songs', () {
+      final list = songs(6);
+      queue.start(list, 0);
+      queue.playable = even;
+      expect(ids([queue.next(auto: true), queue.next(auto: false)]), [2, 4]);
+      expect(queue.next(auto: true), isNull, reason: 'repeat off stops');
+      queue.repeat = Repeat.list;
+      expect(queue.next(auto: true)?.id, 0, reason: 'wraps to a playable one');
+    });
+
+    test('none playable ahead: stops, also on repeat list', () {
+      final list = songs(4);
+      queue.start(list, 0);
+      queue.playable = (track) => track.id == 0;
+      expect(queue.next(auto: true), isNull);
+      queue.repeat = Repeat.list;
+      expect(queue.next(auto: true)?.id, 0);
+      queue.playable = (track) => false;
+      expect(queue.next(auto: true), isNull);
+    });
+
+    test('shuffle plays only playable songs, each once a round', () {
+      final list = songs(10);
+      queue.shuffle = true;
+      queue.start(list, 0);
+      queue.playable = even;
+      final played = [for (var i = 0; i < 4; i++) queue.next(auto: true)?.id];
+      expect(played.toSet(), {2, 4, 6, 8});
+      expect(queue.next(auto: true), isNull);
+    });
+
+    test('a queued song that needs internet stays queued', () {
+      final list = songs(6);
+      queue.start(list, 0);
+      queue.addToQueue(list[3]);
+      queue.addToQueue(list[4]);
+      queue.playable = even;
+      expect(queue.next(auto: false)?.id, 4);
+      expect(ids(queue.queued), [3]);
+      expect(queue.next(auto: false)?.id, 2);
+      queue.playable = null;
+      expect(queue.next(auto: false)?.id, 3, reason: 'online again');
+    });
+
+    test('previous steps back over songs that need internet', () {
+      final list = songs(6);
+      queue.start(list, 4);
+      queue.playable = even;
+      expect(queue.previous(Duration.zero)?.id, 2);
+      expect(queue.previous(Duration.zero)?.id, 0);
+      queue.playable = (track) => track.id == 0;
+      expect(
+        queue.previous(Duration.zero),
+        isNull,
+        reason: 'none before: restart',
+      );
+      expect(queue.current?.id, 0);
+    });
+
+    test('Up next lists only playable songs', () {
+      final list = songs(6);
+      queue.start(list, 0);
+      queue.playable = even;
+      expect(queue.upcoming(5), [2, 4]);
+    });
+  });
+
   test('next walks the list the song was started from', () {
     final list = songs(4);
     expect(queue.start(list, 1).id, 1);

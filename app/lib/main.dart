@@ -53,6 +53,7 @@ import 'playback/player_service.dart';
 import 'playback/version_book.dart';
 import 'storage/audio_storage.dart';
 import 'storage/cover_store.dart';
+import 'storage/offline_mode.dart';
 import 'storage/readable_files.dart';
 import 'storage/stored_check.dart';
 import 'sync/background_sync.dart';
@@ -396,9 +397,16 @@ Future<void> main(List<String> args) async {
   // the first frame; otherwise they are read just after it.
   if (filters.active) filters.load();
   collections.onPlaysChanged = filters.playsChanged;
+  // Offline mode (plan 20): only songs whose audio is stored show and play.
+  final offline = OfflineMode(
+    isStored: (track) => storage.stateOf(track).path != null,
+    readSetting: store.readSetting,
+    writeSetting: store.writeSetting,
+  );
   final library = LibraryController(
     tracks,
     filters: filters,
+    offline: offline,
     collections: collections,
     storage: storage,
     versions: player.versions,
@@ -416,6 +424,10 @@ Future<void> main(List<String> args) async {
     readSetting: store.readSetting,
     writeSetting: store.writeSetting,
   );
+  void followOffline() =>
+      playback.queue.playable = offline.on ? offline.keeps : null;
+  followOffline();
+  offline.addListener(followOffline);
   // Before the first frame, which then already shows the song.
   playback.restoreSession(library.byId);
   // A sync or a removed account reloads the library; the play list then
