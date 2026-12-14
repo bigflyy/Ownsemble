@@ -102,10 +102,30 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
     return widget.playback.playFrom(songs, index, from: from);
   }
 
-  String _detailOf(VkPlaylist list) {
+  String _detailOf(int sourceId, VkPlaylist list) {
     final songs = playlists.songsOf(list.key);
+    final offline = widget.library.offline;
+    if (offline != null && offline.on) {
+      final count = _tracksOf(
+        songs,
+        sourceId,
+      ).where(offline.playsOffline).length;
+      return songCountText(count);
+    }
     if (songs.isEmpty && list.count > 0) return 'loading...';
     return songCountText(songs.isEmpty ? list.count : songs.length);
+  }
+
+  /// Whether the playlist [list] of [sourceId] is shown: always, or while
+  /// offline mode is on (plan 20) only with a song that plays without
+  /// internet. A list whose songs are not at hand has none then.
+  bool _shows(int sourceId, VkPlaylist list) {
+    final offline = widget.library.offline;
+    if (offline == null || !offline.on) return true;
+    return _tracksOf(
+      playlists.songsOf(list.key),
+      sourceId,
+    ).any(offline.playsOffline);
   }
 
   @override
@@ -116,6 +136,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
         playlists,
         widget.playback,
         widget.library,
+        ?widget.library.offline,
       ]),
       builder: (context, _) {
         final accounts = playlists.accounts();
@@ -169,6 +190,18 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
             colors: colors,
           );
         }
+        final offlineOn = widget.library.offline?.on ?? false;
+        if (offlineOn &&
+            !shown.any(
+              (entry) =>
+                  entry.lists.any((list) => _shows(entry.account.id, list)),
+            )) {
+          return PageMessage(
+            'No playlists with songs that play without internet. Download '
+            'songs to have their playlists here while offline.',
+            colors: colors,
+          );
+        }
         final several = shown.length > 1;
         return ListView(
           key: const ValueKey('playlists-page'),
@@ -181,7 +214,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
               ])
                 if ([
                       for (final list in lists)
-                        if (list.kind == kind) list,
+                        if (list.kind == kind && _shows(account.id, list)) list,
                     ]
                     case final ofKind when ofKind.isNotEmpty) ...[
                   SectionTitle(
@@ -219,7 +252,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
     return ListCard(
       key: ValueKey('playlist-${list.key}'),
       title: list.title,
-      detail: _detailOf(list),
+      detail: _detailOf(sourceId, list),
       coverUrl: list.coverUrl,
       // The tracks are made only when Play is pressed (plan 17 D6). Play is
       // on when a song plays; only a list of blocked songs asks the library.

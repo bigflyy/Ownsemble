@@ -297,11 +297,14 @@ class _ArtistPageState extends State<ArtistPage> {
         final popularRef = page == null || vk?.sourceId == null
             ? null
             : artists.popularRef(page, vk!.sourceId!);
+        // While offline mode is on (plan 20), only songs that play
+        // without internet.
+        final keeps = widget.library.offline?.keeps ?? (_) => true;
         final popular = page == null || vk?.sourceId == null
             ? const <Track>[]
             : [
                 for (final track in artists.popularTracks(page, vk!.sourceId!))
-                  _ownOr(track),
+                  if (keeps(_ownOr(track))) _ownOr(track),
               ];
         final name = whole?.name ?? page?.name ?? '';
         final source = widget.library.sourceFilter;

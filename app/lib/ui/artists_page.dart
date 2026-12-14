@@ -331,6 +331,13 @@ class _ArtistsPageState extends State<ArtistsPage> {
         final shown = artists.shown(query);
         if (artists.shownIndex.length == 0 && artists.index.length > 0) {
           final source = widget.library.sourceFilter;
+          if (widget.library.offline?.on ?? false) {
+            return PageMessage(
+              'No artists with songs that play without internet. Download '
+              'songs to have them here while offline.',
+              colors: colors,
+            );
+          }
           final name = widget.library.filterSources
               .where((s) => s.id == source)
               .firstOrNull

@@ -233,23 +233,34 @@ class LibraryArtists extends ChangeNotifier implements ListCatalog {
 
   ArtistIndex? _ofSource;
   int? _ofSourceId;
+  bool _ofSourceOffline = false;
   List<Track>? _ofSourceFor;
+
+  /// Whether offline mode is on (plan 20): only songs that play without
+  /// internet count then.
+  bool get _offline => library.offline?.on ?? false;
 
   /// The artists the Artists place and an artist's page show: those of the
   /// account the song lists' pills chose ([LibraryController.sourceFilter]),
   /// built from that account's songs (a song several accounts have counts
-  /// in each), or every one for All. Song links and Stats keep [index].
+  /// in each), or every one for All. While offline mode is on, only songs
+  /// that play without internet count. Song links and Stats keep [index].
   ArtistIndex get shownIndex {
     final source = library.sourceFilter;
-    if (source == null) return index;
+    final offline = _offline;
+    if (source == null && !offline) return index;
     final tracks = library.all;
     if (_ofSource == null ||
         _ofSourceId != source ||
+        _ofSourceOffline != offline ||
         !identical(_ofSourceFor, tracks)) {
       final clock = Stopwatch()..start();
+      final keeps = library.offline?.keeps;
       final own = [
         for (final track in tracks)
-          if (track.isFrom(source)) track,
+          if ((source == null || track.isFrom(source)) &&
+              (!offline || keeps!(track)))
+            track,
       ];
       _ofSource = ArtistIndex.build(
         own,
@@ -257,10 +268,12 @@ class LibraryArtists extends ChangeNotifier implements ListCatalog {
         albumKeys: albumKeys?.call() ?? const {},
       );
       _ofSourceId = source;
+      _ofSourceOffline = offline;
       _ofSourceFor = tracks;
       _sorted = null;
       log?.call(
-        'artists index of one account: ${_ofSource!.length} artists from '
+        'artists index of one account or offline: ${_ofSource!.length} '
+        'artists from '
         '${own.length} songs in ${clock.elapsedMilliseconds} ms',
       );
     }
@@ -270,7 +283,7 @@ class LibraryArtists extends ChangeNotifier implements ListCatalog {
   /// The artist [key] as the chosen account has them ([shownIndex]), or
   /// null when that account has none of their songs.
   Artist? shownArtistOf(String key) {
-    if (library.sourceFilter == null) return artistOf(key);
+    if (library.sourceFilter == null && !_offline) return artistOf(key);
     if (key.startsWith('domain:')) {
       final known = byDomain(key.substring('domain:'.length));
       return known == null ? null : shownIndex[known.key];

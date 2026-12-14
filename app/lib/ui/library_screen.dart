@@ -1298,6 +1298,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  /// VK's part of the search, when it is shown: not while offline mode is
+  /// on (plan 20), as its songs stream from VK.
+  CatalogSearch? get _catalogShown {
+    final catalog = widget.catalog;
+    if (catalog == null || !catalog.active) return null;
+    if (library.offline?.on ?? false) return null;
+    return catalog;
+  }
+
   /// Whether menus open as bottom sheets: the phone (plan 17 B7). The PC
   /// keeps popup menus.
   bool get _menusAsSheets => _phone;
@@ -1915,8 +1924,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             else if (!tight &&
                 !_phone &&
                 !view.isPage &&
-                (library.visible.isNotEmpty ||
-                    (widget.catalog?.active ?? false)))
+                (library.visible.isNotEmpty || _catalogShown != null))
               _ListHeader(
                 numbered: !_settings.thumbnails,
                 showAlbum: showAlbum,
@@ -2885,8 +2893,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final filters = library.view.kind == ViewKind.songs
         ? library.filters
         : null;
-    final catalog = widget.catalog;
-    final part = catalog != null && catalog.active ? catalog : null;
+    final part = _catalogShown;
     // The new phone layout's search has its own sections (plan 17 B9).
     final phoneSearch =
         _phone &&

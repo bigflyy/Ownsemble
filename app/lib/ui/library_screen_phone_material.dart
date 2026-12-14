@@ -711,7 +711,8 @@ extension _MaterialPhoneScreen on _LibraryScreenState {
           for (final (value, label) in [
             (PhoneSearchScope.everywhere, 'Everywhere'),
             (PhoneSearchScope.library, 'Your library'),
-            if (widget.catalog != null) (PhoneSearchScope.vk, 'VK'),
+            if (widget.catalog != null && !(library.offline?.on ?? false))
+              (PhoneSearchScope.vk, 'VK'),
           ])
             Padding(
               padding: const EdgeInsets.only(right: 8),

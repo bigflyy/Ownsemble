@@ -339,8 +339,27 @@ class _ForYouPageState extends State<ForYouPage> {
   Widget build(BuildContext context) {
     final colors = OwnColors.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([forYou, widget.playback, ?widget.catalog]),
+      listenable: Listenable.merge([
+        forYou,
+        widget.playback,
+        ?widget.catalog,
+        ?widget.library.offline,
+      ]),
       builder: (context, _) {
+        // VK's recommendations stream: none plays while offline mode is on
+        // (plan 20).
+        if (widget.library.offline case final offline? when offline.on) {
+          return PageMessage(
+            'For you needs internet: what VK recommends streams from VK. '
+            'Offline mode shows only songs that play without internet.',
+            colors: colors,
+            action: TextButton(
+              key: const ValueKey('for-you-offline-off'),
+              onPressed: () => offline.setByHand(false),
+              child: const Text('Turn off offline mode'),
+            ),
+          );
+        }
         if (forYou.account == null) {
           final chosen = widget.library.sourceFilter;
           final name = widget.library.filterSources

@@ -9,9 +9,11 @@ import 'package:ownsemble/playback/playback_controller.dart';
 import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/storage/offline_mode.dart';
+import 'package:ownsemble/ui/artists.dart';
 import 'package:ownsemble/ui/collections_controller.dart';
 import 'package:ownsemble/ui/library_controller.dart';
 import 'package:ownsemble/ui/library_screen.dart';
+import 'package:ownsemble/ui/outside_songs.dart';
 
 /// Offline mode (plan 20): while it is on, only songs whose audio is stored
 /// are shown.
@@ -175,6 +177,37 @@ void main() {
       addTearDown(again.dispose);
       expect(titles(again), ['Song 1', 'Song 3']);
     });
+  });
+
+  test('Artists keeps to artists with songs that play offline', () {
+    final mode = offlineMode();
+    final library = LibraryController(
+      store.loadAll(),
+      storage: storage,
+      offline: mode,
+    );
+    addTearDown(library.dispose);
+    final artists = LibraryArtists(
+      library: library,
+      credits: store.songArtistCredits,
+      outside: OutsideSongs(libraryCopyOfSong: (_) => null),
+      accounts: () => const [],
+      apiOfSource: (_) => null,
+    );
+    addTearDown(artists.dispose);
+    List<String> names() => [
+      for (final artist in artists.shown('')) artist.name,
+    ]..sort();
+    expect(names(), hasLength(5));
+    mode.setByHand(true);
+    expect(names(), ['Исполнитель 1', 'Исполнитель 3']);
+    final key = artists.index.artists
+        .firstWhere((artist) => artist.name == 'Исполнитель 2')
+        .key;
+    expect(artists.shownArtistOf(key), isNull);
+    mode.setByHand(false);
+    expect(names(), hasLength(5));
+    expect(artists.shownArtistOf(key), isNotNull);
   });
 
   group('the switch, the bar and Ctrl+O', () {
