@@ -45,6 +45,20 @@ void main() {
       expect(queue.next(auto: true)?.id, 0);
       queue.playable = (track) => false;
       expect(queue.next(auto: true), isNull);
+      expect(queue.current?.id, 0, reason: 'nothing found: no move');
+    });
+
+    test('nothing playable: the current song stays current (review)', () {
+      final list = songs(5);
+      queue.shuffle = true;
+      queue.start(list, 2);
+      queue.repeat = Repeat.list;
+      final upNext = queue.upcoming(4);
+      queue.playable = (track) => false;
+      expect(queue.next(auto: false), isNull);
+      expect(queue.current?.id, 2);
+      queue.playable = null;
+      expect(queue.upcoming(4), upNext, reason: 'the same order');
     });
 
     test('shuffle plays only playable songs, each once a round', () {

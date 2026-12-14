@@ -116,6 +116,12 @@ class FakePlayer implements PlayerService {
     await holdVersionCheck?.future;
   }
 
+  /// Starts refused before the player was asked (offline mode, plan 20).
+  final refused = <String?>[];
+
+  @override
+  void reportRefused(PlayTiming timing) => refused.add(timing.error);
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -221,6 +227,53 @@ void main() {
       expect(plays.trackIds, [0]);
     },
   );
+
+  group('offline mode refuses songs that need internet (plan 20)', () {
+    // Even ids play offline.
+    setUp(() => playback.queue.playable = (track) => track.id.isEven);
+
+    test('a Play button starts at the first song that plays offline, and '
+        'the list keeps to such songs', () async {
+      final list = songs(6);
+      await playback.playFrom([list[1], ...list.skip(2)], 0);
+      expect(player.played, [2]);
+      expect(playback.queue.context.map((t) => t.id), [2, 4]);
+      await playback.next();
+      expect(player.played, [2, 4]);
+      expect(player.refused, isEmpty);
+    });
+
+    test('a clicked song that needs internet is refused and said', () async {
+      final list = songs(6);
+      await playback.playFrom(list, 2);
+      final result = await playback.playFrom(list, 3);
+      expect(result?.ok, isFalse);
+      expect(player.played, [2], reason: 'the song playing goes on');
+      expect(player.refused, [PlaybackController.needsInternetText]);
+      expect(playback.queue.current?.id, 2);
+    });
+
+    test('a queued song that needs internet stays queued when clicked', () {
+      final list = songs(6);
+      return playback.playFrom(list, 0).then((_) async {
+        playback.queue.addToQueue(list[3]);
+        final result = await playback.playQueued(0);
+        expect(result?.ok, isFalse);
+        expect(playback.queue.queued.map((t) => t.id), [3]);
+        expect(player.played, [0]);
+      });
+    });
+
+    test('Continue here with a song that needs internet is refused', () async {
+      final result = await playback.continueAt(
+        songs(4),
+        1,
+        const Duration(seconds: 30),
+      );
+      expect(result?.ok, isFalse);
+      expect(player.played, isEmpty);
+    });
+  });
 
   test('a seek while the song loads tells the seek bar (B10)', () async {
     var told = 0;
@@ -756,6 +809,16 @@ void main() {
       firstPlayer.position = at;
       return first..saveSession();
     }
+
+    test('offline mode: Play on a kept song that needs internet goes on '
+        'with the next song that plays offline (plan 20)', () async {
+      await played(1, const Duration(seconds: 50));
+      final again = restart();
+      again.queue.playable = (track) => track.id.isEven;
+      expect(restarted.current?.id, 1);
+      await again.playOrPause();
+      expect(restarted.played, [2]);
+    });
 
     test('comes back paused at its position, nothing loaded', () async {
       await played(2, const Duration(seconds: 42));

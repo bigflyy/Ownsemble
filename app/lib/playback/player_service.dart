@@ -308,6 +308,11 @@ class PlayerService {
   /// Every finished play request's timing, for the status line and logs.
   Stream<PlayTiming> get timings => _timingController.stream;
 
+  /// Tells the listeners of [timings] about a start refused before the
+  /// player was asked: a song that needs internet while offline mode is on
+  /// (plan 20), so the screen says why nothing started.
+  void reportRefused(PlayTiming timing) => _timingController.add(timing);
+
   /// Every finished request mpv made for a stream, with its timing.
   Stream<ProxyRequestLog> get proxyRequests => _proxy.requests;
 

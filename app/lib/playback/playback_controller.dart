@@ -140,7 +140,46 @@ class PlaybackController extends ChangeNotifier {
       await playOrPause();
       return null;
     }
+    // Offline mode (plan 20): only songs that play without internet make
+    // the list. A Play button (the list's start) begins at its first such
+    // song; a song clicked that needs internet is refused in [_play].
+    final keep = queue.playable;
+    if (keep != null && !keep(track) && index == 0) {
+      final playable = list.where(keep).toList();
+      if (playable.isNotEmpty) {
+        return _play(
+          queue.start(playable, 0, from: from),
+          start: PlayStart.chosen,
+        );
+      }
+    }
+    if (keep != null && keep(track)) {
+      final playable = list.where(keep).toList();
+      return _play(
+        queue.start(playable, playable.indexOf(track), from: from),
+        start: PlayStart.chosen,
+      );
+    }
+    if (keep != null) return _needsInternet();
     return _play(queue.start(list, index, from: from), start: PlayStart.chosen);
+  }
+
+  /// What a song that needs internet says while offline mode is on.
+  static const needsInternetText =
+      'This song needs internet. Offline mode is on';
+
+  /// A start refused while offline mode is on: nothing changes, and the
+  /// screen says why.
+  PlayTiming _needsInternet() {
+    const refused = PlayTiming(
+      ok: false,
+      cached: false,
+      resolveMs: 0,
+      toSoundMs: 0,
+      error: needsInternetText,
+    );
+    player.reportRefused(refused);
+    return refused;
   }
 
   /// Continue from another device (plan 15): [list] becomes the play list
@@ -152,6 +191,7 @@ class PlaybackController extends ChangeNotifier {
     PlayedFrom? from,
   }) async {
     if (!player.isReady || index < 0 || index >= list.length) return null;
+    if (!(queue.playable?.call(list[index]) ?? true)) return _needsInternet();
     return _play(queue.start(list, index, from: from), from: at);
   }
 
@@ -167,6 +207,12 @@ class PlaybackController extends ChangeNotifier {
       return player.playOrPause();
     }
     if (_resuming) return;
+    // The song kept from the last run needs internet while offline mode is
+    // on (plan 20): the list goes on with the next song that plays offline.
+    if (!(queue.playable?.call(track) ?? true)) {
+      await next();
+      return;
+    }
     _resuming = true;
     try {
       await _play(track, from: resumeAt, record: false);
@@ -253,6 +299,10 @@ class PlaybackController extends ChangeNotifier {
   /// A click on a queued song in Up next: it plays now.
   Future<PlayTiming?> playQueued(int index) async {
     if (!player.isReady) return null;
+    // Stays queued while offline mode keeps it from playing (plan 20).
+    if (!(queue.playable?.call(queue.queued[index]) ?? true)) {
+      return _needsInternet();
+    }
     return _play(queue.takeQueued(index), start: PlayStart.chosen);
   }
 
@@ -510,6 +560,9 @@ class PlaybackController extends ChangeNotifier {
     bool record = true,
     PlayStart start = PlayStart.chosen,
   }) async {
+    // Every start passes here: offline mode refuses songs that need
+    // internet (plan 20), also ones a caller did not ask about.
+    if (!(queue.playable?.call(track) ?? true)) return _needsInternet();
     final request = ++_request;
     _idle = false;
     if (record) _endPlay(PlayEnd.skipped);

@@ -431,12 +431,14 @@ Future<void> main(List<String> args) async {
     readSetting: store.readSetting,
     writeSetting: store.writeSetting,
   );
+  // Before the first frame, which then already shows the song.
+  playback.restoreSession(library.byId);
+  // After the restore, which puts back the list as it was; offline mode
+  // then keeps it to songs that play without internet.
   void followOffline() =>
       playback.queue.playable = offline.on ? offline.keeps : null;
   followOffline();
   offline.addListener(followOffline);
-  // Before the first frame, which then already shows the song.
-  playback.restoreSession(library.byId);
   // A sync or a removed account reloads the library; the play list then
   // takes over the new songs, or it would keep the old library in memory.
   library.onTracksReplaced = playback.refreshTracks;
@@ -530,6 +532,17 @@ Future<void> main(List<String> args) async {
   // The source filter offers the sources with songs, and drops a filter
   // whose source left.
   library.watchSources(sync.sourceList);
+  // A sync runs in another isolate, whose VK requests are not reported to
+  // the connection watch: a failed one asks for a check (plan 20).
+  var syncSeen = sync.lastOutcome;
+  sync.addListener(() {
+    final outcome = sync.lastOutcome;
+    if (identical(outcome, syncSeen)) return;
+    syncSeen = outcome;
+    if (outcome?.error != null) connection.checkNow('sync failed');
+  });
+  // With no connection at start, offline mode is on before any click.
+  connection.checkNow('start');
   final sourceEditor = SourceEditor(
     store: store,
     sync: sync,

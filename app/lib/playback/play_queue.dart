@@ -177,15 +177,25 @@ class PlayQueue {
     }
     final queuedIndex = _queued.indexWhere(keep);
     if (queuedIndex >= 0) return _startQueued(_queued.removeAt(queuedIndex));
+    // Nothing found leaves the current song current, in the same order.
+    final order = [..._order];
+    final at = _position;
+    Track? none() {
+      _order = order;
+      _position = at;
+      return null;
+    }
+
     // A new round of shuffle may start on the way: up to the rest of this
     // round and a whole next one.
-    for (var tries = 0; tries <= 2 * _order.length; tries++) {
+    for (var tries = 0; tries <= 2 * order.length; tries++) {
       final track = _nextInList(auto: auto);
-      if (track == null || keep(track)) return track;
+      if (track == null) return none();
+      if (keep(track)) return track;
       // Repeat one would only find the same song again.
-      if (auto && repeat == Repeat.one) return null;
+      if (auto && repeat == Repeat.one) return none();
     }
-    return null;
+    return none();
   }
 
   /// Which songs may play now; null for all. Offline mode (plan 20) sets it
