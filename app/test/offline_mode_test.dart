@@ -195,9 +195,8 @@ void main() {
       apiOfSource: (_) => null,
     );
     addTearDown(artists.dispose);
-    List<String> names() => [
-      for (final artist in artists.shown('')) artist.name,
-    ]..sort();
+    List<String> names() =>
+        [for (final artist in artists.shown('')) artist.name]..sort();
     expect(names(), hasLength(5));
     mode.setByHand(true);
     expect(names(), ['Исполнитель 1', 'Исполнитель 3']);
@@ -290,6 +289,32 @@ void main() {
         find.text('No internet: only songs that play without it'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a slow connection: the bar offers it; Turn on, Not now', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      mode.offer();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('offline-offer')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('offline-offer-on')));
+      await tester.pump();
+      expect(mode.byHand, isTrue);
+      expect(find.byKey(const ValueKey('offline-offer')), findsNothing);
+      expect(bar, findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('offline-bar-off')));
+      await tester.pump();
+      mode.offer();
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('offline-offer-no')));
+      await tester.pump();
+      expect(mode.on, isFalse);
+      expect(find.byKey(const ValueKey('offline-offer')), findsNothing);
+      mode.offer();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('offline-offer')), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('the switch in Settings > Storage', (tester) async {

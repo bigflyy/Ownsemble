@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../playback/player_service.dart';
 import '../storage/offline_mode.dart';
 import 'vk_client.dart';
 
@@ -123,5 +124,48 @@ class ConnectionWatch {
     _disposed = true;
     _again?.cancel();
     mode.removeListener(_onModeChanged);
+  }
+}
+
+/// Offers offline mode when songs keep taking long to start (plan 20 B3).
+///
+/// A streamed song that took [slowMs] or longer from the click to sound, or
+/// failed after that long, is slow; [inARow] slow ones in a row make the
+/// offer ([OfflineMode.offer]). A song that starts sooner starts the count
+/// over; songs from disk and quick failures (VK refusing a song) leave it.
+/// Real starts (5,549 in the test logs, session 121): half under 1.3 s, 95 %
+/// under 2.7 s, 99 % under 6 s, so three of 5 s in a row hardly ever happen
+/// on a working line.
+class SlowStarts {
+  SlowStarts({
+    required this.mode,
+    this.slowMs = 5000,
+    this.inARow = 3,
+    this.log,
+  });
+
+  final OfflineMode mode;
+  final int slowMs;
+  final int inARow;
+  final void Function(String line)? log;
+
+  int _slow = 0;
+
+  /// Slow starts in a row so far.
+  int get slowInARow => _slow;
+
+  /// A play request ended.
+  void add(PlayTiming timing) {
+    if (timing.cached) return;
+    if (timing.toSoundMs < slowMs) {
+      if (timing.ok) _slow = 0;
+      return;
+    }
+    _slow++;
+    if (_slow < inARow) return;
+    _slow = 0;
+    if (mode.on || mode.offered) return;
+    log?.call('connection: $inARow slow starts in a row; offline mode offered');
+    mode.offer();
   }
 }

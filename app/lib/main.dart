@@ -407,6 +407,9 @@ Future<void> main(List<String> args) async {
   // It turns on by itself while VK cannot be reached (plan 20 B1).
   final connection = ConnectionWatch(mode: offline, log: logPerf);
   vkNetworkReport = connection.report;
+  // A slow line makes the bar offer it (plan 20 B3).
+  final slowStarts = SlowStarts(mode: offline, log: logPerf);
+  player.timings.listen(slowStarts.add);
   final library = LibraryController(
     tracks,
     filters: filters,

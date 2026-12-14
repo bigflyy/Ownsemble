@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/playback/player_service.dart';
 import 'package:ownsemble/storage/offline_mode.dart';
 import 'package:ownsemble/vk/connection_watch.dart';
 import 'package:ownsemble/vk/vk_client.dart';
@@ -131,6 +132,74 @@ void main() {
       async.flushMicrotasks();
       expect(probes, 2);
       expect(mode.on, isTrue);
+    });
+  });
+
+  group('slow starts offer offline mode (B3)', () {
+    late SlowStarts slow;
+    setUp(() => slow = SlowStarts(mode: mode));
+
+    PlayTiming start(int ms, {bool ok = true, bool cached = false}) =>
+        PlayTiming(
+          ok: ok,
+          cached: cached,
+          resolveMs: 300,
+          toSoundMs: ms,
+          error: ok ? null : "VK's audio server did not answer in time",
+        );
+
+    test('three slow streams in a row make the offer', () {
+      slow
+        ..add(start(5200))
+        ..add(start(7000));
+      expect(mode.offered, isFalse);
+      slow.add(start(9000, ok: false));
+      expect(mode.offered, isTrue);
+      expect(mode.on, isFalse, reason: 'only offered');
+    });
+
+    test('a quick start begins the count again; disk songs and quick '
+        'refusals leave it', () {
+      slow
+        ..add(start(6000))
+        ..add(start(6000))
+        ..add(start(1300))
+        ..add(start(6000))
+        ..add(start(6000));
+      expect(mode.offered, isFalse);
+      slow
+        ..add(start(40, cached: true))
+        ..add(start(400, ok: false));
+      expect(slow.slowInARow, 2);
+      slow.add(start(5000));
+      expect(mode.offered, isTrue);
+    });
+
+    test('Turn on ends the offer; Not now keeps it away for the run', () {
+      for (var i = 0; i < 3; i++) {
+        slow.add(start(6000));
+      }
+      mode.setByHand(true);
+      expect(mode.offered, isFalse);
+      mode.setByHand(false);
+      for (var i = 0; i < 3; i++) {
+        slow.add(start(6000));
+      }
+      expect(mode.offered, isTrue);
+      mode.decline();
+      expect(mode.offered, isFalse);
+      for (var i = 0; i < 6; i++) {
+        slow.add(start(6000));
+      }
+      expect(mode.offered, isFalse);
+    });
+
+    test('no offer while offline mode is on', () {
+      mode.setNoInternet(true);
+      for (var i = 0; i < 3; i++) {
+        slow.add(start(6000));
+      }
+      expect(mode.offered, isFalse);
     });
   });
 }

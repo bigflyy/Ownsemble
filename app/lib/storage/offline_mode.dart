@@ -32,6 +32,12 @@ class OfflineMode extends ChangeNotifier {
   final void Function(String key, String? value)? _writeSetting;
   bool _byHand;
   bool _noInternet = false;
+  bool _offered = false;
+  bool _declined = false;
+
+  /// Whether the app offers offline mode now, for a slow connection
+  /// ([offer]): the bar asks while offline mode is off.
+  bool get offered => _offered && !on;
 
   /// Whether the user turned offline mode on by hand.
   bool get byHand => _byHand;
@@ -63,8 +69,25 @@ class OfflineMode extends ChangeNotifier {
   void setByHand(bool value) {
     if (value == _byHand && (value || !_noInternet)) return;
     _byHand = value;
+    _offered = false;
     if (!value) _noInternet = false;
     _writeSetting?.call(setting, value ? 'on' : null);
+    notifyListeners();
+  }
+
+  /// The connection is slow (plan 20 B3): the bar offers offline mode,
+  /// unless it is on already or the user said Not now in this run.
+  void offer() {
+    if (on || _declined || _offered) return;
+    _offered = true;
+    notifyListeners();
+  }
+
+  /// Not now: no more offers until the app starts again.
+  void decline() {
+    _declined = true;
+    if (!_offered) return;
+    _offered = false;
     notifyListeners();
   }
 
