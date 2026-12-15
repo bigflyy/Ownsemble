@@ -27,8 +27,17 @@ const _window = 512; // 32 ms integrated per lag
 const _minHz = 70.0;
 const _maxHz = 1000.0;
 
-/// YIN's threshold on the normalized difference: lower is stricter.
-const _yinThreshold = 0.2;
+/// YIN's threshold on the normalized difference: lower is stricter. 0.2
+/// passed only a quarter of a loud sung stretch of separated vocals
+/// (session 123: song 3 at 64-76 s; half passed at 0.35-0.4 and the
+/// pitches found there agreed).
+const _yinThreshold = 0.35;
+
+/// Unsung gaps up to this many frames between two sung frames within
+/// [_bridgeSemitones] of each other are filled in (consonants break the
+/// pitch, not the note).
+const _bridgeFrames = 12;
+const _bridgeSemitones = 2.0;
 
 /// A frame is sung when it is at most this many dB below the song's loud
 /// singing (the 90th percentile of the frames' loudness).
@@ -180,6 +189,20 @@ List<int> pitchContour(Float32List x) {
         if (k >= 0 && k < frames && midi[k] != null) midi[k]!,
     ]..sort();
     out[f] = (near[near.length ~/ 2] * 10).round();
+  }
+  var last = -1;
+  for (var f = 0; f < frames; f++) {
+    if (out[f] == 0) continue;
+    final gap = f - last - 1;
+    if (last >= 0 &&
+        gap > 0 &&
+        gap <= _bridgeFrames &&
+        (out[f] - out[last]).abs() <= _bridgeSemitones * 10) {
+      for (var k = last + 1; k < f; k++) {
+        out[k] = out[last] + ((out[f] - out[last]) * (k - last) ~/ (f - last));
+      }
+    }
+    last = f;
   }
   return out;
 }
