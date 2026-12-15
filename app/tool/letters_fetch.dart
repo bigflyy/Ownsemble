@@ -4,6 +4,7 @@
 //
 //   dart run tool/letters_fetch.dart --library DB --vk-session FILE
 //       --ref REF --out DIR [--fit MODEL.onnx ONNXRUNTIME.dll LIBMPV.dll]
+//       [--plain-lyrics FILE]
 //
 // DB is a library.db that knows the song (opened read-only); FILE is the
 // session of the account that has it. Writes into DIR:
@@ -15,6 +16,9 @@
 //                  recording" caches it (a model run: through agg-queue),
 //                  and the fit's sure share is added to REF.json.
 // letter_times.dart --add DIR reads these beside a data folder's songs.
+// --plain-lyrics FILE (plan 22 A2-1): when no source has timed lyrics and VK
+// has no plain words, the lines of FILE are used as plain words (source
+// 'file'), placed by --fit like VK's plain words.
 // Prints counts, sources and times only: no title, lyric line or link.
 // ignore_for_file: avoid_print
 import 'dart:convert';
@@ -44,7 +48,7 @@ Future<void> main(List<String> args) async {
       outPath == null) {
     print(
       'usage: --library DB --vk-session FILE --ref REF --out DIR '
-      '[--fit MODEL ORT MPV]',
+      '[--fit MODEL ORT MPV] [--plain-lyrics FILE]',
     );
     exit(2);
   }
@@ -115,6 +119,16 @@ Future<void> main(List<String> args) async {
       // No timed lyrics anywhere: VK's plain words, which --fit places on
       // the recording as the app's plain-words fit does (plan 10 H2).
       picked ??= vkPlain;
+      final plainFile = valueOf('--plain-lyrics');
+      if (picked == null && plainFile != null) {
+        final lines = File(plainFile)
+            .readAsLinesSync()
+            .map((line) => line.trim())
+            .where((line) => line.isNotEmpty)
+            .map(LyricLine.new)
+            .toList();
+        if (lines.isNotEmpty) picked = Lyrics(source: 'file', lines: lines);
+      }
       if (picked == null) {
         print('$ref: no lyrics found');
         exit(1);
