@@ -2,6 +2,7 @@
 //
 //   dart run tool/letter_times.dart DATA_DIR --list
 //   dart run tool/letter_times.dart DATA_DIR --out OUT_DIR REF [REF ...]
+//       [--vocals DIR] [--add DIR]
 //
 // DATA_DIR is a test data folder whose songs were fitted ("Fit to this
 // recording"): its library.db, cache/*.mp3 and fit-cache/*.emission (the
@@ -18,6 +19,7 @@
 //          (A first try used the model's own output; it cannot tell a held
 //          sound from a pause: after a letter it says "blank" at 95-100%
 //          either way, see --probe.)
+// --add DIR also takes the songs tool/letters_fetch.dart wrote there.
 // --list prints numbers per song (no lyric text); --out writes
 // OUT_DIR/songs.js (the page's data) and a copy of each song's audio. The
 // output holds lyrics and VK audio: it stays on this PC.
@@ -127,8 +129,14 @@ Future<void> main(List<String> arguments) async {
     _vocalsDir = args[v + 1];
     args.removeRange(v, v + 2);
   }
+  final a = args.indexOf('--add');
+  String? added;
+  if (a >= 0) {
+    added = args[a + 1];
+    args.removeRange(a, a + 2);
+  }
   final data = args[0];
-  final songs = _songsOf(data);
+  final songs = [..._songsOf(data), if (added != null) ..._addedSongs(added)];
   if (args[1] == '--probe') {
     _probe(songs.firstWhere((s) => s.ref == args[2]));
     return;
@@ -157,6 +165,36 @@ Future<void> main(List<String> arguments) async {
   File(p.join(out.path, 'songs.js')).writeAsStringSync(
     'window.SONGS = ${const JsonEncoder.withIndent(' ').convert(page)};\n',
   );
+}
+
+/// The songs tool/letters_fetch.dart wrote into [dir] (REF.json,
+/// vk_REF.mp3 and REF.emission), for songs outside the data folder.
+List<_Song> _addedSongs(String dir) {
+  final songs = <_Song>[];
+  for (final info in Directory(dir).listSync().whereType<File>()) {
+    if (!info.path.endsWith('.json')) continue;
+    final ref = p.basenameWithoutExtension(info.path);
+    final audio = File(p.join(dir, 'vk_$ref.mp3'));
+    final emission = p.join(dir, '$ref.emission');
+    if (!audio.existsSync() || !File(emission).existsSync()) continue;
+    final cached = readEmissionCache(emission, audio.lengthSync());
+    if (cached == null) continue;
+    final json = jsonDecode(info.readAsStringSync()) as Map<String, dynamic>;
+    songs.add(
+      _Song(
+        ref,
+        json['source'] as String,
+        (json['sure'] as num? ?? 0).toDouble(),
+        audio,
+        cached.emission,
+        cached.seconds,
+        Lyrics.linesFromJson(json['lines'] as String),
+        json['title'] as String,
+        json['artist'] as String,
+      ),
+    );
+  }
+  return songs;
 }
 
 /// Every song of [data] with a stored file, its cached model output and a
