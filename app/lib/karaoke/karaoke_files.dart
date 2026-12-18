@@ -67,8 +67,12 @@ File moveIntoPlace(File source, Directory folder, String name) {
 
 /// The folder finished videos go to: Ownsemble in the user's Videos
 /// folder (the known folder, which OneDrive or the user may have moved),
-/// or in USERPROFILE\Videos when Windows does not say.
+/// or in USERPROFILE\Videos when Windows does not say; on Linux the XDG
+/// Videos folder.
 Directory karaokeVideosFolder() {
+  if (!Platform.isWindows) {
+    return Directory(p.join(xdgUserFolder('VIDEOS', 'Videos'), 'Ownsemble'));
+  }
   final videos =
       knownFolderPath(0x18989B1D, 0x99B5, 0x455B, const [
         0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC, //

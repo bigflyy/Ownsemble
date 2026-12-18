@@ -1,5 +1,6 @@
-/// This process's memory as Windows counts it (plan 10 I2b: a heard-words
-/// job logs its peak and what is left after it).
+/// This process's memory as Windows counts it, and the nearest Linux
+/// numbers (plan 10 I2b: a heard-words job logs its peak and what is left
+/// after it).
 library;
 
 import 'dart:ffi';
@@ -40,8 +41,15 @@ int Function(int, Pointer<_Counters>, int)? _query;
 int Function()? _process;
 
 /// The process's working set and private bytes now; null when not on
-/// Windows or the call fails.
+/// Windows or Linux, or the call fails.
 ProcessMemory? processMemory() {
+  if (Platform.isLinux) {
+    try {
+      return linuxMemoryOf(File('/proc/self/status').readAsStringSync());
+    } on FileSystemException {
+      return null;
+    }
+  }
   if (!Platform.isWindows) return null;
   try {
     _query ??= DynamicLibrary.open('psapi.dll')
@@ -63,4 +71,23 @@ ProcessMemory? processMemory() {
       private: counters.ref.privateUsage,
     );
   });
+}
+
+/// The Linux counterparts from a /proc/PID/status [text]: VmRSS (resident,
+/// mapped files included, like the working set) and RssAnon + VmSwap
+/// (memory only this process holds, in RAM or swapped out, like Windows'
+/// private bytes; code and files mapped from disk are left out). Null when
+/// a line is missing.
+ProcessMemory? linuxMemoryOf(String text) {
+  int? kb(String name) {
+    final match = RegExp(
+      '^${RegExp.escape(name)}:\\s+(\\d+) kB',
+      multiLine: true,
+    ).firstMatch(text);
+    return match == null ? null : int.parse(match.group(1)!) * 1024;
+  }
+
+  final resident = kb('VmRSS'), anonymous = kb('RssAnon');
+  if (resident == null || anonymous == null) return null;
+  return (workingSet: resident, private: anonymous + (kb('VmSwap') ?? 0));
 }

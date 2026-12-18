@@ -1,6 +1,6 @@
-/// File names Windows accepts, free names beside existing files, and the
-/// user's known folders (Videos, Music), shared by karaoke videos and
-/// readable song files.
+/// File names Windows accepts (and Linux, whose names hold at most 255
+/// bytes), free names beside existing files, and the user's known folders
+/// (Videos, Music), shared by karaoke videos and readable song files.
 library;
 
 import 'dart:ffi';
@@ -12,6 +12,11 @@ import 'package:path/path.dart' as p;
 /// The longest "Artist - Title" part of a name, in characters: with the
 /// folder and the bracket the whole path stays well under Windows' 260.
 const _stemMax = 150;
+
+/// The longest part in UTF-8 bytes off Windows: Linux file systems take at
+/// most 255 bytes a name, and a Cyrillic letter is two (150 of them were
+/// 300). 200 leaves room for " (karaoke, no voice, vertical) (99).mp4".
+const _stemMaxBytes = 200;
 
 /// Names Windows keeps for devices. Windows compares the part before the
 /// first dot with its trailing spaces removed ("con .x" is CON too).
@@ -33,22 +38,35 @@ final _refused = RegExp(r'[<>:"/\\|?*\x00-\x1f]');
 
 /// [text] made safe as part of a Windows file name: refused characters
 /// become '_', runs of spaces one space, no dots or spaces at the end, at
-/// most [max] UTF-16 units (whole characters, never half a pair).
-String safeFileNamePart(String text, {int max = _stemMax}) {
+/// most [max] UTF-16 units (whole characters, never half a pair) and at
+/// most [maxBytes] UTF-8 bytes. [maxBytes] defaults to no cap on Windows
+/// (its names are counted in UTF-16 units) and 200 elsewhere.
+String safeFileNamePart(String text, {int max = _stemMax, int? maxBytes}) {
+  final byteCap = maxBytes ?? (Platform.isWindows ? null : _stemMaxBytes);
   // Tabs and line breaks are spaces first; other control characters and
   // the refused ones become '_'.
   var safe = text
       .replaceAll(RegExp(r'\s+'), ' ')
       .replaceAll(_refused, '_')
       .trim();
-  // At most [max] UTF-16 units (NTFS counts those; an emoji is two),
-  // never half a pair.
-  if (safe.length > max) {
+  // At most [max] UTF-16 units (NTFS counts those; an emoji is two) and
+  // [byteCap] UTF-8 bytes (ext4 counts those), never half a character.
+  if (safe.length > max || (byteCap != null && safe.length * 3 > byteCap)) {
     final kept = StringBuffer();
+    var bytes = 0;
     for (final rune in safe.runes) {
       final units = rune > 0xFFFF ? 2 : 1;
+      final runeBytes = rune < 0x80
+          ? 1
+          : rune < 0x800
+          ? 2
+          : rune < 0x10000
+          ? 3
+          : 4;
       if (kept.length + units > max) break;
+      if (byteCap != null && bytes + runeBytes > byteCap) break;
       kept.writeCharCode(rune);
+      bytes += runeBytes;
     }
     safe = kept.toString();
   }
@@ -128,4 +146,55 @@ String? knownFolderPath(int data1, int data2, int data3, List<int> tail) {
   } on Object {
     return null;
   }
+}
+
+/// The user's [xdgName] folder ('MUSIC', 'VIDEOS') off Windows, from
+/// user-dirs.dirs in the config folder (where xdg-user-dirs keeps the
+/// desktop's choice, translated or moved), else HOME/[fallback]. [env]
+/// stands in for the environment in tests. POSIX paths on every system:
+/// the file is an XDG one.
+String xdgUserFolder(
+  String xdgName,
+  String fallback, {
+  Map<String, String>? env,
+}) {
+  final environment = env ?? Platform.environment;
+  final home = environment['HOME'] ?? '.';
+  final config = environment['XDG_CONFIG_HOME'];
+  final configDir = config != null && p.posix.isAbsolute(config)
+      ? config
+      : p.posix.join(home, '.config');
+  try {
+    final file = File(p.posix.join(configDir, 'user-dirs.dirs'));
+    if (file.existsSync()) {
+      final found = xdgUserDirOf(file.readAsStringSync(), xdgName, home);
+      if (found != null) return found;
+    }
+  } on FileSystemException {
+    // Unreadable: the plain folder below.
+  }
+  return p.posix.join(home, fallback);
+}
+
+/// XDG_[name]_DIR from a user-dirs.dirs [text]: "$HOME/Music" or an
+/// absolute path in double quotes (the file's only two forms). Null when
+/// missing, relative, or HOME itself (xdg-user-dirs' way of saying the
+/// folder is off).
+String? xdgUserDirOf(String text, String name, String home) {
+  final match = RegExp(
+    '^\\s*XDG_${RegExp.escape(name)}_DIR\\s*=\\s*"(.*)"\\s*\$',
+    multiLine: true,
+  ).firstMatch(text);
+  if (match == null) return null;
+  // Backslashes only escape the next character there.
+  var value = match
+      .group(1)!
+      .replaceAllMapped(RegExp(r'\\(.)'), (m) => m.group(1)!);
+  if (value == r'$HOME') return null;
+  if (value.startsWith(r'$HOME/')) {
+    value = p.posix.join(home, value.substring(6));
+  }
+  if (!p.posix.isAbsolute(value)) return null;
+  value = p.posix.normalize(value);
+  return p.posix.equals(value, home) ? null : value;
 }

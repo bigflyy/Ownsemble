@@ -38,8 +38,11 @@ String readableOwnId(Track track) => '${track.source.name}_${track.sourceKey}';
 
 /// Ownsemble in the user's Music folder (the known folder, which OneDrive
 /// or the user may have moved), or USERPROFILE\Music when Windows does not
-/// say.
+/// say; on Linux the XDG Music folder.
 String musicOwnsembleFolder() {
+  if (!Platform.isWindows) {
+    return p.join(xdgUserFolder('MUSIC', 'Music'), 'Ownsemble');
+  }
   final music =
       knownFolderPath(0x4BD8D571, 0x6D19, 0x48D3, const [
         0xBE, 0x97, 0x42, 0x22, 0x20, 0x08, 0x0E, 0x43, //
