@@ -111,7 +111,13 @@ void main() {
   Future<PlayTiming> playByTap(WidgetTester tester, Track track) async {
     final result = player.timings.first;
     final index = library.visible.indexWhere((t) => t.id == track.id);
-    expect(index, isNonNegative, reason: 'row ${track.id} is in the list');
+    expect(
+      index,
+      isNonNegative,
+      reason:
+          'row ${track.id} is in the list (offline mode '
+          '${library.offline?.reason?.name ?? 'off'})',
+    );
     final position = library.scroll.position;
     library.scroll.jumpTo(
       ((library.rowOffset?.call(index) ??
@@ -251,6 +257,10 @@ void main() {
         if (mode.offered) break;
         final timing = await playByTap(tester, track);
         slowTimes.add('${timing.toSoundMs} ms${timing.ok ? '' : ' (failed)'}');
+        say(
+          'slow start row ${track.id}: ${slowTimes.last}; offline mode '
+          '${mode.reason?.name ?? 'off'}, offered ${mode.offered}',
+        );
         await player.stop();
         await tester.pump();
       }
