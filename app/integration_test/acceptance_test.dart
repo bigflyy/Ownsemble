@@ -1185,60 +1185,67 @@ void main() {
     // ignore: avoid_print
     print('Queue: Play next, Add to queue, remove, order all ok');
 
-    // The smallest window, by a real resize that Windows limits: the song
-    // list keeps three rows, the column that does not fit goes, and a song
-    // still plays from a row and seeks from the bar.
-    final window = OwnWindow.find();
-    final normalFrame = window.frameSize;
-    window.resize(100, 100);
-    try {
+    if (Platform.isWindows) {
+      // The smallest window, by a real resize that Windows limits: the song
+      // list keeps three rows, the column that does not fit goes, and a song
+      // still plays from a row and seeks from the bar.
+      final window = OwnWindow.find();
+      final normalFrame = window.frameSize;
+      window.resize(100, 100);
+      try {
+        await waitUntil(
+          tester,
+          () => find.byKey(const ValueKey('list-header')).evaluate().isEmpty,
+          what: 'the short layout after a real resize',
+        );
+      } on TestFailure {
+        final view = tester.view;
+        // ignore: avoid_print
+        print(
+          'resize: frame before $normalFrame, now ${window.frameSize}, client '
+          '${window.clientSize}, scale ${window.scale}; Flutter view '
+          '${view.physicalSize} at ${view.devicePixelRatio}',
+        );
+        rethrow;
+      }
+      await tester.pumpAndSettle();
+      final (smallWidth, smallHeight) = window.clientSize;
+      expect(smallWidth, closeTo(480 * window.scale, 1));
+      expect(smallHeight, closeTo(440 * window.scale, 1));
+      expect(find.text('Album'), findsNothing);
+      expect(
+        library.scroll.position.viewportDimension,
+        greaterThanOrEqualTo(3 * rowHeight),
+      );
+      // Not list[i]: that one is playing, and a click would only pause it.
+      final smallWindowSong = list[i + 1];
+      expect(
+        (await playByTap(tester, smallWindowSong, label: 'small window')).ok,
+        isTrue,
+      );
+      await tapSeekAt(0.5);
+      await waitForPosition(
+        (at) => at.inSeconds >= smallWindowSong.durationSec * 0.4,
+        'a seek in the smallest window',
+      );
+      window.resize(normalFrame.$1, normalFrame.$2);
       await waitUntil(
         tester,
-        () => find.byKey(const ValueKey('list-header')).evaluate().isEmpty,
-        what: 'the short layout after a real resize',
+        () => find.byKey(const ValueKey('list-header')).evaluate().isNotEmpty,
+        what: 'the normal layout after a real resize',
       );
-    } on TestFailure {
-      final view = tester.view;
+      await tester.pumpAndSettle();
       // ignore: avoid_print
       print(
-        'resize: frame before $normalFrame, now ${window.frameSize}, client '
-        '${window.clientSize}, scale ${window.scale}; Flutter view '
-        '${view.physicalSize} at ${view.devicePixelRatio}',
+        'Smallest window: $smallWidth x $smallHeight px at '
+        'scale ${window.scale}, a row played and the bar seeked',
       );
-      rethrow;
+    } else {
+      // ignore: avoid_print
+      print(
+        'Smallest window: skipped, own_window.dart reads the window through Windows only',
+      );
     }
-    await tester.pumpAndSettle();
-    final (smallWidth, smallHeight) = window.clientSize;
-    expect(smallWidth, closeTo(480 * window.scale, 1));
-    expect(smallHeight, closeTo(440 * window.scale, 1));
-    expect(find.text('Album'), findsNothing);
-    expect(
-      library.scroll.position.viewportDimension,
-      greaterThanOrEqualTo(3 * rowHeight),
-    );
-    // Not list[i]: that one is playing, and a click would only pause it.
-    final smallWindowSong = list[i + 1];
-    expect(
-      (await playByTap(tester, smallWindowSong, label: 'small window')).ok,
-      isTrue,
-    );
-    await tapSeekAt(0.5);
-    await waitForPosition(
-      (at) => at.inSeconds >= smallWindowSong.durationSec * 0.4,
-      'a seek in the smallest window',
-    );
-    window.resize(normalFrame.$1, normalFrame.$2);
-    await waitUntil(
-      tester,
-      () => find.byKey(const ValueKey('list-header')).evaluate().isNotEmpty,
-      what: 'the normal layout after a real resize',
-    );
-    await tester.pumpAndSettle();
-    // ignore: avoid_print
-    print(
-      'Smallest window: $smallWidth x $smallHeight px at '
-      'scale ${window.scale}, a row played and the bar seeked',
-    );
 
     // The time label switches between total and remaining time. (The song
     // shuffle picked may be one VK blocks; then a known good one is used.)
@@ -1607,7 +1614,8 @@ void main() {
       // ignore: avoid_print
       print(
         'no artist chip: view ${library.view.kind.name}, window client '
-        '${OwnWindow.find().clientSize}, Filters button '
+        '${Platform.isWindows ? OwnWindow.find().clientSize : '-'}, '
+        'Filters button '
         '${find.byKey(const ValueKey('filters-button')).evaluate().length}, '
         'side panel ${find.byKey(const ValueKey('dock-bottom')).evaluate().length}',
       );
