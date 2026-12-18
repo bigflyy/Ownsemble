@@ -10,12 +10,13 @@ const autoStartFileName = 'dev.ownsemble.ownsemble.desktop';
 /// The folder of the programs a Linux desktop starts at login (XDG Autostart):
 /// `$XDG_CONFIG_HOME/autostart`, by default `~/.config/autostart`. GNOME's
 /// Startup Applications and Tweaks list what is there.
+/// Always a POSIX path, also when the tests run on Windows.
 String autoStartFolder(Map<String, String> environment) {
   final config = environment['XDG_CONFIG_HOME'];
-  if (config != null && p.isAbsolute(config)) {
-    return p.join(config, 'autostart');
+  if (config != null && p.posix.isAbsolute(config)) {
+    return p.posix.join(config, 'autostart');
   }
-  return p.join(environment['HOME'] ?? '/', '.config', 'autostart');
+  return p.posix.join(environment['HOME'] ?? '/', '.config', 'autostart');
 }
 
 /// [path] as one argument of a desktop entry's Exec key: in double quotes,
