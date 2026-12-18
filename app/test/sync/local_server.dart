@@ -4,10 +4,13 @@
 // hand-made fake of it (plan 15 E1).
 //
 // The server folder is OWNSEMBLE_SYNC_SERVER_DIR or the worktree at
-// ../.local/oracleserver-sync; without it the tests that need it skip. It
-// loads libsodium.dll and sqlite3.dll from the app's Release build.
+// ../.local/oracleserver-sync; without it the tests that need it skip. On
+// Windows it loads libsodium.dll and sqlite3.dll from the app's Release build;
+// on Linux the distro's libsodium.so.23 and libsqlite3, as in the server's
+// Docker image (apt install libsodium23 libsqlite3-0).
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -36,9 +39,23 @@ String? syncServerDir() {
 
 /// Why the server tests cannot run here, or null when they can.
 String? localServerMissing() {
-  if (syncServerDir() == null) return 'no sync server checkout';
-  if (!File(p.join(_releaseDir, 'libsodium.dll')).existsSync()) {
-    return 'no Release build with libsodium.dll';
+  final dir = syncServerDir();
+  if (dir == null) return 'no sync server checkout';
+  if (!File(p.join(dir, '.dart_tool', 'package_config.json')).existsSync()) {
+    return 'sync server packages missing: run dart pub get in $dir';
+  }
+  if (Platform.isWindows) {
+    if (!File(p.join(_releaseDir, 'libsodium.dll')).existsSync()) {
+      return 'no Release build with libsodium.dll';
+    }
+  } else {
+    for (final lib in ['libsodium.so.23', 'libsqlite3.so.0']) {
+      try {
+        DynamicLibrary.open(lib);
+      } on ArgumentError {
+        return 'no $lib (apt install libsodium23 libsqlite3-0)';
+      }
+    }
   }
   if (!File(_dart).existsSync()) return 'no Dart SDK at $_dart';
   return null;
@@ -66,7 +83,7 @@ String get _dart => p.normalize(
     'cache',
     'dart-sdk',
     'bin',
-    'dart.exe',
+    Platform.isWindows ? 'dart.exe' : 'dart',
   ),
 );
 
@@ -120,8 +137,10 @@ class LocalSyncServer {
         'OWNSEMBLE_SYNC_DATA': data.path,
         'OWNSEMBLE_SYNC_CREATE_PASS': pass,
         'OWNSEMBLE_SYNC_MAX_GROUPS': '$maxGroups',
-        'OWNSEMBLE_SODIUM_LIB': p.join(_releaseDir, 'libsodium.dll'),
-        'PATH': '$_releaseDir;${Platform.environment['PATH']}',
+        if (Platform.isWindows) ...{
+          'OWNSEMBLE_SODIUM_LIB': p.join(_releaseDir, 'libsodium.dll'),
+          'PATH': '$_releaseDir;${Platform.environment['PATH']}',
+        },
       },
     );
     final output = <String>[];
@@ -161,8 +180,9 @@ class LocalSyncServer {
 
   /// Stops the server; [keepData] leaves its data folder for a restart.
   Future<void> stop({bool keepData = false}) async {
-    // `dart run` starts the server as a child process: end the whole tree,
-    // or the child keeps the port and the data folder.
+    // On Windows `dart run` starts the server as a child process: end the
+    // whole tree, or the child keeps the port and the data folder. On Linux
+    // it becomes the server itself (checked session 131), so kill is enough.
     if (Platform.isWindows) {
       await Process.run('taskkill', ['/PID', '${_process.pid}', '/T', '/F']);
     } else {
