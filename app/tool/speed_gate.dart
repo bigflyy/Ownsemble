@@ -1,5 +1,7 @@
-// Speed gate for the Windows release build: measures the targets in AGENTS.md
-// against a prepared data folder and prints them next to the targets.
+// Speed gate for the Windows release build, and the Linux one (plan 23 C3:
+// on an X11 screen of its own, or a headless Wayland one where the window
+// checks are skipped): measures the targets in AGENTS.md against a prepared
+// data folder and prints them next to the targets.
 //
 //  1. Start time: process start until the window is visible. The Flutter
 //     runner shows the window only after the first frame is drawn, and the app
@@ -19,7 +21,10 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:ownsemble/platform/process_memory.dart' show linuxMemoryOf;
 import 'package:path/path.dart' as p;
+
+import 'gate_linux.dart';
 
 final _user32 = DynamicLibrary.open('user32.dll');
 final _findWindowEx = _user32
@@ -122,6 +127,7 @@ bool _hasVisibleWindow(int pid) => _visibleWindow(pid) != 0;
 
 /// The visible Flutter runner window of process [pid], or 0.
 int _visibleWindow(int pid) {
+  if (Platform.isLinux) return linuxVisibleWindow(pid);
   final className = 'FLUTTER_RUNNER_WIN32_WINDOW'.toNativeUtf16();
   final owner = calloc<Uint32>();
   try {
@@ -146,10 +152,12 @@ Future<void> main(List<String> args) async {
   // this process every window size divided by the scale. For the whole
   // process, not one thread: the isolate may run on other threads (B33).
   // GATE_THREAD_DPI_ONLY=1 keeps the old thread-only call, to compare.
-  if (Platform.environment['GATE_THREAD_DPI_ONLY'] != '1') {
-    _setProcessDpiAwareness(_perMonitorAware);
+  if (Platform.isWindows) {
+    if (Platform.environment['GATE_THREAD_DPI_ONLY'] != '1') {
+      _setProcessDpiAwareness(_perMonitorAware);
+    }
+    _setDpiAwareness(_perMonitorAware);
   }
-  _setDpiAwareness(_perMonitorAware);
   String? valueOf(String name) {
     final index = args.indexOf(name);
     return index >= 0 && index + 1 < args.length ? args[index + 1] : null;
@@ -164,7 +172,10 @@ Future<void> main(List<String> args) async {
   final session = sessions.firstOrNull;
   final outFile = valueOf('--out') ?? p.join(dataDir, 'speed-gate.json');
   exe = p.absolute(
-    valueOf('--exe') ?? 'build/windows/x64/runner/Release/ownsemble.exe',
+    valueOf('--exe') ??
+        (Platform.isLinux
+            ? 'build/linux/x64/release/bundle/ownsemble'
+            : 'build/windows/x64/runner/Release/ownsemble.exe'),
   );
   appArgs = [
     '--data-dir',
@@ -176,6 +187,15 @@ Future<void> main(List<String> args) async {
     '--no-stream-cache',
   ];
   final starts = int.parse(valueOf('--starts') ?? '6');
+
+  // The single checks below are Win32 window and key messages.
+  if (!Platform.isWindows &&
+      (args.contains('--only-keys') ||
+          args.contains('--only-window') ||
+          args.contains('--only-restart'))) {
+    stderr.writeln('--only-keys, --only-window, --only-restart: Windows only');
+    exit(64);
+  }
 
   // Only the real keys check, N times in a row without retries, to catch a
   // rare failure: each failed run is printed whole, then the count.
@@ -254,25 +274,40 @@ Future<void> main(List<String> args) async {
   final savedVolume = await _checkSavedVolume(benchFile);
   print('  ${jsonEncode(savedVolume)}');
 
+  // Win32 window sizes and posted key messages: no Linux counterpart.
+  const windowsOnly = {'skipped': 'Windows only'};
   print('Window size and place across a real close...');
-  final windowPlacement = await _checkWindowPlacement(dataDir);
+  final windowPlacement = Platform.isWindows
+      ? await _checkWindowPlacement(dataDir)
+      : windowsOnly;
   print('  ${jsonEncode(windowPlacement)}');
 
   print('Real Windows key messages...');
-  final realKeys = await _checkRealKeysRetrying(benchFile);
+  final realKeys = Platform.isWindows
+      ? await _checkRealKeysRetrying(benchFile)
+      : windowsOnly;
   print('  ${jsonEncode(realKeys)}');
 
   print('Last song across a real window close...');
-  final savedSongs = {
-    'cached': await _checkSavedSong('playToCloseCached', benchFile),
-    'stream': session == null
-        ? {'skipped': 'no VK session'}
-        : await _checkSavedSong('playToCloseStream', benchFile),
-  };
+  final savedSongs = !Platform.isWindows && !onX11
+      ? {'skipped': 'needs an X11 screen to close the window'}
+      : {
+          'cached': await _checkSavedSong('playToCloseCached', benchFile),
+          'stream': session == null
+              ? {'skipped': 'no VK session'}
+              : await _checkSavedSong('playToCloseStream', benchFile),
+        };
   print('  ${jsonEncode(savedSongs)}');
 
   final report = {
     'measuredAt': DateTime.now().toIso8601String(),
+    'system': Platform.operatingSystem,
+    if (Platform.isLinux)
+      'screen': onX11
+          ? 'x11'
+          : (Platform.environment['WAYLAND_DISPLAY'] ?? '').isNotEmpty
+          ? 'wayland'
+          : 'none',
     'starts': startRuns,
     'idleMemory': memory,
     'bench': benchResult,
@@ -624,7 +659,11 @@ Future<Map<String, Object?>> _checkSavedSong(
   await Future<void>.delayed(const Duration(milliseconds: 100));
   final played = (jsonDecode(file.readAsStringSync()) as Map)
       .cast<String, Object?>();
-  _postMessage(_visibleWindow(first.pid), _wmClose, 0, 0);
+  if (Platform.isLinux) {
+    linuxCloseWindow(_visibleWindow(first.pid));
+  } else {
+    _postMessage(_visibleWindow(first.pid), _wmClose, 0, 0);
+  }
   final closeClock = Stopwatch()..start();
   final exit = await first.exitCode.timeout(
     const Duration(seconds: 15),
@@ -697,12 +736,17 @@ Future<Map<String, Object?>> _measureStart(String dataDir) async {
     metrics.path,
   ]);
   int? visibleMs;
-  while (clock.elapsed < const Duration(seconds: 10)) {
+  // On a Wayland screen the window cannot be seen from outside: the app's
+  // first-frame time stands for it there.
+  final canSee = Platform.isWindows || onX11;
+  while (canSee && clock.elapsed < const Duration(seconds: 10)) {
     if (_hasVisibleWindow(process.pid)) {
       visibleMs = clock.elapsedMilliseconds;
       break;
     }
-    sleep(const Duration(milliseconds: 1));
+    // Linux asks xdotool, a process of about 1.5 ms each time: every 10 ms,
+    // so the asking does not slow the start it times.
+    sleep(Duration(milliseconds: Platform.isLinux ? 10 : 1));
   }
   while (!metrics.existsSync() && clock.elapsed < const Duration(seconds: 10)) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -730,6 +774,18 @@ Future<Map<String, Object?>> _measureIdleMemory() async {
   final clock = Stopwatch()..start();
   for (final seconds in [10, 30]) {
     await Future<void>.delayed(Duration(seconds: seconds) - clock.elapsed);
+    if (Platform.isLinux) {
+      // VmRSS and RssAnon + VmSwap: the working set and private bytes'
+      // nearest counterparts (lib/platform/process_memory.dart).
+      final memory = linuxMemoryOf(
+        File('/proc/${process.pid}/status').readAsStringSync(),
+      );
+      samples['after${seconds}s'] = {
+        'workingSetMB': (memory?.workingSet ?? -1 << 20) ~/ (1024 * 1024),
+        'privateMB': (memory?.private ?? -1 << 20) ~/ (1024 * 1024),
+      };
+      continue;
+    }
     final reply = await Process.run('powershell', [
       '-NoProfile',
       '-Command',
