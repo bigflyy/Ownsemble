@@ -1,11 +1,12 @@
 import 'dart:io';
 
-/// Whether the app starts when the user signs in to Windows (plan 13 D4).
+/// Whether the app starts when the user signs in (plan 13 D4): the Run key
+/// on Windows (here), an autostart file on Linux (desktop_auto_start.dart).
 abstract interface class AutoStart {
-  /// Whether Windows starts this program at sign-in now.
+  /// Whether the system starts this program at sign-in now.
   bool get on;
 
-  /// Writes or removes the entry; false when Windows refused.
+  /// Writes or removes the entry; false when the system refused.
   bool setOn(bool on);
 }
 
