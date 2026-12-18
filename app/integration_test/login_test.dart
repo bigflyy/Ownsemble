@@ -18,6 +18,7 @@
 // cookies or links.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -25,6 +26,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:ownsemble/main.dart' as app;
+import 'package:ownsemble/platform/secret_service_cipher.dart';
 import 'package:ownsemble/ui/library_screen.dart';
 import 'package:ownsemble/ui/vk_accounts.dart';
 import 'package:ownsemble/vk/vk_client.dart';
@@ -139,14 +141,29 @@ void main() {
     expect(account.loggingIn, isFalse, reason: 'the window closed itself');
     seedFile.deleteSync();
 
-    // The session on disk is encrypted, and still a working session.
+    // The session on disk is encrypted, and still a working session:
+    // DPAPI on Windows; on Linux sealed by a key in the login keyring
+    // (plan 23 B2), opened here the way the next start opens it. The Linux
+    // file is written just after the login, so it is waited for.
     final saved = File(
-      p.join(data.path, 'sessions', '${account.sessions.single.account}.dpapi'),
+      p.join(
+        data.path,
+        'sessions',
+        '${account.sessions.single.account}.'
+            '${Platform.isWindows ? 'dpapi' : 'sealed'}',
+      ),
     );
-    expect(saved.existsSync(), isTrue);
+    await waitUntil(tester, saved.existsSync, what: 'the kept session file');
     final onDisk = String.fromCharCodes(saved.readAsBytesSync());
     expect(onDisk, isNot(contains('remixsid')));
-    final reloaded = ProtectedSessionFile(saved).load()!;
+    final reloaded = Platform.isWindows
+        ? ProtectedSessionFile(saved).load()!
+        : SessionCookie.listFromJson(
+            utf8.decode(
+              await SecretServiceCipher(dataDir: data.path)
+                  .open(saved.readAsBytesSync()),
+            ),
+          );
     final fromDisk = VkClient(reloaded);
     await fromDisk.ensureToken();
     expect(fromDisk.userId, greaterThan(0));

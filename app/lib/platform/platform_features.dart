@@ -10,13 +10,15 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 /// The platforms the app tells apart.
-enum AppPlatform { windows, android, other }
+enum AppPlatform { windows, android, linux, other }
 
 /// The platform this process runs on.
 AppPlatform get currentPlatform => Platform.isWindows
     ? AppPlatform.windows
     : Platform.isAndroid
     ? AppPlatform.android
+    : Platform.isLinux
+    ? AppPlatform.linux
     : AppPlatform.other;
 
 /// How VK sessions are kept between runs.
@@ -26,6 +28,10 @@ enum SessionKeeping {
 
   /// Sealed by a key in Android's Keystore (sealed_session_folder.dart).
   androidKeystore,
+
+  /// Sealed by a key kept in the desktop's Secret Service, the login keyring
+  /// on Ubuntu (lib/platform/secret_service_cipher.dart).
+  linuxSecretService,
 
   /// Not kept: a login lasts until the app closes.
   thisRunOnly,
@@ -74,6 +80,19 @@ class PlatformFeatures {
       openFolders: false,
       phoneLayout: true,
       mediaSession: true,
+    ),
+    // Plan 23: library, playback and the VK login so far.
+    AppPlatform.linux => const PlatformFeatures(
+      platform: AppPlatform.linux,
+      tray: false,
+      startWithSystem: false,
+      sessions: SessionKeeping.linuxSecretService,
+      lyricsTools: false,
+      karaoke: false,
+      readableFiles: false,
+      backup: false,
+      openFolders: true,
+      phoneLayout: false,
     ),
     AppPlatform.other => const PlatformFeatures(
       platform: AppPlatform.other,
@@ -190,6 +209,7 @@ Future<String> defaultDataDir({
         throw StateError('Android did not say where the app keeps files');
       }
       return p.join(files, 'v2');
+    case AppPlatform.linux:
     case AppPlatform.other:
       final xdg = env['XDG_DATA_HOME'];
       final base = xdg != null && xdg.isNotEmpty

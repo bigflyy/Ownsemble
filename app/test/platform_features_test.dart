@@ -35,6 +35,19 @@ void main() {
       expect(android.openFolders, isFalse);
     });
 
+    test('Linux keeps logins in the keyring, no Windows-only code', () {
+      // Plan 23 B2.
+      final linux = PlatformFeatures.of(AppPlatform.linux);
+      expect(linux.sessions, SessionKeeping.linuxSecretService);
+      expect(linux.tray, isFalse);
+      expect(linux.startWithSystem, isFalse);
+      expect(linux.lyricsTools, isFalse);
+      expect(linux.karaoke, isFalse);
+      expect(linux.backup, isFalse);
+      expect(linux.phoneLayout, isFalse);
+      expect(linux.mediaSession, isFalse);
+    });
+
     test('another platform reaches no Windows-only code', () {
       final other = PlatformFeatures.of(AppPlatform.other);
       expect(other.tray, isFalse);

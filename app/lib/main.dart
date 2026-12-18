@@ -47,6 +47,7 @@ import 'platform/end_process.dart';
 import 'platform/free_space.dart';
 import 'platform/media_session.dart';
 import 'platform/platform_features.dart';
+import 'platform/secret_service_cipher.dart';
 import 'platform/device_names.dart';
 import 'platform/work_rates.dart';
 import 'playback/player_service.dart';
@@ -338,6 +339,9 @@ Future<void> main(List<String> args) async {
     );
   }
 
+  // Linux: one cipher for the sessions and the sync identity, so the keyring
+  // is asked once. Nothing is read before its first use.
+  final linuxCipher = SecretServiceCipher(dataDir: options.dataDir);
   final account = VkAccounts(
     vault: options.vkSessions.isNotEmpty
         ? PlainSessionFiles([for (final path in options.vkSessions) File(path)])
@@ -350,6 +354,11 @@ Future<void> main(List<String> args) async {
             SessionKeeping.androidKeystore => await SealedSessionFolder.open(
               options.dataDir,
               const AndroidKeystoreCipher(),
+              log: logPerf,
+            ),
+            SessionKeeping.linuxSecretService => await SealedSessionFolder.open(
+              options.dataDir,
+              linuxCipher,
               log: logPerf,
             ),
             // A login lasts until the app closes.
@@ -1322,7 +1331,11 @@ Future<void> main(List<String> args) async {
         identityFile,
         const AndroidKeystoreCipher(),
       ),
-      // Linux until libsecret: sync lasts until the app closes.
+      SessionKeeping.linuxSecretService => SealedIdentityFile(
+        identityFile,
+        linuxCipher,
+      ),
+      // Elsewhere sync lasts until the app closes.
       SessionKeeping.thisRunOnly => MemoryIdentity(),
     },
     deviceName: await thisDeviceName(),
