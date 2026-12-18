@@ -36,7 +36,9 @@ const char* const kCookieAddresses[] = {
 const size_t kCookieAddressCount =
     sizeof(kCookieAddresses) / sizeof(kCookieAddresses[0]);
 
-// Agent checks: the window never takes focus and sits off screen.
+// Agent checks: the window never takes focus, and sits off screen where the
+// display allows a position (X11; the checks run in Xvfb with GDK_BACKEND=x11).
+// Wayland ignores the position: a check must not run in the owner's session.
 bool IsBackgroundRun() {
   const char* value = getenv("OWNSEMBLE_BACKGROUND_WINDOW");
   return value != nullptr && value[0] != '\0';
@@ -77,13 +79,30 @@ void CloseWindow(VkLoginWindow* self) {
   if (self->window != nullptr) gtk_widget_destroy(self->window);
 }
 
+struct CloseLater {
+  VkLoginWindow* self;
+  int generation;
+};
+
+gboolean CloseIfSame(gpointer data) {
+  auto* later = static_cast<CloseLater*>(data);
+  if (later->self->generation == later->generation) CloseWindow(later->self);
+  g_free(later);
+  return G_SOURCE_REMOVE;
+}
+
 // The page's web process crashed or was killed: close the window instead of
-// leaving a blank one.
+// leaving a blank one. Later, not inside WebKit's own signal, which must not
+// see its view destroyed under it.
 void OnWebProcessTerminated(WebKitWebView* view,
                             WebKitWebProcessTerminationReason reason,
                             gpointer data) {
   auto* self = static_cast<VkLoginWindow*>(data);
-  if (self->view == view) CloseWindow(self);
+  if (self->view != view) return;
+  auto* later = g_new0(CloseLater, 1);
+  later->self = self;
+  later->generation = self->generation;
+  g_idle_add(CloseIfSame, later);
 }
 
 // Links that want a new window open in this page, as on Android.
@@ -154,6 +173,11 @@ void Open(VkLoginWindow* self, FlMethodCall* call) {
   }
 
   self->context = webkit_web_context_new_ephemeral();
+  // VK's cookies set from its other site (vk.com from a vk.ru page) are
+  // kept, as on Android (setAcceptThirdPartyCookies) and in WebView2.
+  webkit_cookie_manager_set_accept_policy(
+      webkit_web_context_get_cookie_manager(self->context),
+      WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
   self->view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_context(self->context));
   WebKitSettings* settings = webkit_web_view_get_settings(self->view);
   // The browser the app's own VK requests claim to be (vkUserAgent in
