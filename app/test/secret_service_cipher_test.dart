@@ -58,7 +58,7 @@ void main() {
     expect(keyring.stores, 1);
     // Read, then read once more right before making it; then known.
     expect(keyring.reads, 2);
-    expect(base64.decode(keyring.keys['/d']!), hasLength(32));
+    expect(base64.decode(keyring.keys[p.canonicalize('/d')]!), hasLength(32));
   });
 
   test('two seals of the same text differ (a fresh nonce each)', () async {
@@ -213,6 +213,6 @@ void main() {
       store: keyring,
     );
     expect(utf8.decode(await other.open(sealed)), 'same folder');
-    expect(keyring.keys.keys, ['/home/u/data']);
+    expect(keyring.keys.keys, [p.canonicalize('/home/u/data')]);
   });
 }
