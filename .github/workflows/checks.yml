@@ -108,3 +108,6 @@ jobs:
       - run: flutter pub get
       # Proves the app builds for the move to Linux; nothing is published.
       - run: flutter build linux --release
+      # Plan 23 C6: the bundle packs into a .deb that names its system
+      # libraries. Built on this runner's Ubuntu, so it is not published.
+      - run: bash linux/packaging/build_deb.sh && dpkg-deb --info build/linux/x64/release/ownsemble_*_amd64.deb
