@@ -64,6 +64,10 @@ static void my_application_activate(GApplication* application) {
   // for transparent.
   gdk_rgba_parse(&background_color, "#000000");
   fl_view_set_background_color(view, &background_color);
+  // The smallest content size, as on Windows (kMinimumClientWidth and
+  // kMinimumClientHeight in windows/runner/win32_window.cpp): the song list
+  // keeps three rows and the player bar fits.
+  gtk_widget_set_size_request(GTK_WIDGET(view), 480, 440);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
