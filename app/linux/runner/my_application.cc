@@ -1,6 +1,8 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+
+#include <string>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -12,6 +14,8 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  // The app's one window; a second start (activate again) shows it.
+  GtkWindow* window;
   VkLoginWindow* login_window;
   SecretKeyChannel* secret_key;
 };
@@ -26,8 +30,13 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  if (self->window != nullptr) {
+    gtk_window_present(self->window);
+    return;
+  }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  self->window = window;
 
   // Use a header bar when running in GNOME as this is the common style used
   // by applications and is the setup most users will be using (e.g. Ubuntu
@@ -152,14 +161,51 @@ static void my_application_class_init(MyApplicationClass* klass) {
 
 static void my_application_init(MyApplication* self) {}
 
-MyApplication* my_application_new() {
+namespace {
+
+// The data folder this start uses, as lib/main.dart and
+// lib/platform/platform_features.dart pick it: --data-dir, else the XDG data
+// folder. Empty for an agent check without its own folder (an integration
+// test gets it as a build define, not an argument), which is never stopped,
+// as on Windows.
+std::string DataFolder(int argc, char** argv) {
+  for (int i = 1; i + 1 < argc; i++) {
+    if (g_strcmp0(argv[i], "--data-dir") == 0) {
+      g_autofree gchar* full = g_canonicalize_filename(argv[i + 1], nullptr);
+      return full;
+    }
+  }
+  const char* background = g_getenv("OWNSEMBLE_BACKGROUND_WINDOW");
+  if (background != nullptr && background[0] != '\0') return std::string();
+  g_autofree gchar* folder =
+      g_build_filename(g_get_user_data_dir(), "Ownsemble", "v2", nullptr);
+  return folder;
+}
+
+}  // namespace
+
+MyApplication* my_application_new(int argc, char** argv) {
   // Set the program name to the application ID, which helps various systems
   // like GTK and desktop environments map this running application to its
   // corresponding .desktop file. This ensures better integration by allowing
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
 
-  return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+  // One copy per data folder: two would play over each other and write the
+  // same library. The owner's own folder uses the plain application ID (the
+  // launcher's); any other folder gets the ID with the folder's hash, so a
+  // check's copy never stops, or is stopped by, the owner's app.
+  const std::string folder = DataFolder(argc, argv);
+  g_autofree gchar* default_folder =
+      g_build_filename(g_get_user_data_dir(), "Ownsemble", "v2", nullptr);
+  std::string id = APPLICATION_ID;
+  if (!folder.empty() && folder != default_folder) {
+    g_autofree gchar* suffix =
+        g_strdup_printf(".f%08x", g_str_hash(folder.c_str()));
+    id += suffix;
+  }
+  return MY_APPLICATION(g_object_new(
+      my_application_get_type(), "application-id", id.c_str(), "flags",
+      folder.empty() ? G_APPLICATION_NON_UNIQUE : G_APPLICATION_DEFAULT_FLAGS,
+      nullptr));
 }
