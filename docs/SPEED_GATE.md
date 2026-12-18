@@ -112,33 +112,36 @@ pauses.
 
 ## Linux (Ubuntu 26.04, 2026-12-18)
 
-Same PC (Ryzen 7 7840HS, RTX 4070 laptop GPU), release bundle, 10,126 songs
-(126 synced, 10,000 generated with covers), the gate alone on the machine.
-Two screens of the gate's own, never the desktop: Xvfb (X11, software GL) and
-a headless Weston (Wayland, NVIDIA GL, as GNOME Wayland draws).
-`.local/v2-tools/gate-linux.sh x11|wayland OUT.json`.
+Same PC (Ryzen 7 7840HS with Radeon 780M, RTX 4070 laptop GPU), release
+bundle, 10,126 songs (126 synced, 10,000 generated with covers), the gate alone
+on the machine. Screens of the gate's own, never the desktop: a headless
+Weston on the AMD GPU (Mesa; GNOME Wayland on this laptop draws the app there,
+its render node is the AMD one), the same on the NVIDIA GPU, and Xvfb (X11,
+software GL). `.local/v2-tools/gate-linux.sh wayland|wayland-nvidia|x11 OUT.json`.
 
-| Target | Weston (NVIDIA GL) | Xvfb (software GL) | Result |
-|---|---|---|---|
-| Cold start < 1 s | first frame 587 - 726 ms, 6 launches | window visible 648 - 765 ms | pass |
-| Idle RAM about 150 MB | 391 MB resident, 121 MB private | 485 MB resident, 266 MB private | see below |
-| Search keystroke to results < 50 ms | p95 29.7 ms | p95 30.5 ms | pass |
-| Scrolling 60 fps | 52.7 - 55.7 fps, 1 frame over the 16.7 ms budget a speed, raster p95 1.9 - 3.5 ms | 59.0 fps, 2 frames over | app side pass; 60 fps on a real display not shown |
-| Cached song to sound < 300 ms | 51 - 126 ms | 51 - 179 ms | pass |
-| Streamed song overhead <= 300 ms | 71 - 292 ms, 10 of 10 | 73 - 367 ms, 9 of 10 | pass on Weston; 1 over on Xvfb |
+| Target | Weston, AMD (as the desktop) | Weston, NVIDIA | Xvfb, software | Result |
+|---|---|---|---|---|
+| Cold start < 1 s | first frame 548 - 654 ms, 6 launches | 587 - 726 ms | window visible 648 - 765 ms | pass |
+| Idle RAM about 150 MB (private on Linux) | 297 MB resident, 117 MB private | 391 / 121 MB | 485 / 266 MB | pass |
+| Search keystroke to results < 50 ms | p95 27.9 ms | p95 29.7 ms | p95 30.5 ms | pass |
+| Scrolling 60 fps | 60.0 fps at every speed, 0 frames over budget, raster p95 1.2 - 1.5 ms | 52.7 - 55.7 fps, 1 over | 59.0 fps, 2 over | pass |
+| Cached song to sound < 300 ms | 51 - 121 ms | 51 - 126 ms | 51 - 179 ms | pass |
+| Streamed song overhead <= 300 ms | 69 - 262 ms, 10 of 10 | 71 - 292 ms, 10 of 10 | 73 - 367 ms, 9 of 10 | pass |
 
-- Idle RAM: Linux counts resident memory with every mapped library page
-  (VmRSS); private is RssAnon + VmSwap. On Weston 234 MB of the 391 MB are
-  library files, about 100 MB of them graphics drivers: libLLVM 45 MB (Mesa is
-  loaded beside the NVIDIA driver), libnvidia-gpucomp 28 MB, the NVIDIA device
-  mapping 28 MB. The app's own memory (Dart heap 42 MB, C heap 28 MB, other
-  anonymous 32 MB) is 121 - 129 MB.
-- Scrolling on Weston: the app builds and draws every frame in time (one frame
-  over budget a speed); the headless compositor's frame clock gives fewer frame
-  callbacks than 60 a second. Xvfb has no such clock and reaches 59 fps on the
-  CPU.
+- Idle RAM: on Linux the target counts the app's own (private) memory,
+  with resident memory logged beside it (owner's decision, 2026-12-18). Linux
+  counts resident memory with every mapped library page
+  (VmRSS); private is RssAnon + VmSwap. The app's own memory (Dart heap about
+  42 MB, C heap 28 - 37 MB, other anonymous about 30 MB) is 117 - 129 MB on
+  every screen. The rest is library files: on AMD 48 MB of it is libLLVM,
+  which the AMD driver (Mesa radeonsi) uses to compile shaders, so it cannot be
+  left out; on NVIDIA glvnd loads Mesa beside the NVIDIA driver too. These are
+  clean, shared file pages, dropped first when RAM runs short (the owner's
+  long-running copy showed libLLVM at about 0 MB resident).
+- Scrolling on the NVIDIA Weston: the app made every frame in time; that
+  headless compositor's frame clock gave fewer than 60 frame callbacks a second.
 - The Xvfb stream miss: the 10th song, 850 ms to sound with a 344 ms first
-  chunk; not seen on Weston, where every play was under 300 ms.
+  chunk; not seen on either Weston run.
 - Not measured on Linux: the Win32 window size and real key checks. The last
   song across a real close passed on Xvfb (WM_DELETE_WINDOW, as a window
   manager sends it), cached and streamed.
