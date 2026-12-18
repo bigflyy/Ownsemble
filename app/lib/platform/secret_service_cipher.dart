@@ -12,6 +12,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:sodium/sodium.dart';
 
 import '../vk/sealed_session_folder.dart';
@@ -63,11 +64,14 @@ class RunnerSecretKeyStore implements SecretKeyStore {
 
 /// A [SessionCipher] whose key is in the Secret Service.
 class SecretServiceCipher implements SessionCipher {
+  /// [dataDir] is made absolute and plain first: the key is found by the
+  /// folder's name, so `./x`, `x/` and `/home/u/x` must name one key.
   SecretServiceCipher({
-    required this.dataDir,
+    required String dataDir,
     this.store = const RunnerSecretKeyStore(),
     Future<Sodium> Function()? sodium,
-  }) : _loadSodium = sodium ?? (() async => SodiumInit.init());
+  }) : dataDir = p.canonicalize(dataDir),
+       _loadSodium = sodium ?? (() async => SodiumInit.init());
 
   final String dataDir;
   final SecretKeyStore store;
@@ -79,45 +83,82 @@ class SecretServiceCipher implements SessionCipher {
     utf8.encode('ownsemble-linux-seal-1'),
   );
 
-  Future<(Sodium, SecureKey)>? _ready;
+  /// The key once found or made; asked again while there is none.
+  (Sodium, SecureKey)? _key;
 
-  Future<(Sodium, SecureKey)> _keyNow() => _ready ??= _makeReady().then(
-    (ready) => ready,
-    onError: (Object error, StackTrace stack) {
-      // A passing keyring fault: the next seal or open asks again.
-      _ready = null;
-      Error.throwWithStackTrace(error, stack);
-    },
-  );
+  /// The read or the making under way, so two callers wait for one.
+  Future<(Sodium, SecureKey)?>? _pending;
 
-  Future<(Sodium, SecureKey)> _makeReady() async {
+  /// The kept key, or null when the keyring has none for this folder.
+  /// Throws [SessionCipherException] (never "not ours") when the keyring
+  /// could not be asked or keeps the key locked.
+  Future<(Sodium, SecureKey)?> _existing() => _once(() async {
     final sodium = await _loadSodium();
-    final aead = sodium.crypto.aeadXChaCha20Poly1305IETF;
-    var text = await store.read(dataDir);
-    if (text == null) {
+    final text = await store.read(dataDir);
+    return text == null ? null : (sodium, _parse(sodium, text));
+  });
+
+  /// The kept key, made and kept first when there is none. Only sealing
+  /// makes a key: a key missing when a file is opened may only be locked
+  /// away, and a new one would leave every kept file unopenable.
+  Future<(Sodium, SecureKey)> _existingOrNew() async {
+    final found = await _existing();
+    if (found != null) return found;
+    return (await _once(() async {
+      final sodium = await _loadSodium();
+      // Asked once more right before making one: another start of the
+      // app may have made it meanwhile.
+      final again = await store.read(dataDir);
+      if (again != null) return (sodium, _parse(sodium, again));
+      final aead = sodium.crypto.aeadXChaCha20Poly1305IETF;
       final fresh = Uint8List(aead.keyBytes);
       final random = Random.secure();
       for (var i = 0; i < fresh.length; i++) {
         fresh[i] = random.nextInt(256);
       }
-      text = base64.encode(fresh);
-      await store.store(dataDir, text);
+      await store.store(dataDir, base64.encode(fresh));
+      return (sodium, SecureKey.fromList(sodium, fresh));
+    }))!;
+  }
+
+  /// Runs [find] unless the key is known, one at a time; a found key is
+  /// kept, a failure or "none" is asked again next time.
+  Future<(Sodium, SecureKey)?> _once(
+    Future<(Sodium, SecureKey)?> Function() find,
+  ) async {
+    if (_key != null) return _key;
+    final waiting = _pending;
+    if (waiting != null) {
+      await waiting.then((_) {}, onError: (Object _) {});
+      if (_key != null) return _key;
     }
+    final running = find();
+    _pending = running;
+    try {
+      final found = await running;
+      if (found != null) _key = found;
+      return found;
+    } finally {
+      if (identical(_pending, running)) _pending = null;
+    }
+  }
+
+  SecureKey _parse(Sodium sodium, String text) {
     final Uint8List bytes;
     try {
       bytes = base64.decode(text);
     } on FormatException {
       throw const SessionCipherException('the kept key is not a key');
     }
-    if (bytes.length != aead.keyBytes) {
+    if (bytes.length != sodium.crypto.aeadXChaCha20Poly1305IETF.keyBytes) {
       throw const SessionCipherException('the kept key has the wrong length');
     }
-    return (sodium, SecureKey.fromList(sodium, bytes));
+    return SecureKey.fromList(sodium, bytes);
   }
 
   @override
   Future<Uint8List> seal(Uint8List plain) async {
-    final (sodium, key) = await _keyNow();
+    final (sodium, key) = await _existingOrNew();
     final aead = sodium.crypto.aeadXChaCha20Poly1305IETF;
     final nonce = sodium.randombytes.buf(aead.nonceBytes);
     final box = aead.encrypt(
@@ -131,7 +172,13 @@ class SecretServiceCipher implements SessionCipher {
 
   @override
   Future<Uint8List> open(Uint8List sealed) async {
-    final (sodium, key) = await _keyNow();
+    final kept = await _existing();
+    if (kept == null) {
+      // No key: the files stay (not "not ours"). A new key is made only by
+      // the next seal, whose file then replaces this account's old one.
+      throw const SessionCipherException('no key kept for this folder');
+    }
+    final (sodium, key) = kept;
     final aead = sodium.crypto.aeadXChaCha20Poly1305IETF;
     if (sealed.length < aead.nonceBytes + aead.aBytes) {
       throw const SessionCipherException('too short', notOurs: true);

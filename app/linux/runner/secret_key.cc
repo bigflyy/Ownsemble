@@ -37,19 +37,45 @@ void RespondNoService(FlMethodCall* call, GError* error) {
   fl_method_call_respond_error(call, "no_service", nullptr, nullptr, nullptr);
 }
 
+// A lookup that found no key: is there one the keyring keeps locked?
+void ExistsDone(GObject* source, GAsyncResult* result, gpointer data) {
+  FlMethodCall* call = FL_METHOD_CALL(data);
+  g_autoptr(GError) error = nullptr;
+  GList* items = secret_password_search_finish(result, &error);
+  if (error != nullptr) {
+    RespondNoService(call, error);
+  } else if (items != nullptr) {
+    // Locked, and not unlocked (the prompt was dismissed, or an autologin
+    // session never unlocked it). Never "none": Dart would make a new key,
+    // replace this one, and every kept login would be lost.
+    fl_method_call_respond_error(call, "locked", nullptr, nullptr, nullptr);
+  } else {
+    g_autoptr(FlValue) none = fl_value_new_null();
+    fl_method_call_respond_success(call, none, nullptr);
+  }
+  g_list_free_full(items, g_object_unref);
+  g_object_unref(call);
+}
+
 void LookupDone(GObject* source, GAsyncResult* result, gpointer data) {
   FlMethodCall* call = FL_METHOD_CALL(data);
   g_autoptr(GError) error = nullptr;
   gchar* key = secret_password_lookup_finish(result, &error);
   if (error != nullptr) {
     RespondNoService(call, error);
-  } else {
-    g_autoptr(FlValue) answer =
-        key != nullptr ? fl_value_new_string(key) : fl_value_new_null();
+    g_object_unref(call);
+  } else if (key != nullptr) {
+    g_autoptr(FlValue) answer = fl_value_new_string(key);
     fl_method_call_respond_success(call, answer, nullptr);
+    secret_password_free(key);
+    g_object_unref(call);
+  } else {
+    // The call's reference moves on to the search.
+    const gchar* data_dir =
+        StringArgument(fl_method_call_get_args(call), "dataDir");
+    secret_password_search(KeySchema(), SECRET_SEARCH_ALL, nullptr,
+                           ExistsDone, call, "data-dir", data_dir, nullptr);
   }
-  if (key != nullptr) secret_password_free(key);
-  g_object_unref(call);
 }
 
 void StoreDone(GObject* source, GAsyncResult* result, gpointer data) {

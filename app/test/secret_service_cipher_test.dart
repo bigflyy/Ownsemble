@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/platform/secret_service_cipher.dart';
 import 'package:ownsemble/vk/sealed_session_folder.dart';
 import 'package:ownsemble/vk/vk_client.dart';
+import 'package:path/path.dart' as p;
 
 /// The keyring as a map; [failReads] and [failStores] make it answer with an
 /// error, as a locked or missing Secret Service would.
@@ -55,7 +56,8 @@ void main() {
     expect(utf8.decode(await cipher.open(sealed)), text);
     await cipher.seal(bytesOf('again'));
     expect(keyring.stores, 1);
-    expect(keyring.reads, 1);
+    // Read, then read once more right before making it; then known.
+    expect(keyring.reads, 2);
     expect(base64.decode(keyring.keys['/d']!), hasLength(32));
   });
 
@@ -80,6 +82,7 @@ void main() {
       store: keyring,
     ).seal(bytesOf('a'));
     final other = SecretServiceCipher(dataDir: '/b', store: keyring);
+    await other.seal(bytesOf('b has its own key'));
     await expectLater(
       other.open(sealed),
       throwsA(
@@ -159,5 +162,57 @@ void main() {
     final loaded = again.load();
     expect(loaded, hasLength(1));
     expect(loaded.single.cookies.single.value, 'значение');
+  });
+
+  test('no key when opening: files are kept and no key is made', () async {
+    // A locked keyring can look like "none"; a new key would make every
+    // kept login unopenable (review of 78bd223).
+    final dir = await Directory.systemTemp.createTemp('secret-cipher');
+    addTearDown(() => dir.delete(recursive: true));
+    final first = await SealedSessionFolder.open(
+      dir.path,
+      SecretServiceCipher(dataDir: dir.path, store: keyring),
+    );
+    first.save('42', [SessionCookie('remixsid', 'v', '.vk.ru')]);
+    await first.settled;
+    final keptKey = keyring.keys.values.single;
+    keyring.keys.clear();
+    final again = await SealedSessionFolder.open(
+      dir.path,
+      SecretServiceCipher(dataDir: dir.path, store: keyring),
+    );
+    expect(again.load(), isEmpty);
+    expect(File('${dir.path}/sessions/42.sealed').existsSync(), isTrue);
+    expect(keyring.keys, isEmpty, reason: 'opening never makes a key');
+    // The key is back (the keyring unlocked): the login is too.
+    keyring.keys[p.canonicalize(dir.path)] = keptKey;
+    final later = await SealedSessionFolder.open(
+      dir.path,
+      SecretServiceCipher(dataDir: dir.path, store: keyring),
+    );
+    expect(later.load().single.cookies.single.value, 'v');
+  });
+
+  test('a locked keyring while sealing makes no key', () async {
+    final cipher = SecretServiceCipher(dataDir: '/d', store: keyring);
+    keyring.failReads = 1;
+    await expectLater(
+      cipher.seal(bytesOf('x')),
+      throwsA(isA<SessionCipherException>()),
+    );
+    expect(keyring.stores, 0);
+  });
+
+  test('one folder written two ways has one key', () async {
+    final sealed = await SecretServiceCipher(
+      dataDir: '/home/u/data/',
+      store: keyring,
+    ).seal(bytesOf('same folder'));
+    final other = SecretServiceCipher(
+      dataDir: '/home/u/x/../data/.',
+      store: keyring,
+    );
+    expect(utf8.decode(await other.open(sealed)), 'same folder');
+    expect(keyring.keys.keys, ['/home/u/data']);
   });
 }
