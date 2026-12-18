@@ -107,8 +107,10 @@ void main() {
         .cast<String>()
         .toSet();
 
-    Future<void> openSettings() async {
-      await openPhoneSettings(tester, check.tapKey);
+    // Settings shows groups since the phone redesign (plan 17): open its
+    // Your devices group.
+    Future<void> openDevices() async {
+      await openPhoneDevices(tester, check.tapKey);
     }
 
     Future<void> openSongs() async {
@@ -133,7 +135,7 @@ void main() {
       return const ColoredBox(color: Colors.black);
     };
     addTearDown(() => scanCameraHook = null);
-    await openSettings();
+    await openDevices();
     await check.shot(tester, '2a-settings-off');
     var clock = Stopwatch()..start();
     await check.tapKey(tester, 'devices-scan-open');
@@ -224,7 +226,7 @@ void main() {
 
     // 4. Offline: a favorite made now reaches the PC once back.
     await check.act('phone-offline');
-    await openSettings();
+    await openDevices();
     await check.tapKey(tester, 'devices-check-now');
     await check.waitUntil(
       tester,
@@ -238,10 +240,8 @@ void main() {
         ? both.firstWhere((t) => !collections.isFavorite(t.id))
         : current;
     if (identical(favorite, current)) {
-      // Settings is a view of the Library tab: Back leaves it.
-      if (find.byKey(const ValueKey('settings-page')).evaluate().isNotEmpty) {
-        await check.tapKey(tester, 'phone-back');
-      }
+      // Settings and its groups hide the mini player: back to the tabs.
+      await openPhoneSongs(tester, check.tapKey);
       await check.tapKey(tester, 'mini-player');
       await check.tapKey(tester, 'full-heart');
       await check.shot(tester, '4b-heart');
@@ -297,7 +297,7 @@ void main() {
 
     // 6. Removed by the PC, then back with the recovery code.
     await check.waitFor(tester, 'phone-removed');
-    await openSettings();
+    await openDevices();
     clock = Stopwatch()..start();
     await check.waitUntil(
       tester,
@@ -397,7 +397,7 @@ void main() {
     );
 
     // 7. Stop syncing here; the PC stops after.
-    await openSettings();
+    await openDevices();
     await check.tapKey(tester, 'devices-stop');
     await check.tapKey(tester, 'devices-stop-confirm');
     await check.waitUntil(tester, () => !devices.on, what: 'sync off');

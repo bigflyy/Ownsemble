@@ -14,7 +14,15 @@ bool _shows(String key) => find.byKey(ValueKey(key)).evaluate().isNotEmpty;
 /// tab until the top tabs show.
 Future<void> _backToTopTabs(WidgetTester tester, TapKey tapKey) async {
   for (var i = 0; i < 6 && !_shows('phone-tabs'); i++) {
-    await tapKey(tester, 'phone-back');
+    if (_shows('phone-back')) {
+      await tapKey(tester, 'phone-back');
+    } else {
+      // A page pushed over the library has no phone-back (the scan page
+      // under "Your library is here" after a join): Android's Back leaves it.
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
   }
 }
 
