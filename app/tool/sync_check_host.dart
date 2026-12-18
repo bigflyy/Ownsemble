@@ -121,9 +121,13 @@ void say(String line) {
 
 Future<void> main(List<String> args) async {
   final deployed = _arg(args, '--server');
+  final env = Platform.environment;
   final adb =
       _arg(args, '--adb') ??
-      r'C:\Users\User\AppData\Local\Android\Sdk\platform-tools\adb.exe';
+      (Platform.isWindows
+          ? r'C:\Users\User\AppData\Local\Android\Sdk\platform-tools\adb.exe'
+          : '${env['ANDROID_HOME'] ?? '${env['HOME']}/Android/Sdk'}'
+                '/platform-tools/adb');
   final serial = _arg(args, '--serial') ?? 'emulator-5660';
   final minutes = int.parse(_arg(args, '--minutes') ?? '60');
   final short = _arg(args, '--short-limits')?.split(',').map(int.parse);
