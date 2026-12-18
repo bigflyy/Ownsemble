@@ -109,11 +109,16 @@ void main() {
         .cast<String>()
         .toSet();
 
-    Future<void> openSettings() async {
-      if (find.byKey(const ValueKey('settings-page')).evaluate().isNotEmpty) {
+    // Settings shows groups since the phone redesign (plan 17): open its
+    // Your devices group, unless it shows already.
+    Future<void> openDevices() async {
+      if (find
+          .byKey(const ValueKey('settings-group-page-devices'))
+          .evaluate()
+          .isNotEmpty) {
         return;
       }
-      await openPhoneSettings(tester, check.tapKey);
+      await openPhoneDevices(tester, check.tapKey);
     }
 
     // 1. Join the PC's group by its QR (the camera stands in).
@@ -123,7 +128,7 @@ void main() {
       return const ColoredBox(color: Colors.black);
     };
     addTearDown(() => scanCameraHook = null);
-    await openSettings();
+    await openDevices();
     await check.tapKey(tester, 'devices-scan-open');
     await check.waitUntil(
       tester,
@@ -142,7 +147,7 @@ void main() {
     // 2. The PC leaves; this phone keeps the group.
     final firstPc = await check.waitFor(tester, 'pc-device');
     await check.waitFor(tester, 'pc-left');
-    await openSettings();
+    await openDevices();
     var clock = Stopwatch()..start();
     await check.waitUntil(
       tester,
@@ -283,7 +288,7 @@ void main() {
       what: "the PC's favorite",
     );
     check.say("the PC's favorite arrived after ${clock.elapsed.inSeconds} s");
-    await openSettings();
+    await openDevices();
     await check.tapKey(tester, 'devices-stop');
     await check.tapKey(tester, 'devices-stop-confirm');
     await check.waitUntil(tester, () => !devices.on, what: 'sync off');

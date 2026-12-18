@@ -126,8 +126,10 @@ void main() {
       return track != null && songKeyOfTrack(track) == key;
     });
 
-    Future<void> openSettings() async {
-      await openPhoneSettings(tester, check.tapKey);
+    // Settings shows groups since the phone redesign (plan 17): open its
+    // Your devices group.
+    Future<void> openDevices() async {
+      await openPhoneDevices(tester, check.tapKey);
     }
 
     /// Waits until this phone's state equals [there] (rounds may still be
@@ -175,7 +177,7 @@ void main() {
         return const ColoredBox(color: Colors.black);
       };
       addTearDown(() => scanCameraHook = null);
-      await openSettings();
+      await openDevices();
       final clock = Stopwatch()..start();
       await check.tapKey(tester, 'devices-scan-open');
       await check.waitUntil(
@@ -236,7 +238,7 @@ void main() {
       );
       expect(held, ahead);
       expect(newerShown, isFalse);
-      await openSettings();
+      await openDevices();
       await check.shot(tester, '2-held');
       await check.put('phone-a-done', 'yes');
     }
@@ -261,7 +263,7 @@ void main() {
       expect(first.held, ahead, reason: 'still held after a restart');
       expect(hasFavorite(pair['newer']!), isFalse);
       expect(hasFavorite(pair['current']!), isTrue);
-      await openSettings();
+      await openDevices();
       await check.shot(tester, '1-restarted-offline');
 
       // A favorite made here while offline.
@@ -318,7 +320,7 @@ void main() {
         'back after ${clock.elapsed.inSeconds} s: rounds '
         '${[for (final r in back) '${r.state.name}${r.appliedSnapshot ? '+snapshot' : ''} sent ${r.sent} got ${r.received} held ${r.held}'].join('; ')}',
       );
-      await openSettings();
+      await openDevices();
       await check.shot(tester, '2-back');
       final stateC = (jsonDecode(
         await check.waitFor(
@@ -352,7 +354,7 @@ void main() {
         'phone-b-done',
         timeout: const Duration(minutes: 20),
       );
-      await openSettings();
+      await openDevices();
       await check.tapKey(tester, 'devices-recovery-open');
       await tester.tap(find.byKey(const ValueKey('devices-recovery-field')));
       await tester.pump();
@@ -395,7 +397,7 @@ void main() {
         'listed ${devices.devices().any((r) => r.device == oldPhone)}; rounds '
         '${[for (final r in rounds) '${r.state.name}${r.appliedSnapshot ? '+snapshot' : ''} got ${r.received} held ${r.held}'].join('; ')}',
       );
-      await openSettings();
+      await openDevices();
       await check.shot(tester, '3-recovered');
       expect(difference, isEmpty);
       expect(devices.devices().any((r) => r.device == pcDevice), isTrue);
