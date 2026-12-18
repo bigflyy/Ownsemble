@@ -35,7 +35,8 @@ abstract interface class LoginWindow {
 
 /// The native window with VK's own login page: WebView2 in private mode on
 /// Windows (windows/runner/vk_login_window.h), a WebView that keeps nothing
-/// on Android (android/.../VkLoginWindow.kt).
+/// on Android (android/.../VkLoginWindow.kt), WebKitGTK with an ephemeral
+/// context on Linux (linux/runner/vk_login_window.h).
 class NativeLoginWindow implements LoginWindow {
   NativeLoginWindow({required this.userDataDir, this.seedFile}) {
     _channel.setMethodCallHandler((call) async {
@@ -68,7 +69,7 @@ class NativeLoginWindow implements LoginWindow {
       await _channel.invokeMethod<bool>('open', {
         'url': vkLoginUrl,
         'userDataDir': userDataDir,
-        // Android only; WebView2 on Windows is this browser already.
+        // Android and Linux; WebView2 on Windows is this browser already.
         'userAgent': vkUserAgent,
         if (seedCookies != null)
           'cookies': [
