@@ -176,6 +176,7 @@ void main() {
     void Function(String folder)? openFolder,
     TextEditingController? search,
     AutoStart? autoStart,
+    AppPlatform platform = AppPlatform.windows,
   }) async {
     // Tall enough for every section without scrolling.
     tester.view.physicalSize = const Size(1000, 3000);
@@ -198,7 +199,7 @@ void main() {
             autoStart: autoStart,
             // The page as Windows shows it, wherever the tests run (CI runs
             // them on Linux too, where the Hear rows are not offered).
-            features: PlatformFeatures.of(AppPlatform.windows),
+            features: PlatformFeatures.of(platform),
           ),
         ),
       ),
@@ -703,6 +704,30 @@ void main() {
       await tester.pump();
       expect(find.text('Start with Windows'), findsOneWidget);
       expect(find.text('Theme'), findsNothing);
+    });
+
+    testWidgets('on Linux the same rows say Desktop, the top bar and Start '
+        'at login', (tester) async {
+      final start = _FakeAutoStart(works: false);
+      await pumpPage(tester, autoStart: start, platform: AppPlatform.linux);
+      expect(find.text('DESKTOP'), findsOneWidget);
+      expect(find.text('WINDOWS'), findsNothing);
+      expect(find.text('Start at login'), findsOneWidget);
+      expect(find.text('Start with Windows'), findsNothing);
+      expect(
+        find.textContaining('the icon in the top bar plays'),
+        findsOneWidget,
+      );
+      await tap(tester, 'close-tray');
+      expect(settings.closeToTray, isTrue);
+      await tap(tester, 'startup');
+      expect(start.asked, [true]);
+      expect(
+        find.text(
+          'Ownsemble could not change its file in ~/.config/autostart.',
+        ),
+        findsOneWidget,
+      );
     });
   });
 }

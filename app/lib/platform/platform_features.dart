@@ -81,11 +81,12 @@ class PlatformFeatures {
       phoneLayout: true,
       mediaSession: true,
     ),
-    // Plan 23: library, playback and the VK login so far.
+    // Plan 23: library, playback, the VK login, the tray and the start at
+    // login so far.
     AppPlatform.linux => const PlatformFeatures(
       platform: AppPlatform.linux,
-      tray: false,
-      startWithSystem: false,
+      tray: true,
+      startWithSystem: true,
       sessions: SessionKeeping.linuxSecretService,
       lyricsTools: false,
       karaoke: false,
@@ -114,10 +115,11 @@ class PlatformFeatures {
   final AppPlatform platform;
 
   /// The tray icon, and the close button hiding the window into it
-  /// (lib/platform/app_tray.dart, the Windows runner's tray channel).
+  /// (lib/platform/app_tray.dart, the runners' tray channel).
   final bool tray;
 
-  /// Start with Windows (the Run key, lib/platform/auto_start.dart).
+  /// Start at sign-in: the Run key on Windows (lib/platform/auto_start.dart),
+  /// an autostart file on Linux (lib/platform/desktop_auto_start.dart).
   final bool startWithSystem;
 
   /// How VK sessions from the login window are kept between runs.

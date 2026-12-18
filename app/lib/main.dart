@@ -43,6 +43,7 @@ import 'playback/mp3_length.dart' show measureFile;
 import 'playback/playback_controller.dart';
 import 'platform/app_tray.dart';
 import 'platform/auto_start.dart';
+import 'platform/desktop_auto_start.dart';
 import 'platform/end_process.dart';
 import 'platform/free_space.dart';
 import 'platform/media_session.dart';
@@ -476,9 +477,11 @@ Future<void> main(List<String> args) async {
           startedByWindows: options.startedByWindows,
         )
       : null;
-  final autoStart = features.startWithSystem
-      ? RunKeyAutoStart(exePath: Platform.resolvedExecutable)
-      : null;
+  final AutoStart? autoStart = !features.startWithSystem
+      ? null
+      : Platform.isLinux
+      ? DesktopFileAutoStart.forUser(exePath: Platform.resolvedExecutable)
+      : RunKeyAutoStart(exePath: Platform.resolvedExecutable);
   AppLifecycleListener(
     onExitRequested: () async {
       if (tray?.closeRequested() ?? false) return AppExitResponse.cancel;

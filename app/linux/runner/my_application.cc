@@ -7,6 +7,7 @@
 #include <gdk/gdkx.h>
 #endif
 
+#include "app_tray.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "secret_key.h"
 #include "vk_login_window.h"
@@ -18,20 +19,36 @@ struct _MyApplication {
   GtkWindow* window;
   VkLoginWindow* login_window;
   SecretKeyChannel* secret_key;
+  AppTray* tray;
+  // Started at login by the autostart entry (--autostart): the window opens
+  // minimized, or stays hidden when Dart puts the app in the tray.
+  gboolean autostart;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
-  gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+  // Dart already hid it into the tray (a start at login with the tray on).
+  if (self->tray != nullptr && app_tray_take_early_hide(self->tray)) return;
+  GtkWidget* window = gtk_widget_get_toplevel(GTK_WIDGET(view));
+  // Already shown on request (the tray's Open or a second start came before
+  // the first frame): the start at login no longer minimizes it.
+  const gboolean shown = gtk_widget_get_visible(window);
+  gtk_widget_show(window);
+  if (self->autostart && !shown) gtk_window_iconify(GTK_WINDOW(window));
 }
 
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   if (self->window != nullptr) {
-    gtk_window_present(self->window);
+    // A second start: show the window, also when it is hidden in the tray.
+    if (self->tray != nullptr) {
+      app_tray_show_window(self->tray);
+    } else {
+      gtk_window_present(self->window);
+    }
     return;
   }
   GtkWindow* window =
@@ -96,12 +113,13 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
-  // The app's own channels (plan 23): the VK login window and the keyring
-  // key that seals kept logins.
+  // The app's own channels (plan 23): the VK login window, the keyring key
+  // that seals kept logins, and the tray icon.
   FlBinaryMessenger* messenger =
       fl_engine_get_binary_messenger(fl_view_get_engine(view));
   self->login_window = vk_login_window_new(messenger, window);
   self->secret_key = secret_key_channel_new(messenger);
+  self->tray = app_tray_new(messenger, window);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -113,6 +131,9 @@ static gboolean my_application_local_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  for (gchar** argument = *arguments + 1; *argument != nullptr; argument++) {
+    if (g_strcmp0(*argument, "--autostart") == 0) self->autostart = TRUE;
+  }
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
@@ -151,6 +172,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_pointer(&self->login_window, vk_login_window_free);
   g_clear_pointer(&self->secret_key, secret_key_channel_free);
+  g_clear_pointer(&self->tray, app_tray_free);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 

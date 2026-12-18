@@ -128,7 +128,7 @@ class SettingsPage extends StatefulWidget {
   /// show (the user, 2026-12-05: "it should be a settings search").
   final ValueListenable<TextEditingValue>? search;
 
-  /// Start with Windows; no Windows section without it (other systems).
+  /// Start at sign-in; no Windows (Desktop on Linux) section without it.
   final AutoStart? autoStart;
 
   /// What the platform offers; null for the one this process runs on. Rows
@@ -1026,14 +1026,19 @@ class _SettingsPageState extends State<SettingsPage> {
     if (autoStart == null) return null;
     final s = widget.settings;
     final starts = _startsWithWindows ??= autoStart.on;
+    // Linux: the icon sits in GNOME's top bar and the entry is an autostart
+    // file (plan 23 C1); the rows and what they do are the same.
+    final linux = widget._offered.platform == AppPlatform.linux;
     return _Section(
-      title: 'Windows',
+      title: linux ? 'Desktop' : 'Windows',
       rows: [
         _SettingRow(
           label: 'The close button',
-          hint:
-              'In the tray: the icon by the clock plays, pauses, skips and '
-              'quits',
+          hint: linux
+              ? 'In the tray: the icon in the top bar plays, pauses, skips '
+                    'and quits'
+              : 'In the tray: the icon by the clock plays, pauses, skips and '
+                    'quits',
           control: _Choices(
             label: 'The close button',
             options: [
@@ -1053,7 +1058,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         _SettingRow(
-          label: 'Start with Windows',
+          label: linux ? 'Start at login' : 'Start with Windows',
           hint: 'Opens minimized, so nothing pops up at login',
           control: Switch(
             key: const ValueKey('setting-startup'),
@@ -1065,7 +1070,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// Whether the start-up entry is there, as last read from Windows.
+  /// Whether the start-up entry is there, as last read from the system.
   bool? _startsWithWindows;
 
   void _setStartup(BuildContext context, AutoStart autoStart, bool on) {
@@ -1075,9 +1080,12 @@ class _SettingsPageState extends State<SettingsPage> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Windows did not let Ownsemble change its start-up entry.',
+            widget._offered.platform == AppPlatform.linux
+                ? 'Ownsemble could not change its file in '
+                      '~/.config/autostart.'
+                : 'Windows did not let Ownsemble change its start-up entry.',
           ),
         ),
       );

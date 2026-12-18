@@ -7,6 +7,7 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME}
+  "app_tray.cc"
   "main.cc"
   "my_application.cc"
   "secret_key.cc"
@@ -30,5 +31,9 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 pkg_check_modules(WEBKIT REQUIRED IMPORTED_TARGET webkit2gtk-4.1)
 pkg_check_modules(SECRET REQUIRED IMPORTED_TARGET libsecret-1)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::WEBKIT PkgConfig::SECRET)
+
+# The tray icon in the top bar (AppIndicator, plan 23 C1).
+pkg_check_modules(APPINDICATOR REQUIRED IMPORTED_TARGET ayatana-appindicator3-0.1)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::APPINDICATOR)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

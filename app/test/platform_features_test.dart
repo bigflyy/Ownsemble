@@ -35,12 +35,13 @@ void main() {
       expect(android.openFolders, isFalse);
     });
 
-    test('Linux keeps logins in the keyring, no Windows-only code', () {
-      // Plan 23 B2.
+    test('Linux keeps logins in the keyring and has the tray and the start '
+        'at login, no Windows-only code', () {
+      // Plan 23 B2 and C1.
       final linux = PlatformFeatures.of(AppPlatform.linux);
       expect(linux.sessions, SessionKeeping.linuxSecretService);
-      expect(linux.tray, isFalse);
-      expect(linux.startWithSystem, isFalse);
+      expect(linux.tray, isTrue);
+      expect(linux.startWithSystem, isTrue);
       expect(linux.lyricsTools, isFalse);
       expect(linux.karaoke, isFalse);
       expect(linux.backup, isFalse);
