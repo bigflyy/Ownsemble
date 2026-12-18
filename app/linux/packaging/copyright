@@ -1,0 +1,36 @@
+Ownsemble for Linux - the package and the libraries inside it
+==============================================================
+
+Source: https://github.com/bigflyy/Ownsemble
+
+The app (/opt/ownsemble/ownsemble, lib/libapp.so, data/flutter_assets)
+----------------------------------------------------------------------
+Ownsemble. No licence has been chosen for it yet.
+The Flutter and Dart packages compiled into it list their licences in
+/opt/ownsemble/data/flutter_assets/NOTICES.Z (gzip text).
+
+lib/libflutter_linux_gtk.so (the Flutter engine)
+------------------------------------------------
+Flutter, BSD 3-Clause licence, with the engine's third-party notices in
+NOTICES.Z above. Source: https://github.com/flutter/flutter
+
+lib/libsodium.so (sync encryption)
+----------------------------------
+libsodium 1.0.22, ISC licence: libsodium-LICENSE.txt in this folder.
+Built from source by the Dart package sodium (BSD 3-Clause).
+Source: https://github.com/jedisct1/libsodium
+
+lib/libsqlite3.so (the library database)
+----------------------------------------
+SQLite 3.54.1, public domain: https://sqlite.org/copyright.html
+Built from source by the Dart package sqlite3 (MIT).
+
+lib/libmedia_kit_libs_linux_plugin.so, lib/libfile_selector_linux_plugin.so
+---------------------------------------------------------------------------
+media_kit_libs_linux (MIT, https://github.com/media-kit/media-kit) and
+file_selector_linux (BSD 3-Clause, https://github.com/flutter/packages).
+
+Playback
+--------
+libmpv is not inside this package: it comes from the distribution's own
+libmpv2 package, with that package's licence.
