@@ -253,6 +253,20 @@ void main() {
           .skip(1)
           .take(8)
           .toList();
+      // One link request first, not a start: the connection to VK's API
+      // died with airplane mode, and a new one on the slowed line costs a
+      // start a second delay, which on the Linux emulator brought the first
+      // start to the 10 s limit (session 132). Starts reuse it afterwards.
+      final warm = Stopwatch()..start();
+      try {
+        await player.resolveStream(streamed.first);
+        say('slow line: VK link request ${warm.elapsedMilliseconds} ms');
+      } on Object catch (error) {
+        say(
+          'slow line: VK link request failed after '
+          '${warm.elapsedMilliseconds} ms (${error.runtimeType})',
+        );
+      }
       for (final track in streamed) {
         if (mode.offered) break;
         final timing = await playByTap(tester, track);
