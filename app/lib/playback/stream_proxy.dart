@@ -727,6 +727,8 @@ class StreamProxy {
     }
 
     final listening = _watchHangUp(response);
+    final startsAt = trace.fromByte ?? 0;
+    final length = upstream.contentLength;
     final body = source.transform<List<int>>(
       StreamTransformer.fromHandlers(
         handleData: (chunk, sink) {
@@ -734,6 +736,10 @@ class StreamProxy {
           trace.firstByteMs ??= trace.clock.elapsedMilliseconds;
           trace.bytes += chunk.length;
           sink.add(chunk);
+          // The last byte handed to mpv over the loopback reaches it.
+          if (length >= 0 && trace.bytes == length && listening()) {
+            stream._sent(startsAt, trace.bytes, startsAt + length, total);
+          }
         },
       ),
     );
@@ -742,14 +748,9 @@ class StreamProxy {
       // mpv may hang up without an error reaching the proxy.
       final short =
           upstream.contentLength >= 0 && trace.bytes < upstream.contentLength;
-      if (!short && listening()) {
-        final from = trace.fromByte ?? 0;
-        stream._sent(
-          from,
-          trace.bytes,
-          upstream.contentLength < 0 ? -1 : from + upstream.contentLength,
-          total,
-        );
+      // A reply of no stated length ends when the audio server's does.
+      if (length < 0 && listening()) {
+        stream._sent(startsAt, trace.bytes, -1, total);
       }
       await response.close();
       _report(trace, short ? 'mpv hung up' : 'done');
@@ -931,10 +932,12 @@ class StreamProxy {
         body.map((chunk) {
           trace.firstByteMs ??= trace.clock.elapsedMilliseconds;
           trace.bytes += chunk.length;
+          if (!fromEnd && trace.bytes == size - from && listening()) {
+            stream._sent(from, trace.bytes, size, size);
+          }
           return chunk;
         }),
       );
-      if (!fromEnd && listening()) stream._sent(from, trace.bytes, size, size);
       await response.close();
       _report(trace, trace.bytes < size - from ? 'mpv hung up' : 'done');
     } on _FollowFailed catch (failed) {
