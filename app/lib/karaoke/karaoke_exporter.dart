@@ -22,7 +22,8 @@ import 'package:path/path.dart' as p;
 
 import '../library/track.dart';
 import '../lyrics/audio_decode.dart' show DecodeError;
-import '../lyrics/fit_model.dart' show DownloadStop, DownloadStopped;
+import '../lyrics/fit_model.dart'
+    show DownloadStop, DownloadStopped, ModelDownloadError;
 import '../lyrics/lyrics.dart';
 import '../lyrics/lyrics_fitter.dart' show FitAudioError;
 import '../lyrics/stt_worker.dart' show WorkerJobError;
@@ -587,7 +588,11 @@ class KaraokeExporter extends ChangeNotifier {
         } on Object catch (error) {
           if (stop.stopped) throw const KaraokeStopped();
           // The CPU takes the voice out instead (slower, same result).
-          _log('karaoke gpu add-on download failed ${error.runtimeType}');
+          // The reason is the downloader's own short text (no addresses).
+          _log(
+            'karaoke gpu add-on download failed ${error.runtimeType}'
+            '${error is ModelDownloadError ? ': ${error.message}' : ''}',
+          );
         } finally {
           _downloadStop = null;
         }
