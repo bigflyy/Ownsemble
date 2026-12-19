@@ -311,10 +311,16 @@ class KaraokeExporter extends ChangeNotifier {
     this.freeBytes,
     this.log,
     this.timed,
+    this.toolMissing,
   });
 
-  /// Whether the video maker is downloaded.
+  /// Whether the video maker is downloaded (Linux: installed).
   final bool Function() toolReady;
+
+  /// Set where the video maker comes from the system, not a download
+  /// (Linux, plan 23 C4f): what an export says when it is not there; no
+  /// download is tried.
+  final String? toolMissing;
 
   /// Downloads the video maker (resumable).
   final Future<void> Function(
@@ -323,7 +329,7 @@ class KaraokeExporter extends ChangeNotifier {
   )
   downloadTool;
 
-  /// ffmpeg.exe in the downloaded bundle.
+  /// ffmpeg.exe in the downloaded bundle; the system's ffmpeg on Linux.
   final String Function() ffmpegPath;
 
   /// The path of [track]'s stored audio, saving it first when it only
@@ -521,6 +527,9 @@ class KaraokeExporter extends ChangeNotifier {
     String? fitNote;
     var phase = 'download';
     try {
+      if (!toolReady() && toolMissing != null) {
+        return KaraokeFailed(toolMissing!);
+      }
       if (!toolReady()) {
         _move(job, const KaraokeDownloading(0, 0));
         final downloadStop = _downloadStop = DownloadStop();

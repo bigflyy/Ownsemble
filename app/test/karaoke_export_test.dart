@@ -433,6 +433,7 @@ void main() {
       bool bestOffered = false,
       bool bestArrives = true,
       void Function(WorkKind kind, int ms, double songSeconds)? timed,
+      String? toolMissing,
     }) {
       starter = FfmpegStarter(plays);
       var bestThere = false;
@@ -475,6 +476,7 @@ void main() {
         gpuAddOnMissing: gpuAddOnMissing,
         downloadGpuAddOn: downloadGpuAddOn,
         timed: timed,
+        toolMissing: toolMissing,
         bestOffered: () => bestOffered,
         bestReady: () => bestThere,
         downloadBest: (onProgress, stop) async {
@@ -570,6 +572,18 @@ void main() {
       final outcome = await exporter().export(request());
       expect(outcome, isA<KaraokeDone>());
       expect(calls.first, 'download');
+    });
+
+    test('a system video maker that is missing fails with how to install '
+        'it, and nothing is downloaded (Linux, plan 23 C4f)', () async {
+      toolThere = false;
+      final outcome = await exporter(
+        toolMissing: 'Install it with: sudo apt install ffmpeg',
+      ).export(request());
+      expect(outcome, isA<KaraokeFailed>());
+      expect((outcome as KaraokeFailed).message, contains('apt install'));
+      expect(calls, isNot(contains('download')));
+      expect(calls, isNot(contains('audio')));
     });
 
     test('an existing file is kept and the new one gets (2)', () async {

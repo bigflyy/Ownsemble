@@ -21,6 +21,7 @@ import 'karaoke/karaoke_files.dart';
 import 'karaoke/karaoke_measure.dart';
 import 'karaoke/karaoke_models.dart';
 import 'karaoke/karaoke_separate.dart';
+import 'karaoke/system_ffmpeg.dart';
 import 'karaoke/video_tools.dart';
 import 'library/day_range.dart';
 import 'library/library_store.dart';
@@ -1083,7 +1084,11 @@ Future<void> main(List<String> args) async {
       ? 'its model did not download; restart the app to try again'
       : null;
   final exporter = KaraokeExporter(
-    toolReady: () => bundleReady(modelsRoot, videoToolsBundle),
+    // Linux: Ubuntu's own ffmpeg, looked up at each export (plan 23 C4f).
+    toolReady: () => features.systemVideoMaker
+        ? findOnPath('ffmpeg') != null
+        : bundleReady(modelsRoot, videoToolsBundle),
+    toolMissing: features.systemVideoMaker ? systemFfmpegMissing : null,
     downloadTool: (onProgress, stop) => downloadBundle(
       videoToolsBundle,
       modelsRoot,
@@ -1091,8 +1096,9 @@ Future<void> main(List<String> args) async {
       onProgress: onProgress,
       stop: stop,
     ),
-    ffmpegPath: () =>
-        bundleFile(modelsRoot, videoToolsBundle, ffmpegFileName).path,
+    ffmpegPath: () => features.systemVideoMaker
+        ? findOnPath('ffmpeg') ?? 'ffmpeg'
+        : bundleFile(modelsRoot, videoToolsBundle, ffmpegFileName).path,
     audioOf: audioOf,
     routeKeyOf: lyrics.routeKeyOf,
     decode: (audioPath, outPath) =>
@@ -1259,7 +1265,7 @@ Future<void> main(List<String> args) async {
   karaoke = KaraokeExports(
     exporter: exporter,
     outputFolder: karaokeFolder,
-    toolMegabytes: videoToolsBundle.megabytes,
+    toolMegabytes: features.systemVideoMaker ? 0 : videoToolsBundle.megabytes,
     separatorMegabytes: karaokeInstBundle.megabytes,
     bestMegabytes: karaokeBestBundle.megabytes,
     bestUnavailable: whyNoBest,

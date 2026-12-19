@@ -51,6 +51,7 @@ class PlatformFeatures {
     required this.openFolders,
     required this.phoneLayout,
     this.mediaSession = false,
+    this.systemVideoMaker = false,
   });
 
   /// What [platform] offers.
@@ -94,6 +95,7 @@ class PlatformFeatures {
       backup: false,
       openFolders: true,
       phoneLayout: false,
+      systemVideoMaker: true,
     ),
     AppPlatform.other => const PlatformFeatures(
       platform: AppPlatform.other,
@@ -131,6 +133,10 @@ class PlatformFeatures {
 
   /// Karaoke videos (ffmpeg, the voice remover in the hear helper).
   final bool karaoke;
+
+  /// Karaoke videos use the system's ffmpeg (lib/karaoke/system_ffmpeg.dart)
+  /// instead of downloading ffmpeg.exe (plan 23 C4f).
+  final bool systemVideoMaker;
 
   /// Readable song files in a folder the user picks (plan 13 D3).
   final bool readableFiles;

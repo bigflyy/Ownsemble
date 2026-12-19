@@ -229,14 +229,49 @@ class KaraokeExports extends ChangeNotifier {
   }
 }
 
-/// Opens Explorer with [file] selected.
+/// Opens the file manager with [file] selected: Explorer on Windows; on
+/// Linux the desktop's file manager through org.freedesktop.FileManager1
+/// (GNOME Files and the others answer it), else the folder with xdg-open
+/// (plan 23 C4f).
 void showFileInFolder(File file) {
-  // "/select," and the path as two arguments: Explorer reads the path that
-  // follows; Dart quotes it when it has spaces.
-  unawaited(
-    Process.start('explorer.exe', [
-      '/select,',
-      file.path,
-    ]).then<void>((_) {}, onError: (Object _) {}),
-  );
+  if (Platform.isWindows) {
+    // "/select," and the path as two arguments: Explorer reads the path
+    // that follows; Dart quotes it when it has spaces.
+    unawaited(
+      Process.start('explorer.exe', [
+        '/select,',
+        file.path,
+      ]).then<void>((_) {}, onError: (Object _) {}),
+    );
+    return;
+  }
+  unawaited(_showOnLinux(file));
+}
+
+Future<void> _showOnLinux(File file) async {
+  // A GVariant string list: the file's URI in single quotes (a URI has no
+  // quote of its own: Uri.file escapes it).
+  final uri = Uri.file(file.absolute.path).toString();
+  try {
+    final shown = await Process.run('gdbus', [
+      'call',
+      '--session',
+      '--dest',
+      'org.freedesktop.FileManager1',
+      '--object-path',
+      '/org/freedesktop/FileManager1',
+      '--method',
+      'org.freedesktop.FileManager1.ShowItems',
+      "['$uri']",
+      '',
+    ]);
+    if (shown.exitCode == 0) return;
+  } on ProcessException {
+    // No gdbus: the folder below.
+  }
+  try {
+    await Process.run('xdg-open', [file.parent.absolute.path]);
+  } on ProcessException {
+    // No file manager here.
+  }
 }

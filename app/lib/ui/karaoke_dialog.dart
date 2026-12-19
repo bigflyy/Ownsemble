@@ -322,7 +322,9 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
             ? karaokeFitSeconds(seconds, quick: source.quickFit)
             : 0);
     final downloads = [
-      if (!exports.toolReady) ('the video maker', exports.toolMegabytes),
+      // The system's ffmpeg on Linux is no download (0 MB).
+      if (!exports.toolReady && exports.toolMegabytes > 0)
+        ('the video maker', exports.toolMegabytes),
       if (withoutVoice) ...karaokeRemoverDownloads(exports, remover),
       if (withoutVoice && exports.gpuAddOnMissing)
         ('the GPU add-on', exports.gpuAddOnMegabytes),
