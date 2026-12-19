@@ -1,15 +1,22 @@
 // Plan 10 I2c: the ONNX binding with several typed inputs and outputs, on
 // a tiny model (y = 2 x float, m = n + 1 int64, k = m as int32; made by
 // experiments/f2-timing/make_gigaam_fixtures.py) and the real runtime,
-// when the release build's onnxruntime.dll is there.
+// when the release build's ONNX Runtime is there (Windows: onnxruntime.dll;
+// Linux: the bundle's lib/libonnxruntime.so.1, plan 23 C4a).
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/lyrics/onnx_runtime.dart';
+import 'package:ownsemble/platform/native_files.dart';
 
 void main() {
-  const dll = 'build/windows/x64/runner/Release/onnxruntime.dll';
+  final dll = NativeFiles(
+    Platform.isWindows
+        ? 'build/windows/x64/runner/Release'
+        : 'build/linux/x64/release/bundle',
+    windows: Platform.isWindows,
+  ).onnxRuntime;
   final available = File(dll).existsSync();
 
   test('float and int64 in, float and int64 out, in the order asked', () {
@@ -43,7 +50,7 @@ void main() {
     );
     expect(legacy.single.shape, [1, 0]);
     expect(legacy.single.floats, isEmpty);
-  }, skip: available ? false : 'no release build with onnxruntime.dll');
+  }, skip: available ? false : 'no release build with ONNX Runtime');
 
   test(
     'a wrong input name or type is an OnnxError, and the session lives on',
@@ -80,7 +87,7 @@ void main() {
       );
       expect(y.floats, [2.0, 4.0]);
     },
-    skip: available ? false : 'no release build with onnxruntime.dll',
+    skip: available ? false : 'no release build with ONNX Runtime',
   );
 
   test('the CPU build has no DirectML, and a DirectML session is refused', () {
@@ -100,7 +107,7 @@ void main() {
         ),
       ),
     );
-  }, skip: available ? false : 'no release build with onnxruntime.dll');
+  }, skip: available ? false : 'no release build with ONNX Runtime');
 
   test('a shape that does not hold the values is refused before the run', () {
     expect(

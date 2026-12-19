@@ -33,15 +33,11 @@ WhisperToken _token(String text, double start, double end, double p) =>
 String? _builtBridge() {
   final named = Platform.environment['OWNSEMBLE_WHISPER_BRIDGE'];
   if (named != null && File(named).existsSync()) return named;
-  final path = p.absolute(
-    'build',
-    'windows',
-    'x64',
-    'runner',
-    'Release',
-    whisperBridgeName,
-  );
-  return File(path).existsSync() ? path : null;
+  final path = Platform.isWindows
+      ? p.absolute('build', 'windows', 'x64', 'runner', 'Release')
+      : p.absolute('build', 'linux', 'x64', 'release', 'bundle', 'lib');
+  final bridge = p.join(path, whisperBridgeName);
+  return File(bridge).existsSync() ? bridge : null;
 }
 
 void main() {

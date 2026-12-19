@@ -30,6 +30,21 @@ lib/libmedia_kit_libs_linux_plugin.so, lib/libfile_selector_linux_plugin.so
 media_kit_libs_linux (MIT, https://github.com/media-kit/media-kit) and
 file_selector_linux (BSD 3-Clause, https://github.com/flutter/packages).
 
+lib/libonnxruntime.so.1 (the lyrics tools' models)
+--------------------------------------------------
+ONNX Runtime 1.31.1, MIT licence, Copyright (c) Microsoft Corporation:
+onnxruntime-LICENSE.txt in this folder, third-party notices in
+onnxruntime-ThirdPartyNotices.txt. Microsoft's release package for Linux x64.
+Source: https://github.com/microsoft/onnxruntime
+
+lib/libownsemble_whisper.so and ownsemble_hear (Hear the words)
+---------------------------------------------------------------
+Ownsemble's bridge to whisper.cpp, built with whisper.cpp 1.9.5's headers
+(MIT licence, Copyright (c) 2023-2026 The ggml authors:
+whisper.cpp-LICENSE.txt in this folder), and the app's helper program. The
+whisper.cpp libraries themselves are downloaded on first use, with their
+licence.
+
 Playback
 --------
 libmpv is not inside this package: it comes from the distribution's own

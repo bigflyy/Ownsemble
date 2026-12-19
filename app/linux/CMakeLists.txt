@@ -110,6 +110,25 @@ foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
     COMPONENT Runtime)
 endforeach(bundled_library)
 
+# libonnxruntime.so.1 and its licences for the lyrics tools (plan 23 C4a).
+include(onnxruntime.cmake)
+
+# libownsemble_whisper.so, the bridge to the whisper.cpp libraries of the
+# downloaded Whisper bundle (plan 10 I2d); it links none of them, so the
+# app starts without the bundle. Built from whisper.cpp's pinned headers
+# (MIT), whose licence goes beside it. The bridge's C needs the C compiler.
+enable_language(C)
+set(WHISPER_BRIDGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native/whisper_bridge")
+add_subdirectory("${WHISPER_BRIDGE_DIR}" whisper_bridge)
+install(TARGETS ownsemble_whisper LIBRARY DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+install(FILES "${WHISPER_BRIDGE_DIR}/whisper.cpp-1.9.5/LICENSE"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" RENAME "whisper.cpp-LICENSE.txt"
+  COMPONENT Runtime)
+
+# ownsemble_hear, the helper that runs "Hear the words" (plan 10 I2i5).
+include(hear_helper.cmake)
+
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/linux/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"
