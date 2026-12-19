@@ -5,7 +5,8 @@
 # menu entry and an icon. Depends lists the system libraries the bundle's
 # binaries link (read by dpkg-shlibdeps: GTK, WebKitGTK 4.1, libsecret,
 # AppIndicator, ...) plus libmpv2, which media_kit opens at run time and so
-# no binary names. The package installs on the Ubuntu release it was built on
+# no binary names, and what the karaoke videos run (plan 23 C4f): ffmpeg, and
+# fonts-noto-core for the bold Noto Sans of the lines. The package installs on the Ubuntu release it was built on
 # and on newer ones.
 #
 # Usage: build_deb.sh [BUNDLE_DIR] [OUT_DIR]
@@ -81,7 +82,7 @@ if ! shlibs="$(cd "$work" && dpkg-shlibdeps -O -l"$root/opt/$package/lib" \
 fi
 depends="$(printf '%s\n' "$shlibs" | sed -n 's/^shlibs:Depends=//p')"
 [ -n "$depends" ] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
-depends="$depends, libmpv2"
+depends="$depends, libmpv2, ffmpeg, fonts-noto-core"
 
 # Plain permissions whatever the builder's umask: no group-writable files.
 find "$root" -type d -exec chmod 755 {} +
