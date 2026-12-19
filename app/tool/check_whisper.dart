@@ -71,7 +71,7 @@ Future<void> main(List<String> args) async {
   }
   final libs =
       values['--libs'] ??
-      bundleFile(root, whisperBundle, 'whisper.cpp/whisper.dll').parent.path;
+      bundleFile(root, whisperBundle, 'whisper.cpp/LICENSE.txt').parent.path;
   final modelPath =
       values['--model'] ??
       bundleFile(root, whisperBundle, 'ggml-large-v3-turbo-q5_0.bin').path;

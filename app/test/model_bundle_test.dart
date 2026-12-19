@@ -414,7 +414,11 @@ void main() {
 
   group('the catalog', () {
     test('every file has a hash, a size and one name in its bundle', () {
-      for (final bundle in [hearWordsBundle, whisperBundle]) {
+      for (final bundle in [
+        hearWordsBundle,
+        whisperBundleWindows,
+        whisperBundleLinux,
+      ]) {
         final names = bundle.files.map((f) => f.fileName).toSet();
         expect(names.length, bundle.files.length);
         expect(names, isNot(contains(bundleMarkerName)));
@@ -425,7 +429,15 @@ void main() {
         }
       }
       expect(hearWordsBundle.megabytes, 395);
-      expect(whisperBundle.megabytes, 585);
+      expect(whisperBundleWindows.megabytes, 585);
+      expect(whisperBundleLinux.megabytes, 595);
+      // The same folder on both systems, so a copied data folder keeps the
+      // 574 MB model.
+      expect(whisperBundleLinux.folderName, whisperBundleWindows.folderName);
+      expect(
+        whisperBundle,
+        Platform.isWindows ? whisperBundleWindows : whisperBundleLinux,
+      );
     });
 
     test('Kim Vocal 2 comes only from UVR, never from our release (user '
@@ -436,16 +448,24 @@ void main() {
       expect(kim.url.host, 'github.com');
       expect(kim.url.path, startsWith('/TRvlvr/model_repo/'));
       expect(kim.mirrors, isEmpty);
-      for (final bundle in [hearWordsBundle, whisperBundle]) {
+      for (final bundle in [hearWordsBundle, whisperBundleWindows]) {
         for (final file in bundle.files) {
           if (file == kim) continue;
           expect(file.url.toString(), startsWith(sttReleaseBase));
         }
       }
+      for (final file in whisperBundleLinux.files) {
+        expect(
+          file.url.toString(),
+          anyOf(startsWith(sttReleaseBase), startsWith(sttLinuxReleaseBase)),
+        );
+      }
     });
 
     test('whisper.cpp is CPU only, with its licence and build record', () {
-      final names = whisperBundle.files.map((f) => f.fileName).toList();
+      final names = whisperBundleWindows.files
+          .map((f) => f.fileName)
+          .toList();
       expect(names.where((n) => n.contains('vulkan')), isEmpty);
       expect(
         names,
@@ -454,6 +474,23 @@ void main() {
           'whisper.cpp/ggml.dll',
           'whisper.cpp/ggml-base.dll',
           'whisper.cpp/ggml-cpu-x64.dll',
+          'whisper.cpp/LICENSE.txt',
+          'whisper.cpp/build-info.json',
+        ]),
+      );
+    });
+
+    test('on Linux whisper.cpp is CPU only, under the names the bridge '
+        'opens', () {
+      final names = whisperBundleLinux.files.map((f) => f.fileName).toList();
+      expect(names.where((n) => n.contains('vulkan')), isEmpty);
+      expect(
+        names,
+        containsAll([
+          'whisper.cpp/libwhisper.so.1',
+          'whisper.cpp/libggml.so.0',
+          'whisper.cpp/libggml-base.so.0',
+          'whisper.cpp/libggml-cpu-x64.so',
           'whisper.cpp/LICENSE.txt',
           'whisper.cpp/build-info.json',
         ]),

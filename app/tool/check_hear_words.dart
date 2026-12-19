@@ -82,7 +82,7 @@ Future<void> main(List<String> args) async {
     whisperLibraries: bundleFile(
       root,
       whisperBundle,
-      'whisper.cpp/whisper.dll',
+      'whisper.cpp/LICENSE.txt',
     ).parent.path,
     whisperModel: bundleFile(
       root,

@@ -136,7 +136,7 @@ Future<void> main(List<String> args) async {
       exit(1);
     }
     _loadWhisper(
-      bundleFile(root, whisperBundle, 'whisper.cpp/whisper.dll').parent.path,
+      bundleFile(root, whisperBundle, 'whisper.cpp/LICENSE.txt').parent.path,
     );
   }
 }

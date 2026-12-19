@@ -8,6 +8,8 @@
 /// DLL's size and hash equal that record's.
 library;
 
+import 'dart:io';
+
 import 'fit_model.dart';
 import 'model_bundle.dart';
 
@@ -23,6 +25,13 @@ const sttGpuReleaseBase =
     'https://github.com/bigflyy/Ownsemble/releases/download/stt-models-2/';
 
 Uri _gpuRelease(String asset) => Uri.parse('$sttGpuReleaseBase$asset');
+
+/// The release with the Linux builds of whisper.cpp (plan 23 C4c; owner,
+/// session 133: "Yes, publish stt-models-3").
+const sttLinuxReleaseBase =
+    'https://github.com/bigflyy/Ownsemble/releases/download/stt-models-3/';
+
+Uri _linuxRelease(String asset) => Uri.parse('$sttLinuxReleaseBase$asset');
 
 /// Room a job needs besides the models: the song decoded and its vocals
 /// kept between stages (a 6 min song: about 130 MB as 44.1 kHz stereo
@@ -129,30 +138,40 @@ MIT licence text (Silero VAD, GigaAM):
 );
 
 /// Whisper large-v3-turbo for songs GigaAM is not sure of, with the
-/// whisper.cpp 1.9.5 CPU libraries it runs on (no Vulkan: CPU only).
-final whisperBundle = ModelBundle(
+/// whisper.cpp 1.9.5 CPU libraries it runs on (no Vulkan: CPU only), for
+/// this platform: the same folder and model on both, the libraries of the
+/// platform's own build (plan 23 C4c).
+ModelBundle get whisperBundle =>
+    Platform.isWindows ? whisperBundleWindows : whisperBundleLinux;
+
+/// The model file of both platforms' Whisper bundles.
+final _whisperModel = ModelFile(
+  url: _release('ggml-large-v3-turbo-q5_0.bin'),
+  bytes: 574041195,
+  sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
+  fileName: 'ggml-large-v3-turbo-q5_0.bin',
+  mirrors: [
+    Uri.parse(
+      'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin',
+    ),
+  ],
+);
+
+/// whisper.cpp's licence, the same file in both platforms' builds.
+final _whisperLicence = ModelFile(
+  url: _release('whisper.cpp-1.9.5.LICENSE.txt'),
+  bytes: 1078,
+  sha256: '94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d',
+  fileName: 'whisper.cpp/LICENSE.txt',
+);
+
+/// The Whisper bundle on Windows (whisper.cpp's DLLs, stt-models-1).
+final whisperBundleWindows = ModelBundle(
   name: 'whisper-turbo',
   version: 1,
   files: [
-    ModelFile(
-      url: _release('ggml-large-v3-turbo-q5_0.bin'),
-      bytes: 574041195,
-      sha256:
-          '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
-      fileName: 'ggml-large-v3-turbo-q5_0.bin',
-      mirrors: [
-        Uri.parse(
-          'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin',
-        ),
-      ],
-    ),
-    ModelFile(
-      url: _release('whisper.cpp-1.9.5.LICENSE.txt'),
-      bytes: 1078,
-      sha256:
-          '94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d',
-      fileName: 'whisper.cpp/LICENSE.txt',
-    ),
+    _whisperModel,
+    _whisperLicence,
     ModelFile(
       url: _release('whisper.cpp-1.9.5.ggml-base.dll'),
       bytes: 674304,
@@ -264,6 +283,166 @@ whisper.cpp/*.dll, whisper.cpp/LICENSE.txt, whisper.cpp/build-info.json
   patch, "one-encoder-pass-auto-language"; build-info.json records the
   source, options and every file's SHA-256.
   From https://github.com/bigflyy/Ownsemble/releases/tag/stt-models-1
+''',
+);
+
+/// The Whisper bundle on Linux x64 (plan 23 C4c): the same model and
+/// folder, whisper.cpp's Linux libraries under their SONAMEs (stt-models-3).
+final whisperBundleLinux = ModelBundle(
+  name: 'whisper-turbo',
+  version: 1,
+  files: [
+    _whisperModel,
+    _whisperLicence,
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-base.so.0'),
+      bytes: 946672,
+      sha256:
+          '1c59d048629bffb79341c3edfbefefa922432243b03e83a97a8972bf3e841e00',
+      fileName: 'whisper.cpp/libggml-base.so.0',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-alderlake.so'),
+      bytes: 1295560,
+      sha256:
+          'ba1fee0c22bccf84529523ffc1e22f10719f865e474288fa642b3f469803cefc',
+      fileName: 'whisper.cpp/libggml-cpu-alderlake.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-cannonlake.so'),
+      bytes: 1475896,
+      sha256:
+          'e3f9d6b74a413a4cc98ed000566cd7d171eedc6823d7f684db258672905edc3e',
+      fileName: 'whisper.cpp/libggml-cpu-cannonlake.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-cascadelake.so'),
+      bytes: 1479696,
+      sha256:
+          '7fdaeb473b44e671798324f577c7fcd21e7869bf944abbb636031acafee7306c',
+      fileName: 'whisper.cpp/libggml-cpu-cascadelake.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-cooperlake.so'),
+      bytes: 1479696,
+      sha256:
+          'f442fc6946109b7cf25f4587dea4a49d668992e0f16ade2bb227ec3e7a473813',
+      fileName: 'whisper.cpp/libggml-cpu-cooperlake.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-haswell.so'),
+      bytes: 1299656,
+      sha256:
+          '6f3693120354c6467077149dfe182c7462bcd1661bd8d61afead8d1839e739e6',
+      fileName: 'whisper.cpp/libggml-cpu-haswell.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-icelake.so'),
+      bytes: 1479696,
+      sha256:
+          'c23623045b438d66588468ea1aff5e7f664c9a2625ef575e6a2a3b62bcc05b33',
+      fileName: 'whisper.cpp/libggml-cpu-icelake.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-ivybridge.so'),
+      bytes: 1224256,
+      sha256:
+          'dcd5857dc9bf9c380aad6cdaf0abe6dfa12fe98b8cda17631944db948c8d6699',
+      fileName: 'whisper.cpp/libggml-cpu-ivybridge.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-piledriver.so'),
+      bytes: 1220160,
+      sha256:
+          '084eacb62f02a6bde1eafa5e5443569025be035baf9454f267438f6772a437ed',
+      fileName: 'whisper.cpp/libggml-cpu-piledriver.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-sandybridge.so'),
+      bytes: 1228352,
+      sha256:
+          'ee79859edabe9d7bcac4687cc02a41a19fcbfceac14645a8ff584ec6a4ac2ff9',
+      fileName: 'whisper.cpp/libggml-cpu-sandybridge.so',
+    ),
+    ModelFile(
+      url: _linuxRelease(
+        'whisper.cpp-1.9.5-linux.libggml-cpu-sapphirerapids.so',
+      ),
+      bytes: 1755480,
+      sha256:
+          '40d49c4998697d4f811dd2dfa68689504d8bb1b19670891e02bd4860b1357490',
+      fileName: 'whisper.cpp/libggml-cpu-sapphirerapids.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-skylakex.so'),
+      bytes: 1475896,
+      sha256:
+          '8253aad3377a4d054e757738a59d3d0b482e7db3b1b824dead2c04e5ba8ee6c4',
+      fileName: 'whisper.cpp/libggml-cpu-skylakex.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-sse42.so'),
+      bytes: 990008,
+      sha256:
+          'c1f170df10ff8a0851fcf53ec30135eeb732659058309f9a60dce20094f862e1',
+      fileName: 'whisper.cpp/libggml-cpu-sse42.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-x64.so'),
+      bytes: 990120,
+      sha256:
+          'ccaa70c3989eec3962eebfbea8a02464e3fea5d5095e904e861c4350007b06f4',
+      fileName: 'whisper.cpp/libggml-cpu-x64.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-cpu-zen4.so'),
+      bytes: 1479696,
+      sha256:
+          'a04ef118aa5abbcc01746989717ccafcd9b78cfbce9b604f450feca25e51eb1f',
+      fileName: 'whisper.cpp/libggml-cpu-zen4.so',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml.so.0'),
+      bytes: 60112,
+      sha256:
+          '68ecf47bf1cc550ebaf29d59e02a6bb30b10fb736c39ae4cd9b4b73228cd85d0',
+      fileName: 'whisper.cpp/libggml.so.0',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libwhisper.so.1'),
+      bytes: 636488,
+      sha256:
+          'b08324b8f53aaac250b25d4ef337b1df52dae2e119bae2d9288dfc5dfe7ab063',
+      fileName: 'whisper.cpp/libwhisper.so.1',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.build-info.json'),
+      bytes: 3510,
+      sha256:
+          'a039958f00e43f1c8e6975dbd3f7c5fcd03c72bb1f534091602ff054f417abb5',
+      fileName: 'whisper.cpp/build-info.json',
+    ),
+  ],
+  notices: r'''
+Ownsemble "Hear the words": Whisper files and their licences
+
+ggml-large-v3-turbo-q5_0.bin
+  OpenAI Whisper large-v3-turbo, MIT licence, Copyright (c) 2022 OpenAI;
+  the q5_0 ggml conversion published by the whisper.cpp project
+  (https://huggingface.co/ggerganov/whisper.cpp, commit
+  5359861c739e955e79d9a303bcbc70fb988958b1). From
+  https://github.com/bigflyy/Ownsemble/releases/tag/stt-models-1, with
+  Hugging Face as the second address.
+
+whisper.cpp/*.so*, whisper.cpp/LICENSE.txt, whisper.cpp/build-info.json
+  whisper.cpp 1.9.5 and ggml (https://github.com/ggml-org/whisper.cpp), MIT
+  licence (whisper.cpp/LICENSE.txt), Copyright (c) 2023-2026 The ggml
+  authors. Built for Linux x64 (CPU backends; GCC, glibc 2.38 or newer) by
+  GigaAM Transcriber's tools/build_whisper_cpp.py from the v1.9.5 source
+  with one patch, "one-encoder-pass-auto-language"; build-info.json records
+  the source, options and every file's SHA-256.
+  From https://github.com/bigflyy/Ownsemble/releases/tag/stt-models-3
+  (the licence file from stt-models-1).
 ''',
 );
 
