@@ -4,7 +4,9 @@
 // 10 G1; several typed inputs and outputs since I2c, for GigaAM's encoder
 // and Silero's carried state). The same code drives the DirectML build
 // (Microsoft.ML.OnnxRuntime.DirectML 1.24.4) to run a model on the GPU
-// (plan 10 I2i).
+// (plan 10 I2i). On Linux the CPU build itself runs a model on the GPU
+// through ONNX Runtime's WebGPU plugin provider (plan 23 C4e), registered
+// with the environment.
 //
 // The C API is one table of function pointers (struct OrtApi in
 // onnxruntime_c_api.h), reached through OrtGetApiBase. Entries are only
@@ -50,6 +52,15 @@ const _releaseTensorTypeAndShapeInfo = 99;
 const _releaseSessionOptions = 100;
 const _addSessionConfigEntry = 130;
 const _getExecutionProviderApi = 195;
+// The plugin provider calls (API 22 and later; checked with offsetof on
+// the 1.31.1 headers, session 133).
+const _registerExecutionProviderLibrary = 301;
+const _getEpDevices = 303;
+const _sessionOptionsAppendExecutionProviderV2 = 304;
+const _epDeviceEpName = 312;
+
+/// The name the WebGPU plugin provider registers under.
+const webGpuProviderName = 'WebGpuExecutionProvider';
 
 // Positions in struct OrtDmlApi (dml_provider_factory.h of 1.24.4).
 const _dmlAppend2 = 5;
@@ -93,7 +104,7 @@ class OnnxError implements Exception {
 
 /// A loaded onnxruntime library and its function table.
 class OnnxRuntime {
-  OnnxRuntime._(this._library, this._table, this.version);
+  OnnxRuntime._(this._library, this._table, this.version, this.webGpuPlugin);
 
   /// Loads the library from [libraryPath] (onnxruntime.dll on Windows).
   ///
@@ -102,7 +113,11 @@ class OnnxRuntime {
   /// by name only when a session first uses it, and Windows then takes a
   /// module of that name already in the process instead of the older copy
   /// in System32.
-  factory OnnxRuntime.load(String libraryPath) {
+  ///
+  /// [webGpuPlugin] is the WebGPU plugin provider's library
+  /// (libonnxruntime_providers_webgpu.so, Linux): sessions opened on the
+  /// GPU then run there instead of on DirectML.
+  factory OnnxRuntime.load(String libraryPath, {String? webGpuPlugin}) {
     final directMl = File(
       '${File(libraryPath).parent.path}${Platform.pathSeparator}DirectML.dll',
     );
@@ -123,7 +138,7 @@ class OnnxRuntime {
     if (table == nullptr) {
       throw OnnxError('onnxruntime $version lacks API version $_apiVersion');
     }
-    return OnnxRuntime._(library, table, version);
+    return OnnxRuntime._(library, table, version, webGpuPlugin);
   }
 
   final DynamicLibrary _library;
@@ -136,6 +151,9 @@ class OnnxRuntime {
 
   /// The library's own version, such as "1.31.1".
   final String version;
+
+  /// The WebGPU plugin provider's library, when GPU sessions use it.
+  final String? webGpuPlugin;
 
   Pointer<NativeFunction<T>> _entry<T extends Function>(int index) =>
       _table[index].cast<NativeFunction<T>>();
@@ -185,6 +203,100 @@ class OnnxRuntime {
     _check(append(options, device));
   }
 
+  /// Adds the WebGPU plugin provider to [options]: registers its library
+  /// with [env] (once per environment: ONNX Runtime keeps one) and takes
+  /// its first device. Dawn itself picks the high-performance GPU (the
+  /// discrete one on a laptop, measured in session 133).
+  void _appendWebGpu(
+    Pointer<Void> options,
+    Pointer<Void> env,
+    String plugin,
+    Arena arena,
+  ) {
+    final register =
+        _entry<
+              Pointer<Void> Function(
+                Pointer<Void>,
+                Pointer<Utf8>,
+                Pointer<Utf8>,
+              )
+            >(_registerExecutionProviderLibrary)
+            .asFunction<
+              Pointer<Void> Function(
+                Pointer<Void>,
+                Pointer<Utf8>,
+                Pointer<Utf8>,
+              )
+            >();
+    try {
+      _check(
+        register(
+          env,
+          webGpuProviderName.toNativeUtf8(allocator: arena),
+          plugin.toNativeUtf8(allocator: arena),
+        ),
+      );
+    } on OnnxError catch (error) {
+      // A session still open keeps the environment and its registration.
+      if (!error.message.contains('already registered')) rethrow;
+    }
+    final devices = arena<Pointer<Pointer<Void>>>();
+    final count = arena<Size>();
+    _check(
+      _entry<
+            Pointer<Void> Function(
+              Pointer<Void>,
+              Pointer<Pointer<Pointer<Void>>>,
+              Pointer<Size>,
+            )
+          >(_getEpDevices)
+          .asFunction<
+            Pointer<Void> Function(
+              Pointer<Void>,
+              Pointer<Pointer<Pointer<Void>>>,
+              Pointer<Size>,
+            )
+          >()(env, devices, count),
+    );
+    final epName = _entry<Pointer<Utf8> Function(Pointer<Void>)>(
+      _epDeviceEpName,
+    ).asFunction<Pointer<Utf8> Function(Pointer<Void>)>();
+    Pointer<Void>? device;
+    for (var i = 0; i < count.value; i++) {
+      final candidate = devices.value[i];
+      if (epName(candidate).toDartString() == webGpuProviderName) {
+        device = candidate;
+        break;
+      }
+    }
+    if (device == null) throw const OnnxError('no WebGPU device');
+    final chosen = arena<Pointer<Void>>()..value = device;
+    _check(
+      _entry<
+            Pointer<Void> Function(
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Pointer<Void>>,
+              Size,
+              Pointer<Pointer<Utf8>>,
+              Pointer<Pointer<Utf8>>,
+              Size,
+            )
+          >(_sessionOptionsAppendExecutionProviderV2)
+          .asFunction<
+            Pointer<Void> Function(
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Pointer<Void>>,
+              int,
+              Pointer<Pointer<Utf8>>,
+              Pointer<Pointer<Utf8>>,
+              int,
+            )
+          >()(options, env, chosen, 1, nullptr, nullptr, 0),
+    );
+  }
+
   /// Opens the model at [modelPath] for CPU runs with [threads] threads
   /// inside each operation. [memoryArena] false turns off the CPU memory
   /// arena and the memory pattern: ONNX Runtime then frees each
@@ -195,7 +307,8 @@ class OnnxRuntime {
   /// first one Windows lists; [directMlBestGpu] the fastest GPU), with the
   /// CPU only for operations DirectML lacks; it needs a DirectML build
   /// ([hasDirectMl]) and turns the memory pattern off, as DirectML
-  /// requires.
+  /// requires. With [webGpuPlugin] set, [directMlDevice] instead runs it
+  /// on the GPU through WebGPU (Linux, plan 23 C4e).
   ///
   /// [config] holds session settings by name (AddSessionConfigEntry), such
   /// as `ep.dml.disable_graph_fusion` (plan 11 D1e).
@@ -206,7 +319,8 @@ class OnnxRuntime {
     int? directMlDevice,
     Map<String, String> config = const {},
   }) {
-    if (directMlDevice != null && !hasDirectMl) {
+    final webGpu = directMlDevice != null ? webGpuPlugin : null;
+    if (directMlDevice != null && webGpu == null && !hasDirectMl) {
       throw OnnxError('onnxruntime $version has no DirectML');
     }
     return using((arena) {
@@ -287,7 +401,9 @@ class OnnxRuntime {
             ),
           );
         }
-        if (directMlDevice == directMlBestGpu) {
+        if (webGpu != null) {
+          _appendWebGpu(options, env, webGpu, arena);
+        } else if (directMlDevice == directMlBestGpu) {
           _appendBestDirectMl(options, arena);
         } else if (directMlDevice != null) {
           _check(

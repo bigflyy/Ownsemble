@@ -13,6 +13,7 @@ library;
 
 import 'dart:async';
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
@@ -119,9 +120,13 @@ class WorkerContext {
     } else {
       final gpuPath = _gpuOnnxPath;
       if (gpuPath == null) {
-        throw const OnnxError('no DirectML runtime given to the worker');
+        throw const OnnxError('no GPU runtime given to the worker');
       }
-      runtime = _gpuRuntime ??= OnnxRuntime.load(gpuPath);
+      // Off Windows (plan 23 C4e) the GPU path is ONNX Runtime's WebGPU
+      // plugin provider, run by the app's own CPU runtime.
+      runtime = _gpuRuntime ??= Platform.isWindows
+          ? OnnxRuntime.load(gpuPath)
+          : OnnxRuntime.load(_onnxPath, webGpuPlugin: gpuPath);
     }
     final session = runtime.open(
       path,
