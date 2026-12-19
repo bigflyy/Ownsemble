@@ -7,6 +7,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ownsemble/karaoke/karaoke_models.dart';
 import 'package:ownsemble/lyrics/fit_model.dart';
 import 'package:ownsemble/lyrics/model_bundle.dart';
 import 'package:ownsemble/lyrics/stt_models.dart';
@@ -418,6 +419,10 @@ void main() {
         hearWordsBundle,
         whisperBundleWindows,
         whisperBundleLinux,
+        hearGpuBundleWindows,
+        hearGpuBundleLinux,
+        karaokeBestBundleWindows,
+        karaokeBestBundleLinux,
       ]) {
         final names = bundle.files.map((f) => f.fileName).toSet();
         expect(names.length, bundle.files.length);
@@ -434,6 +439,21 @@ void main() {
       // The same folder on both systems, so a copied data folder keeps the
       // 574 MB model.
       expect(whisperBundleLinux.folderName, whisperBundleWindows.folderName);
+      // Linux's GPU files: WebGPU for the ONNX models, Vulkan for Whisper,
+      // in the folders main.dart looks in (plan 23 C4e).
+      expect(
+        hearGpuBundleLinux.files.map((f) => f.fileName),
+        containsAll([
+          'webgpu/libonnxruntime_providers_webgpu.so',
+          'vulkan/libggml-vulkan.so',
+          'vulkan/LICENSE.txt',
+        ]),
+      );
+      expect(hearGpuBundleLinux.folderName, hearGpuBundleWindows.folderName);
+      expect(
+        karaokeBestBundleLinux.files.single.fileName,
+        melBandLinuxFileName,
+      );
       expect(
         whisperBundle,
         Platform.isWindows ? whisperBundleWindows : whisperBundleLinux,
@@ -463,9 +483,7 @@ void main() {
     });
 
     test('whisper.cpp is CPU only, with its licence and build record', () {
-      final names = whisperBundleWindows.files
-          .map((f) => f.fileName)
-          .toList();
+      final names = whisperBundleWindows.files.map((f) => f.fileName).toList();
       expect(names.where((n) => n.contains('vulkan')), isEmpty);
       expect(
         names,

@@ -33,6 +33,13 @@ const sttLinuxReleaseBase =
 
 Uri _linuxRelease(String asset) => Uri.parse('$sttLinuxReleaseBase$asset');
 
+/// The release with the Linux GPU files (plan 23 C4e; owner, session 133:
+/// "Publish the rewritten model").
+const linuxGpuReleaseBase =
+    'https://github.com/bigflyy/Ownsemble/releases/download/voice-remover-2/';
+
+Uri _linuxGpuRelease(String asset) => Uri.parse('$linuxGpuReleaseBase$asset');
+
 /// Room a job needs besides the models: the song decoded and its vocals
 /// kept between stages (a 6 min song: about 130 MB as 44.1 kHz stereo
 /// floats, 23 MB as 16 kHz vocals).
@@ -450,7 +457,11 @@ whisper.cpp/*.so*, whisper.cpp/LICENSE.txt, whisper.cpp/build-info.json
 /// "Auto + CPU switch", "GPU too"): ONNX Runtime's DirectML build for the
 /// separator and GigaAM, DirectML itself, and whisper.cpp's Vulkan backend
 /// of the same 1.9.5 build as the Whisper bundle's CPU libraries.
-final hearGpuBundle = ModelBundle(
+ModelBundle get hearGpuBundle =>
+    Platform.isWindows ? hearGpuBundleWindows : hearGpuBundleLinux;
+
+/// The GPU bundle on Windows (stt-models-2).
+final hearGpuBundleWindows = ModelBundle(
   name: 'hear-gpu',
   version: 1,
   files: [
@@ -534,5 +545,74 @@ vulkan/ggml-vulkan.dll, vulkan/LICENSE.txt
 
 All from https://github.com/bigflyy/Ownsemble/releases/tag/stt-models-2
 (the licence file of whisper.cpp from stt-models-1).
+''',
+);
+
+/// What hearing on the GPU adds on Linux (plan 23 C4e; owner, session 133:
+/// "Try WebGPU first, CUDA if it fails"): ONNX Runtime's WebGPU plugin
+/// provider for the separator and the karaoke voice removers (GigaAM stays
+/// on the CPU), and whisper.cpp's Vulkan backend of the same 1.9.5 build as
+/// the Linux Whisper bundle. Both reach any GPU with a Vulkan driver.
+final hearGpuBundleLinux = ModelBundle(
+  name: 'hear-gpu',
+  version: 1,
+  files: [
+    ModelFile(
+      url: _linuxGpuRelease(
+        'onnxruntime-ep-webgpu-0.6.0.libonnxruntime_providers_webgpu.so',
+      ),
+      bytes: 17387560,
+      sha256:
+          '5b711b9dcececc2d08ffb33d3847df4c7d24804c2d1ff93aa26d2d11891c9916',
+      fileName: 'webgpu/libonnxruntime_providers_webgpu.so',
+    ),
+    ModelFile(
+      url: _linuxGpuRelease('onnxruntime-ep-webgpu-0.6.0.LICENSE.txt'),
+      bytes: 1073,
+      sha256:
+          '2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c',
+      fileName: 'webgpu/LICENSE.txt',
+    ),
+    ModelFile(
+      url: _linuxGpuRelease(
+        'onnxruntime-ep-webgpu-0.6.0.ThirdPartyNotices.txt',
+      ),
+      bytes: 334795,
+      sha256:
+          'd8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270',
+      fileName: 'webgpu/ThirdPartyNotices.txt',
+    ),
+    ModelFile(
+      url: _linuxRelease('whisper.cpp-1.9.5-linux.libggml-vulkan.so'),
+      bytes: 35372616,
+      sha256:
+          'e98d91a06a0a79dd6d5645bec4962c1d052f38f84b092436c19e2080af1ab850',
+      fileName: 'vulkan/libggml-vulkan.so',
+    ),
+    ModelFile(
+      url: _release('whisper.cpp-1.9.5.LICENSE.txt'),
+      bytes: 1078,
+      sha256:
+          '94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d',
+      fileName: 'vulkan/LICENSE.txt',
+    ),
+  ],
+  notices: r'''
+Ownsemble "Hear the words" and karaoke: GPU files for Linux and their licences
+
+webgpu/libonnxruntime_providers_webgpu.so, webgpu/LICENSE.txt,
+webgpu/ThirdPartyNotices.txt
+  ONNX Runtime's WebGPU plugin provider 0.6.0, unchanged from Microsoft's
+  package onnxruntime-ep-webgpu 0.6.0 (PyPI, manylinux_2_28 x86_64), MIT
+  licence (webgpu/LICENSE.txt), Copyright (c) Microsoft Corporation; Dawn
+  and the other third-party notices in webgpu/ThirdPartyNotices.txt.
+  From https://github.com/bigflyy/Ownsemble/releases/tag/voice-remover-2
+
+vulkan/libggml-vulkan.so, vulkan/LICENSE.txt
+  The Vulkan backend of whisper.cpp 1.9.5 and ggml
+  (https://github.com/ggml-org/whisper.cpp), MIT licence (vulkan/LICENSE.txt),
+  Copyright (c) 2023-2026 The ggml authors; from the same Linux build as the
+  Whisper bundle's CPU libraries (its build-info.json lists this file).
+  From https://github.com/bigflyy/Ownsemble/releases/tag/stt-models-3
 ''',
 );

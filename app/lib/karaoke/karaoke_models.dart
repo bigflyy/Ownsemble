@@ -5,6 +5,8 @@
 /// server.
 library;
 
+import 'dart:io';
+
 import '../lyrics/fit_model.dart';
 import '../lyrics/model_bundle.dart';
 
@@ -28,28 +30,60 @@ final karaokeInstBundle = ModelBundle(
   notices: karaokeInstNotice,
 );
 
-/// The Best voice remover's graph inside its bundle folder (plan 11 D1e).
-const melBandFileName = 'melband-roformer-instvoc-duality-v2-4s.onnx';
+/// The Best voice remover's graph inside its bundle folder (plan 11 D1e),
+/// for this platform: Linux has the copy rewritten for WebGPU.
+String get melBandFileName =>
+    Platform.isWindows ? melBandWindowsFileName : melBandLinuxFileName;
+
+const melBandWindowsFileName = 'melband-roformer-instvoc-duality-v2-4s.onnx';
+
+/// The same graph with its 60-way Split as one Slice per output, which
+/// WebGPU runs (plan 23 C4e; same weights, the same output on the CPU).
+const melBandLinuxFileName =
+    'melband-roformer-instvoc-duality-v2-4s-slices.onnx';
+
+/// The Best voice remover of this platform.
+ModelBundle get karaokeBestBundle =>
+    Platform.isWindows ? karaokeBestBundleWindows : karaokeBestBundleLinux;
 
 /// Unwa's Mel-Band RoFormer InstVoc Duality V2, the network between the
 /// STFT and its inverse for 4 s chunks, exported to ONNX by
 /// experiments/karaoke/melband_onnx.py (plan 11 A5) and published in
 /// Ownsemble's own release (user 2026-11-29: "Yes, upload it publicly").
-final karaokeBestBundle = ModelBundle(
+final karaokeBestBundleWindows = ModelBundle(
   name: 'karaoke-best',
   version: 1,
   files: [
     ModelFile(
       url: Uri.parse(
-        'https://github.com/bigflyy/Ownsemble/releases/download/voice-remover-1/$melBandFileName',
+        'https://github.com/bigflyy/Ownsemble/releases/download/voice-remover-1/$melBandWindowsFileName',
       ),
       bytes: 947625440,
       sha256:
           '8af75e660a72809fe495741b26e52223d33685f947d80757606c32fa69b8aa07',
-      fileName: melBandFileName,
+      fileName: melBandWindowsFileName,
     ),
   ],
   notices: karaokeBestNotice,
+);
+
+/// The Best voice remover on Linux (plan 23 C4e; owner, session 133:
+/// "Publish the rewritten model"): the WebGPU copy from voice-remover-2.
+final karaokeBestBundleLinux = ModelBundle(
+  name: 'karaoke-best',
+  version: 1,
+  files: [
+    ModelFile(
+      url: Uri.parse(
+        'https://github.com/bigflyy/Ownsemble/releases/download/voice-remover-2/$melBandLinuxFileName',
+      ),
+      bytes: 947664332,
+      sha256:
+          'b2aba484486a6ad94f400d0fec3de56ddcf93d63995ea2acaa804f491dee6e94',
+      fileName: melBandLinuxFileName,
+    ),
+  ],
+  notices: karaokeBestLinuxNotice,
 );
 
 /// What the app says about the Best voice remover (also in its licence
@@ -66,6 +100,23 @@ melband-roformer-instvoc-duality-v2-4s.onnx
   experiments/karaoke/melband_onnx.py in the Ownsemble repository. The
   model's page states no licence; all rights stay with its author.
   Published in Ownsemble's release voice-remover-1 for use in the app.
+''';
+
+/// The Linux copy's notice: the same model, one change for WebGPU.
+const karaokeBestLinuxNotice = r'''
+Ownsemble karaoke video export: the Best voice remover
+
+melband-roformer-instvoc-duality-v2-4s-slices.onnx
+  Mel-Band RoFormer "InstVoc Duality V2" by Unwa
+  (https://huggingface.co/pcunwa/Mel-Band-Roformer-InstVoc-Duality,
+  melband_roformer_instvox_duality_v2.ckpt). Converted by Ownsemble: the
+  network between the STFT and its inverse, for 4 s chunks, with only
+  the instrumental mask kept, exported to ONNX (opset 17, float32) by
+  experiments/karaoke/melband_onnx.py in the Ownsemble repository; for
+  WebGPU each Split with more than 8 outputs replaced by one Slice per
+  output (split_to_slices.py in the release), same weights. The model's
+  page states no licence; all rights stay with its author.
+  Published in Ownsemble's release voice-remover-2 for use in the app.
 ''';
 
 /// What the app says about the model (also in its licence notices).

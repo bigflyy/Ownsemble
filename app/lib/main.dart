@@ -802,6 +802,12 @@ Future<void> main(List<String> args) async {
   // song GigaAM doubts first needs it; the worker runs on its own isolate,
   // a new one per run, closed after it so its memory goes back.
   final modelsRoot = Directory(p.join(options.dataDir, 'models'));
+  // What runs the ONNX models on the GPU, inside the GPU bundle: the
+  // DirectML build of ONNX Runtime on Windows, the WebGPU plugin provider
+  // on Linux (plan 23 C4e).
+  final gpuRuntimeFile = features.platform == AppPlatform.windows
+      ? 'directml/onnxruntime.dll'
+      : 'webgpu/libonnxruntime_providers_webgpu.so';
   // The GPU for "Hear the words" (plan 10 I2i): the user's switch, its
   // files there, and no GPU failure since the app started.
   var gpuFailed = false;
@@ -891,8 +897,10 @@ Future<void> main(List<String> args) async {
     gpuBackends: bundleFile(
       modelsRoot,
       hearGpuBundle,
-      'vulkan/ggml-vulkan.dll',
+      'vulkan/LICENSE.txt',
     ).parent.path,
+    // Linux: GigaAM stays on the CPU (plan 23 C4e, the WebGPU trial).
+    gigaamOnGpu: features.platform == AppPlatform.windows,
   );
   ModelBundle bundleOf(HearBundle bundle) => switch (bundle) {
     HearBundle.hearWords => hearWordsBundle,
@@ -959,11 +967,7 @@ Future<void> main(List<String> args) async {
           final gpu = hearOnGpuNow();
           final onnx = native.onnxRuntime;
           final gpuOnnx = gpu
-              ? bundleFile(
-                  modelsRoot,
-                  hearGpuBundle,
-                  'directml/onnxruntime.dll',
-                ).path
+              ? bundleFile(modelsRoot, hearGpuBundle, gpuRuntimeFile).path
               : null;
           // One helper (or worker isolate) per run, ended after it.
           final JobRunner worker;
@@ -1164,11 +1168,7 @@ Future<void> main(List<String> args) async {
         '${gpu ? 'GPU' : 'CPU'}',
       );
       final gpuOnnx = gpu
-          ? bundleFile(
-              modelsRoot,
-              hearGpuBundle,
-              'directml/onnxruntime.dll',
-            ).path
+          ? bundleFile(modelsRoot, hearGpuBundle, gpuRuntimeFile).path
           : null;
       final JobRunner worker;
       final Future<void> Function() closeWorker;
