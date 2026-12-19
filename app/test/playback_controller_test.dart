@@ -18,6 +18,24 @@ class FakePlayer implements PlayerService {
   final seekOffsets = <Duration>[];
   final failing = <int>{};
 
+  /// Songs that cannot start because the connection is lost (plan 20 D1).
+  final noConnection = <int>{};
+
+  /// Whether each play request was a retry of a song waiting for the
+  /// connection, in order.
+  final retries = <bool>[];
+  final cutController = StreamController<Duration>.broadcast(sync: true);
+
+  /// The song's stream broke off at [at], as the real player reports it:
+  /// the song stays, unloaded, and goes on from [at].
+  void cutAt(Duration at) {
+    _loaded = false;
+    playing.value = false;
+    resumeAt = at;
+    position = at;
+    cutController.add(at);
+  }
+
   /// The position each play request asked to start from.
   final startedFrom = <Duration?>[];
 
@@ -48,26 +66,41 @@ class FakePlayer implements PlayerService {
   @override
   Stream<void> get ended => endedController.stream;
   @override
+  Stream<Duration> get cut => cutController.stream;
+  @override
   final ValueNotifier<bool> playing = ValueNotifier(false);
 
   @override
-  Future<PlayTiming> play(Track track, {Duration? from}) async {
+  Future<PlayTiming> play(
+    Track track, {
+    Duration? from,
+    bool retry = false,
+  }) async {
     played.add(track.id);
     startedFrom.add(from);
+    retries.add(retry);
     // The real player shows the song at once, while it loads.
     _current = track;
     await holdPlay?.future;
-    final ok = !failing.contains(track.id);
+    final lost = noConnection.contains(track.id);
+    final ok = !failing.contains(track.id) && !lost;
     _loaded = ok;
     playing.value = ok;
-    if (ok) resumeAt = null;
+    // As the real player: a failed start keeps where it was to start.
+    resumeAt = ok ? null : from;
     position = from ?? Duration.zero;
     return PlayTiming(
       ok: ok,
-      cached: true,
+      cached: !lost,
       resolveMs: 0,
       toSoundMs: 1,
-      error: ok ? null : 'VK has no stream for this song',
+      error: ok
+          ? null
+          : lost
+          ? 'no connection to VK'
+          : 'VK has no stream for this song',
+      noConnection: lost,
+      retry: retry,
     );
   }
 
@@ -78,6 +111,11 @@ class FakePlayer implements PlayerService {
 
   @override
   Future<void> playOrPause() async => pauseToggles++;
+
+  /// Pauses asked for a state (the lock screen, a call).
+  final pausedTo = <bool>[];
+  @override
+  Future<void> setPaused(bool pause) async => pausedTo.add(pause);
   @override
   void restore(Track track, Duration position) {
     _current = track;
@@ -393,6 +431,244 @@ void main() {
     expect(player.played.last, 9);
     expect(player.played.where((id) => id == 9), hasLength(1));
     expect(player.played.length, lessThan(10));
+  });
+
+  // Plan 20 D1, the owner on Linux: "i switched networks and by some reason
+  // it started next song". The song stays and goes on from where it stopped
+  // once the connection is back.
+  group('a connection lost mid-song (plan 20 D1)', () {
+    const at = Duration(seconds: 80);
+
+    /// A controller made inside fakeAsync, so its listeners and timers run
+    /// on the fake clock (the one from setUp runs on the real one).
+    PlaybackController onFakeClock() {
+      playback.dispose();
+      return playback = PlaybackController(
+        player: player,
+        plays: plays,
+        clockMs: () => nowMs,
+      );
+    }
+
+    test('a song cut off goes on from where it stopped, not the next '
+        'song', () async {
+      final list = songs(3);
+      await playback.playFrom(list, 1);
+      player.cutAt(at);
+      await settle();
+      expect(player.played, [1, 1]);
+      expect(player.startedFrom.last, at);
+      expect(plays.trackIds, [1], reason: 'the same play goes on');
+      expect(plays.rows.single.ended, isNull);
+      expect(playback.waitingForConnection, isFalse);
+    });
+
+    test('while the connection stays lost it waits, tries again quietly, '
+        'and goes on from the same place', () {
+      fakeAsync((time) {
+        onFakeClock();
+        final list = songs(3);
+        playback.playFrom(list, 1);
+        time.flushMicrotasks();
+        player.noConnection.add(1);
+        player.cutAt(at);
+        time.flushMicrotasks();
+        expect(player.played, [1, 1]);
+        expect(playback.waitingForConnection, isTrue);
+        expect(player.refused, [PlaybackController.connectionLostText]);
+        time.elapse(const Duration(seconds: 3));
+        expect(player.played, [1, 1, 1]);
+        player.noConnection.clear();
+        time.elapse(const Duration(seconds: 60));
+        expect(player.played, [1, 1, 1, 1], reason: 'no tries once it plays');
+        expect(player.startedFrom.skip(1), everyElement(at));
+        expect(player.retries, [false, true, true, true]);
+        expect(playback.waitingForConnection, isFalse);
+        expect(plays.trackIds, [1]);
+      });
+    });
+
+    test('while offline mode keeps the song from playing it waits for the '
+        'connection to come back', () {
+      fakeAsync((time) {
+        onFakeClock();
+        final list = songs(3);
+        playback.playFrom(list, 1);
+        time.flushMicrotasks();
+        playback.queue.playable = (track) => false;
+        player.cutAt(at);
+        time.elapse(const Duration(minutes: 5));
+        expect(player.played, [1], reason: 'offline mode refuses it');
+        expect(playback.waitingForConnection, isTrue);
+        playback.queue.playable = null;
+        playback.connectionBack();
+        time.flushMicrotasks();
+        expect(player.played, [1, 1]);
+        expect(player.startedFrom.last, at);
+        expect(playback.waitingForConnection, isFalse);
+      });
+    });
+
+    test('another song chosen meanwhile ends the wait', () {
+      fakeAsync((time) {
+        onFakeClock();
+        final list = songs(3);
+        playback.playFrom(list, 1);
+        time.flushMicrotasks();
+        player.noConnection.add(1);
+        player.cutAt(at);
+        time.flushMicrotasks();
+        playback.playFrom(list, 2);
+        time.elapse(const Duration(minutes: 5));
+        expect(player.played, [1, 1, 2]);
+        expect(playback.waitingForConnection, isFalse);
+      });
+    });
+
+    test('auto-advance waits at a song that cannot start for a lost '
+        'connection instead of skipping it', () {
+      fakeAsync((time) {
+        onFakeClock();
+        final list = songs(4);
+        playback.playFrom(list, 0);
+        time.flushMicrotasks();
+        player.noConnection.add(1);
+        player.endedController.add(null);
+        time.flushMicrotasks();
+        expect(player.played, [0, 1], reason: 'song 2 is not started');
+        expect(playback.waitingForConnection, isTrue);
+        player.noConnection.clear();
+        playback.connectionBack();
+        time.flushMicrotasks();
+        expect(player.played, [0, 1, 1]);
+        expect(plays.trackIds, [0, 1]);
+      });
+    });
+
+    test('a pause (a call, the lock screen) ends the wait: the song does '
+        'not start by itself when the connection is back', () {
+      fakeAsync((time) {
+        onFakeClock();
+        playback.playFrom(songs(3), 1);
+        time.flushMicrotasks();
+        player.noConnection.add(1);
+        player.cutAt(at);
+        time.flushMicrotasks();
+        playback.pause();
+        time.flushMicrotasks();
+        expect(player.pausedTo, [true]);
+        expect(playback.waitingForConnection, isFalse);
+        player.noConnection.clear();
+        playback.connectionBack();
+        time.elapse(const Duration(minutes: 2));
+        expect(player.played, [1, 1], reason: 'no try after the pause');
+        expect(player.resumeAt, at, reason: 'Play goes on from there');
+      });
+    });
+
+    test('a song queued while one waits waits behind it', () {
+      fakeAsync((time) {
+        onFakeClock();
+        final list = songs(4);
+        playback.playFrom(list, 1);
+        time.flushMicrotasks();
+        player.noConnection.add(1);
+        player.cutAt(at);
+        time.flushMicrotasks();
+        playback.addToQueue(list[3]);
+        time.flushMicrotasks();
+        expect(player.played, [1, 1], reason: 'the queued song waits');
+        expect(playback.waitingForConnection, isTrue);
+      });
+    });
+
+    test('on a line that seems to work it stops trying after a while; a '
+        'song cut mid-song then stays where it stopped', () {
+      fakeAsync((time) {
+        onFakeClock();
+        playback.playFrom(songs(3), 1);
+        time.flushMicrotasks();
+        player.noConnection.add(1);
+        player.cutAt(at);
+        time.elapse(const Duration(minutes: 10));
+        expect(player.played, [
+          1,
+          for (var i = 0; i < PlaybackController.maxTries; i++) 1,
+        ]);
+        expect(playback.waitingForConnection, isFalse);
+        expect(player.resumeAt, at);
+      });
+    });
+
+    test('a song auto-advance waited at that still cannot play is skipped '
+        'after all', () {
+      fakeAsync((time) {
+        onFakeClock();
+        playback.playFrom(songs(4), 0);
+        time.flushMicrotasks();
+        player.noConnection.add(1);
+        player.endedController.add(null);
+        time.elapse(const Duration(minutes: 10));
+        expect(player.played.where((id) => id == 1), hasLength(1 + 6));
+        expect(player.played.last, 2, reason: 'the list moved on');
+        expect(playback.waitingForConnection, isFalse);
+      });
+    });
+
+    test('a try that fails for another reason ends the wait and says so; '
+        'auto-advance then moves on', () {
+      fakeAsync((time) {
+        onFakeClock();
+        playback.playFrom(songs(4), 0);
+        time.flushMicrotasks();
+        player.noConnection.add(1);
+        player.endedController.add(null);
+        time.flushMicrotasks();
+        player.noConnection.clear();
+        player.failing.add(1);
+        time.elapse(const Duration(seconds: 3));
+        expect(player.played, [0, 1, 1, 2]);
+        expect(player.retries, [false, false, true, false]);
+      });
+    });
+
+    test('Play on a waiting song while offline mode is on says why and '
+        'keeps the song, instead of moving to the next one', () {
+      fakeAsync((time) {
+        onFakeClock();
+        playback.playFrom(songs(4), 1);
+        time.flushMicrotasks();
+        playback.queue.playable = (track) => track.id != 1;
+        player.cutAt(at);
+        time.flushMicrotasks();
+        playback.playOrPause();
+        time.flushMicrotasks();
+        expect(player.played, [1], reason: 'no other song');
+        expect(player.refused.last, PlaybackController.needsInternetText);
+        expect(playback.waitingForConnection, isTrue);
+        playback.queue.playable = null;
+        playback.connectionBack();
+        time.flushMicrotasks();
+        expect(player.played, [1, 1]);
+        expect(player.startedFrom.last, at);
+      });
+    });
+
+    test('Play on a song waiting after a failed start tries it now', () {
+      fakeAsync((time) {
+        onFakeClock();
+        playback.playFrom(songs(4), 0);
+        time.flushMicrotasks();
+        player.noConnection.add(1);
+        player.endedController.add(null);
+        time.flushMicrotasks();
+        player.noConnection.clear();
+        playback.playOrPause();
+        time.flushMicrotasks();
+        expect(player.played, [0, 1, 1]);
+        expect(playback.waitingForConnection, isFalse);
+      });
+    });
   });
 
   group('play details', () {

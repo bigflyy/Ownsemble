@@ -170,7 +170,8 @@ class SlowStarts {
 
   /// A play request ended.
   void add(PlayTiming timing) {
-    if (timing.cached) return;
+    // Tries at a song waiting for the connection say nothing about speed.
+    if (timing.cached || timing.retry) return;
     if (timing.toSoundMs < slowMs) {
       if (timing.ok) _slow = 0;
       return;

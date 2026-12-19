@@ -32,6 +32,7 @@ class PlaybackController extends ChangeNotifier {
         Repeat.values.asNameMap()[readSetting?.call(repeatSetting)] ??
         Repeat.off;
     _ended = player.ended.listen((_) => unawaited(_onEnded()));
+    _cut = player.cut.listen((_) => _onCut());
     player.playing.addListener(_onPlayingChanged);
   }
 
@@ -89,6 +90,53 @@ class PlaybackController extends ChangeNotifier {
   int? _soundSinceMs;
 
   late final StreamSubscription<void> _ended;
+  late final StreamSubscription<Duration> _cut;
+
+  /// The song waiting for the connection to come back (plan 20 D1): its
+  /// stream broke off mid-song, or it could not start for a lost
+  /// connection. It goes on from where it stopped; null when none waits.
+  Track? _waiting;
+
+  /// How the waiting song starts once it can: [_waitRecord] is false when
+  /// it goes on in the play it already has (a song cut off mid-song).
+  bool _waitRecord = false;
+  PlayStart _waitStart = PlayStart.auto;
+
+  /// The next try at [_waiting], and how many tries have failed so far.
+  Timer? _retryTimer;
+  int _retries = 0;
+  bool _retrying = false;
+
+  /// Set when the connection came back while a try ran: a failed try then
+  /// tries again at once.
+  bool _backDuringTry = false;
+  bool _disposed = false;
+
+  /// Failed tries, while offline mode stays off, after which the song stops
+  /// waiting: a song that gets no sound on a line that works (a stalled
+  /// audio server, review finding) must not be tried for good. A wait
+  /// started by auto-advance then moves on to the next song, as a song that
+  /// cannot play always did. Tries offline mode skips do not count, and a
+  /// connection that comes back starts the count over.
+  static const maxTries = 6;
+
+  /// Waits between the tries at a song waiting for the connection; the
+  /// last one repeats. A connection that comes back ([connectionBack])
+  /// tries at once.
+  static const retryDelays = [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 10),
+    Duration(seconds: 20),
+    Duration(seconds: 30),
+  ];
+
+  /// What the screen says when a song's connection is lost mid-song.
+  static const connectionLostText =
+      'Connection lost. The song goes on from here once it is back';
+
+  /// Whether a song waits for the connection to come back (plan 20 D1).
+  bool get waitingForConnection => _waiting != null;
 
   /// Counts play requests, so an automatic skip stops when the user picks
   /// another song meanwhile.
@@ -203,6 +251,12 @@ class PlaybackController extends ChangeNotifier {
     if (!player.isReady) return;
     final track = player.current;
     final resumeAt = player.resumeAt;
+    // A song waiting for the connection (plan 20 D1): Play tries it now.
+    // While offline mode is on that only says why it cannot play yet; the
+    // song stays, unlike a song kept from the last run (below).
+    if (track != null && !player.loading && _waiting?.id == track.id) {
+      return _tryWaiting(now: true);
+    }
     if (track == null || resumeAt == null || player.loading) {
       return player.playOrPause();
     }
@@ -219,6 +273,17 @@ class PlaybackController extends ChangeNotifier {
     } finally {
       _resuming = false;
     }
+  }
+
+  /// Pauses (the lock screen, a call, a headset unplugged): a song waiting
+  /// for the connection stops waiting, so it does not start by itself once
+  /// the connection is back (plan 20 D1); Play goes on from its place.
+  Future<void> pause() async {
+    if (_waiting != null) {
+      _stopWaiting();
+      notifyListeners();
+    }
+    await player.setPaused(true);
   }
 
   /// The Next button: the next song of the list (wraps at the end).
@@ -559,14 +624,33 @@ class PlaybackController extends ChangeNotifier {
     Duration? from,
     bool record = true,
     PlayStart start = PlayStart.chosen,
+    bool retry = false,
   }) async {
     // Every start passes here: offline mode refuses songs that need
     // internet (plan 20), also ones a caller did not ask about.
     if (!(queue.playable?.call(track) ?? true)) return _needsInternet();
+    // Another song ends the wait for the connection; the same song (Play
+    // pressed while it waits, a try) keeps it until it plays.
+    if (_waiting?.id != track.id) _stopWaiting();
     final request = ++_request;
     _idle = false;
     if (record) _endPlay(PlayEnd.skipped);
-    final timing = await player.play(track, from: from);
+    final timing = await player.play(track, from: from, retry: retry);
+    // A song waiting for the connection: tried again later, or given up
+    // (another failure, or too many tries on a line that seems to work).
+    var giveUp = false;
+    if (request == _request && _waiting?.id == track.id && !timing.ok) {
+      _retries++;
+      if (timing.noConnection && _retries < maxTries) {
+        _scheduleTry();
+      } else {
+        giveUp = true;
+      }
+    } else if (request == _request && timing.ok) {
+      _stopWaiting();
+    }
+    final advance = giveUp && _waitRecord;
+    if (giveUp) _stopWaiting();
     if (request == _request) {
       if (timing.ok) {
         // History points at library rows; an album's song outside the
@@ -578,10 +662,15 @@ class PlaybackController extends ChangeNotifier {
         }
         saveSession();
       } else {
-        _idle = true;
+        // Not idle while the song waits for the connection: a song queued
+        // meanwhile waits behind it (review finding).
+        _idle = _waiting == null;
       }
     }
     notifyListeners();
+    // A song auto-advance waited at that cannot play after all: the list
+    // moves on, as for any song that cannot play.
+    if (advance) unawaited(_onEnded());
     return timing;
   }
 
@@ -612,8 +701,108 @@ class PlaybackController extends ChangeNotifier {
       // Stop once a song plays, when the user picked another song meanwhile,
       // or when repeat one would retry the same failing song.
       if (timing.ok || request != _request) return;
+      // A lost connection is no reason to skip the song (plan 20 D1): it
+      // waits and starts once the connection is back.
+      if (timing.noConnection) {
+        _wait(
+          track,
+          record: true,
+          start: fromQueue ? PlayStart.queued : PlayStart.auto,
+        );
+        return;
+      }
       if (held != null) return;
       if (queue.repeat == Repeat.one && queue.queued.isEmpty) return;
+    }
+  }
+
+  /// The song's stream broke off before its end (plan 20 D1): it stays, and
+  /// goes on from where it stopped, in the play it already has.
+  void _onCut() {
+    final track = player.current;
+    if (track == null) return;
+    player.reportRefused(
+      const PlayTiming(
+        ok: false,
+        cached: false,
+        resolveMs: 0,
+        toSoundMs: 0,
+        error: connectionLostText,
+        noConnection: true,
+      ),
+    );
+    _waiting = track;
+    _waitRecord = false;
+    _retries = 0;
+    notifyListeners();
+    unawaited(_tryWaiting());
+  }
+
+  /// [track] could not start for a lost connection: it waits, and the
+  /// next try comes after a while.
+  void _wait(Track track, {required bool record, required PlayStart start}) {
+    _waiting = track;
+    _waitRecord = record;
+    _waitStart = start;
+    _retries = 0;
+    _scheduleTry();
+    notifyListeners();
+  }
+
+  void _scheduleTry() {
+    _retryTimer?.cancel();
+    if (_disposed) return;
+    final delay = _backDuringTry
+        ? Duration.zero
+        : retryDelays[(_retries - 1).clamp(0, retryDelays.length - 1)];
+    _backDuringTry = false;
+    _retryTimer = Timer(delay, () => unawaited(_tryWaiting()));
+  }
+
+  void _stopWaiting() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _waiting = null;
+  }
+
+  /// The connection is back (offline mode turned off): a song waiting for
+  /// it is tried at once.
+  void connectionBack() {
+    if (_waiting == null) return;
+    _retries = 0;
+    if (_retrying) {
+      _backDuringTry = true;
+      return;
+    }
+    unawaited(_tryWaiting());
+  }
+
+  /// One try at the waiting song, from where it stopped. While offline
+  /// mode keeps it from playing nothing is tried: [connectionBack] comes
+  /// when the connection is back.
+  /// With [now] (Play pressed), offline mode does not hold it back: the
+  /// refusal then says why.
+  Future<void> _tryWaiting({bool now = false}) async {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final track = _waiting;
+    if (track == null || _retrying || _disposed) return;
+    if (player.current?.id != track.id) {
+      _stopWaiting();
+      return;
+    }
+    if (!now && !(queue.playable?.call(track) ?? true)) return;
+    _retrying = true;
+    try {
+      await _play(
+        track,
+        from: player.resumeAt,
+        record: _waitRecord,
+        start: _waitStart,
+        retry: true,
+      );
+    } finally {
+      _retrying = false;
     }
   }
 
@@ -691,8 +880,11 @@ class PlaybackController extends ChangeNotifier {
   @override
   void dispose() {
     player.playing.removeListener(_onPlayingChanged);
+    _disposed = true;
     _saveTimer?.cancel();
+    _retryTimer?.cancel();
     _ended.cancel();
+    _cut.cancel();
     super.dispose();
   }
 }

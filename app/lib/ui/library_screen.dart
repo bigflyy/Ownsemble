@@ -371,12 +371,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
           return;
         }
         final error = timing.error;
-        if (timing.ok || error == null || error == 'superseded' || !mounted) {
+        // A try at a song waiting for the connection that failed for the
+        // connection again is no news: the user was told once when it
+        // began to wait (plan 20 D1). Any other failure is said.
+        if (timing.ok ||
+            error == null ||
+            error == 'superseded' ||
+            (timing.retry && timing.noConnection) ||
+            !mounted) {
           return;
         }
+        // A song cut off by a lost connection waits, it did not fail.
+        final text = error == PlaybackController.connectionLostText
+            ? error
+            : 'Cannot play: $error';
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('Cannot play: $error')));
+          ..showSnackBar(SnackBar(content: Text(text)));
       }),
     );
     FocusManager.instance.addEarlyKeyEventHandler(_onEarlyKey);

@@ -445,10 +445,22 @@ Future<void> main(List<String> args) async {
   playback.restoreSession(library.byId);
   // After the restore, which puts back the list as it was; offline mode
   // then keeps it to songs that play without internet.
-  void followOffline() =>
-      playback.queue.playable = offline.on ? offline.keeps : null;
+  // A song waiting for the connection (plan 20 D1) goes on once offline
+  // mode is off again.
+  void followOffline() {
+    playback.queue.playable = offline.on ? offline.keeps : null;
+    if (!offline.on) playback.connectionBack();
+  }
+
   followOffline();
   offline.addListener(followOffline);
+  // A song that lost its connection makes the watch check at once, so
+  // offline mode follows a line that is down for streams alone.
+  player.timings.listen((timing) {
+    if (!timing.ok && timing.noConnection && !timing.retry) {
+      connection.checkNow('a song lost its connection');
+    }
+  });
   // A sync or a removed account reloads the library; the play list then
   // takes over the new songs, or it would keep the old library in memory.
   library.onTracksReplaced = playback.refreshTracks;
@@ -1589,10 +1601,15 @@ Future<void> _afterFirstFrame({
         duration: () => player.duration,
         // A song restored from the last run (or whose start failed) starts
         // at its place; any other resumes, or lets a starting song go.
-        play: () => player.resumeAt != null && !player.loading
+        // A song waiting for the connection is tried now (plan 20 D1).
+        play: () =>
+            (player.resumeAt != null || playback.waitingForConnection) &&
+                !player.loading
             ? playback.playOrPause()
             : player.setPaused(false),
-        pause: () => player.setPaused(true),
+        // Also ends a wait for the connection: a call or a headset
+        // unplugged must not be undone when the connection comes back.
+        pause: playback.pause,
         next: () async => playback.next(),
         previous: () async => playback.previous(),
         seek: playback.seek,

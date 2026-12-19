@@ -70,7 +70,11 @@ class _ShotPlayer extends PlayerService {
   Stream<Track?> get currentStream => _changes.stream;
 
   @override
-  Future<PlayTiming> play(Track track, {Duration? from}) async {
+  Future<PlayTiming> play(
+    Track track, {
+    Duration? from,
+    bool retry = false,
+  }) async {
     _track = track;
     _changes.add(track);
     return const PlayTiming(ok: true, cached: true, resolveMs: 0, toSoundMs: 1);

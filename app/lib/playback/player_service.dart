@@ -8,6 +8,7 @@ import '../library/library_schema.dart' show resolveAudioPath;
 import '../library/song_version.dart';
 import '../library/track.dart';
 import '../storage/audio_storage.dart';
+import '../vk/connection_watch.dart' show mayBeNoConnection;
 import '../vk/vk_client.dart';
 import 'mp3_length.dart';
 import 'stream_proxy.dart';
@@ -30,7 +31,17 @@ class PlayTiming {
     this.fileSeconds,
     this.version,
     this.versionNews,
+    this.noConnection = false,
+    this.retry = false,
   });
+
+  /// Whether the start failed because the connection seems lost (plan 20
+  /// D1): the song can go on once it is back, unlike a song VK refuses.
+  final bool noConnection;
+
+  /// Whether this was another try at a song waiting for the connection
+  /// (plan 20 D1). Its failure is not news to the user, who was told once.
+  final bool retry;
 
   final bool ok;
 
@@ -118,6 +129,40 @@ String noStreamReason(VkStream stream) => switch (stream) {
   VkStream(restrictedCode: 3) => 'VK offers this song only with a subscription',
   _ => 'VK does not offer this song',
 };
+
+/// Whether a streamed song that reached the end of what mpv has at
+/// [position] was cut off instead of played to its end (plan 20 D1): the
+/// file never reached mpv through to its last byte ([reachedEnd] false:
+/// the audio server broke off or went quiet), and more than [endSlack] of
+/// the song's [length] is left. A cut in the last seconds is as good as
+/// the end. [resumedFrom] is where this load of the song went on from after
+/// a cut, when it did: no progress since then means mpv's length is wrong
+/// and this is the end, so a song can never be stuck going on from the same
+/// place.
+@visibleForTesting
+bool cutBeforeEnd({
+  required bool reachedEnd,
+  required Duration position,
+  required Duration length,
+  Duration? resumedFrom,
+}) =>
+    !reachedEnd &&
+    length > Duration.zero &&
+    position < length - endSlack &&
+    (resumedFrom == null ||
+        position > resumedFrom + const Duration(seconds: 1));
+
+/// See [cutBeforeEnd].
+const endSlack = Duration(seconds: 3);
+
+/// Whether a start that failed with [error] failed for a lost connection
+/// rather than for the song (plan 20 D1). Songs from disk need none.
+bool failedForConnection(Object error, {required bool cached}) =>
+    !cached &&
+    switch (error) {
+      AudioServerException(:final status) => status == 0,
+      _ => mayBeNoConnection(error),
+    };
 
 /// mpv options tuned for fast start of single audio files.
 const defaultMpvOptions = <String, String>{
@@ -258,6 +303,11 @@ class PlayerService {
   final _currentController = StreamController<Track?>.broadcast();
   final _timingController = StreamController<PlayTiming>.broadcast();
   final _endedController = StreamController<void>.broadcast();
+  final _cutController = StreamController<Duration>.broadcast();
+
+  /// Where the loaded song went on from when its load was a try after a
+  /// cut ([play] with retry); null for any other load. See [cutBeforeEnd].
+  Duration? _resumedFrom;
 
   /// Whether audio is playing (not paused, not idle).
   final ValueNotifier<bool> playing = ValueNotifier(false);
@@ -326,6 +376,11 @@ class PlayerService {
   /// Fires when the current song plays to its end.
   Stream<void> get ended => _endedController.stream;
 
+  /// Fires with the position when the current song's stream broke off
+  /// before its end (plan 20 D1). The song stays current, unloaded, and
+  /// goes on from there ([resumeAt]) at the next play request.
+  Stream<Duration> get cut => _cutController.stream;
+
   /// Loads libmpv and creates the player at [volume] (muted when [mute]).
   /// Called after the first frame so it does not delay startup.
   Future<void> init({double volume = 100, bool mute = false}) async {
@@ -373,10 +428,31 @@ class PlayerService {
       if (value == _loadingUri) _loadingUriActive = true;
     });
     await _mpv.observeProperty('eof-reached', (value) async {
-      if (value == 'yes') {
-        playing.value = false;
-        _endedController.add(null);
+      if (value != 'yes') return;
+      playing.value = false;
+      // Only a loaded song ends. While one loads, its own start reports
+      // what went wrong, and an end from the song before must not move the
+      // list on (review finding, plan 20 D1).
+      if (_loading || !_loaded) return;
+      final at = _player.state.position;
+      if (_currentStream != null &&
+          cutBeforeEnd(
+            reachedEnd: _currentStream!.deliveredToEnd,
+            position: at,
+            length: duration,
+            resumedFrom: _resumedFrom,
+          )) {
+        _log?.writeln(
+          '${_logClock.elapsedMilliseconds} stream cut off at '
+          '${at.inMilliseconds} ms of ${duration.inMilliseconds} ms',
+        );
+        _loaded = false;
+        _resumeAt = at;
+        _countHeard();
+        _cutController.add(at);
+        return;
       }
+      _endedController.add(null);
     });
     _ready = true;
   }
@@ -384,8 +460,16 @@ class PlayerService {
   /// Starts [track] and completes once sound is playing (or it failed). With
   /// [from] it starts at that position instead of the beginning; a failed
   /// start keeps it as [resumeAt], so the next try goes on from there too.
-  Future<PlayTiming> play(Track track, {Duration? from}) =>
-      _play(track, from: from, round: 0, clock: Stopwatch()..start());
+  /// [retry]: another try at a song waiting for the connection (plan 20
+  /// D1), marked so in its [PlayTiming].
+  Future<PlayTiming> play(Track track, {Duration? from, bool retry = false}) =>
+      _play(
+        track,
+        from: from,
+        round: 0,
+        clock: Stopwatch()..start(),
+        retry: retry,
+      );
 
   /// How often one play may switch to another file of the song: its own file
   /// found swapped, then a chosen upload gone or changed as well.
@@ -401,6 +485,7 @@ class PlayerService {
     required int round,
     required Stopwatch clock,
     String? news,
+    bool retry = false,
   }) async {
     final generation = ++_generation;
     _loading = true;
@@ -635,6 +720,7 @@ class PlayerService {
         _loaded = true;
         _loading = false;
         _resumeAt = null;
+        _resumedFrom = retry ? startAt ?? Duration.zero : null;
         _countHeard();
         final wanted = _wantedAt;
         _wantedAt = null;
@@ -665,6 +751,7 @@ class PlayerService {
           fileSeconds: measured?.seconds ?? fileSeconds,
           version: choice?.state,
           versionNews: news,
+          retry: retry,
         ),
       );
     } catch (error) {
@@ -706,6 +793,7 @@ class PlayerService {
           round: round + 1,
           clock: clock,
           news: next,
+          retry: retry,
         );
       }
       if (generation == _generation) {
@@ -730,6 +818,8 @@ class PlayerService {
           playlistLinks: playlistLinks,
           sourceId: routed?.route.sourceId,
           skippedAccounts: routed?.skipped ?? 0,
+          noConnection: failedForConnection(error, cached: cached),
+          retry: retry,
         ),
       );
     }
@@ -964,6 +1054,7 @@ class PlayerService {
     await _currentController.close();
     await _timingController.close();
     await _endedController.close();
+    await _cutController.close();
     playing.dispose();
   }
 }

@@ -26,7 +26,11 @@ class ShowingPlayer extends PlayerService {
   Stream<Duration> get positions => const Stream.empty();
 
   @override
-  Future<PlayTiming> play(Track track, {Duration? from}) async {
+  Future<PlayTiming> play(
+    Track track, {
+    Duration? from,
+    bool retry = false,
+  }) async {
     _shown = track;
     _shows.add(track);
     playing.value = true;

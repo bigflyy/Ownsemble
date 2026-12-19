@@ -35,7 +35,11 @@ class PhonePlayer extends PlayerService {
   Stream<Track?> get currentStream => _changes.stream;
 
   @override
-  Future<PlayTiming> play(Track track, {Duration? from}) async {
+  Future<PlayTiming> play(
+    Track track, {
+    Duration? from,
+    bool retry = false,
+  }) async {
     _track = track;
     played.add(track.id);
     _changes.add(track);

@@ -83,7 +83,11 @@ class _ShownPlayer extends PlayerService {
   Duration get duration => const Duration(minutes: 3);
 
   @override
-  Future<PlayTiming> play(Track track, {Duration? from}) async {
+  Future<PlayTiming> play(
+    Track track, {
+    Duration? from,
+    bool retry = false,
+  }) async {
     _track = track;
     _tracks.add(track);
     return const PlayTiming(ok: true, cached: true, resolveMs: 0, toSoundMs: 1);
