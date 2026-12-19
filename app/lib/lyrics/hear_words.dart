@@ -61,6 +61,7 @@ class HearWordsPaths {
     this.bundles = '',
     this.gpu = false,
     this.gpuBackends,
+    this.gigaamOnGpu = true,
   });
 
   /// Kim_Vocal_2.onnx, silero_vad_scan.onnx, the GigaAM folder.
@@ -92,6 +93,11 @@ class HearWordsPaths {
 
   /// The GPU bundle's folder with ggml-vulkan.dll.
   final String? gpuBackends;
+
+  /// Whether GigaAM's encoder joins the GPU when [gpu] is on. Off on Linux
+  /// (plan 23 C4e): WebGPU lacks some of its int8 operations, runs it
+  /// slower than the CPU and changes its output by about 3 %.
+  final bool gigaamOnGpu;
 }
 
 /// Where a run is: [step] is 'separate', 'gigaam', 'whisper' or
@@ -222,8 +228,9 @@ class HearWords {
     String step,
     WorkerJob<R> Function(bool gpu) job, {
     void Function()? cleanUp,
+    bool gpuAllowed = true,
   }) async {
-    if (paths.gpu && !_gpuFailed) {
+    if (gpuAllowed && paths.gpu && !_gpuFailed) {
       try {
         final result = await run._stage(step, runner, job(true), gpu: true);
         _onGpu.add(step);
@@ -404,6 +411,7 @@ class HearWords {
         threads: paths.threads,
         directMlDevice: gpu ? directMlBestGpu : null,
       ),
+      gpuAllowed: paths.gigaamOnGpu,
     );
     final heardRu = gigaam.result;
     inside.add(
