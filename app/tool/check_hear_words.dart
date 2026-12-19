@@ -28,6 +28,7 @@ import 'package:ownsemble/lyrics/model_bundle.dart';
 import 'package:ownsemble/lyrics/stt_models.dart';
 import 'package:ownsemble/lyrics/stt_worker.dart';
 import 'package:ownsemble/platform/process_memory.dart';
+import 'package:ownsemble/platform/native_files.dart';
 import 'package:path/path.dart' as p;
 
 final _cyrillic = RegExp(r'\p{Script=Cyrillic}', unicode: true);
@@ -64,7 +65,7 @@ Future<void> main(List<String> args) async {
     exit(1);
   }
   final threads = int.tryParse(values['--threads'] ?? '') ?? 8;
-  final release = p.join('build', 'windows', 'x64', 'runner', 'Release');
+  final native = NativeFiles.ofReleaseBuild();
   final out = Directory(outDir)..createSync(recursive: true);
   final temp = Directory(p.join(out.path, 'temp'))..createSync();
   final paths = HearWordsPaths(
@@ -75,7 +76,7 @@ Future<void> main(List<String> args) async {
       hearWordsBundle,
       'gigaam/model.json',
     ).parent.path,
-    mpv: p.absolute(release, 'libmpv-2.dll'),
+    mpv: native.mpv,
     tempDir: temp.path,
     whisperBridge: bridge,
     whisperLibraries: bundleFile(
@@ -95,12 +96,9 @@ Future<void> main(List<String> args) async {
   );
   // An AOT build has no native assets: SQLite from the app's folder,
   // found by the process lookup once loaded.
-  DynamicLibrary.open(p.absolute(release, 'sqlite3.dll'));
+  DynamicLibrary.open(native.sqlite3);
   final store = LibraryStore.open(':memory:');
-  final worker = SttWorker(
-    onnxRuntimePath: p.absolute(release, 'onnxruntime.dll'),
-    log: print,
-  );
+  final worker = SttWorker(onnxRuntimePath: native.onnxRuntime, log: print);
   var failed = false;
   try {
     for (final song in songs) {

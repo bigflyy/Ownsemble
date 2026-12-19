@@ -33,6 +33,7 @@ import 'package:ownsemble/lyrics/stt_models.dart';
 import 'package:ownsemble/lyrics/stt_worker.dart';
 import 'package:ownsemble/lyrics/whisper_cpp.dart';
 import 'package:ownsemble/lyrics/whisper_job.dart';
+import 'package:ownsemble/platform/native_files.dart';
 import 'package:path/path.dart' as p;
 
 String _hex(Uint8List bytes) =>
@@ -99,8 +100,8 @@ Future<void> main(List<String> args) async {
     hearWordsBundle,
     'silero_vad_scan.onnx',
   ).path;
-  final release = p.join('build', 'windows', 'x64', 'runner', 'Release');
-  final onnxPath = p.absolute(release, 'onnxruntime.dll');
+  final native = NativeFiles.ofReleaseBuild();
+  final onnxPath = native.onnxRuntime;
   final out = Directory(outDir)..createSync(recursive: true);
 
   final worker = SttWorker(onnxRuntimePath: onnxPath, log: print);

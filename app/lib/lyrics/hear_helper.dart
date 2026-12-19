@@ -34,9 +34,6 @@ import 'stt_worker.dart';
 /// plan 11 D1e).
 const hearHelperVersion = 3;
 
-/// The helper's file name beside ownsemble.exe.
-const hearHelperName = 'ownsemble_hear.exe';
-
 // --- The helper's side --------------------------------------------------
 
 /// Serves jobs from [lines] (the helper's input) until it ends, writing

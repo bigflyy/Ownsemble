@@ -11,7 +11,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:path/path.dart' as p;
+
+import '../platform/native_files.dart';
 
 /// The bridge's OW_BRIDGE_VERSION this binding is written for.
 const _bridgeVersion = 3;
@@ -57,9 +58,8 @@ typedef WhisperToken = ({
 String get whisperBridgeName =>
     Platform.isWindows ? 'ownsemble_whisper.dll' : 'libownsemble_whisper.so';
 
-/// The bridge beside the app's executable.
-String get appWhisperBridgePath =>
-    p.join(p.dirname(Platform.resolvedExecutable), whisperBridgeName);
+/// The bridge of the running app (beside ownsemble.exe; in lib/ on Linux).
+String get appWhisperBridgePath => NativeFiles.ofRunningApp().whisperBridge;
 
 typedef _IntVoidC = Int32 Function();
 typedef _IntVoid = int Function();

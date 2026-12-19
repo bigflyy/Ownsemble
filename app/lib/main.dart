@@ -47,6 +47,7 @@ import 'platform/desktop_auto_start.dart';
 import 'platform/end_process.dart';
 import 'platform/free_space.dart';
 import 'platform/media_session.dart';
+import 'platform/native_files.dart';
 import 'platform/platform_features.dart';
 import 'platform/secret_service_cipher.dart';
 import 'platform/device_names.dart';
@@ -725,9 +726,9 @@ Future<void> main(List<String> args) async {
   );
   playback.onDownloaded = lyrics.keepFor;
   // Plan 10 G2: Fit to this recording. The model is downloaded into the
-  // data folder on the first fit the user agrees to; onnxruntime.dll and
-  // libmpv-2.dll are beside the app.
-  final appDir = p.dirname(Platform.resolvedExecutable);
+  // data folder on the first fit the user agrees to; ONNX Runtime and
+  // libmpv come with the app (native_files.dart says where).
+  final native = NativeFiles.ofRunningApp();
   final modelFile = File(
     p.join(options.dataDir, 'models', alignerModel.fileName),
   );
@@ -781,9 +782,9 @@ Future<void> main(List<String> args) async {
         audioPath,
         lines,
         FitTools(
-          onnxRuntimePath: p.join(appDir, 'onnxruntime.dll'),
+          onnxRuntimePath: native.onnxRuntime,
           modelPath: modelFile.path,
-          mpvPath: p.join(appDir, 'libmpv-2.dll'),
+          mpvPath: native.mpv,
           tempDir: tempDir.path,
         ),
         onProgress: onProgress,
@@ -807,7 +808,7 @@ Future<void> main(List<String> args) async {
   // the GPU drivers' memory goes back when a song is done. Without it (a
   // build that lacks it) the app hears in its own process, on the CPU only:
   // the GPU drivers would stay loaded in the player.
-  final hearHelperPath = p.join(appDir, hearHelperName);
+  final hearHelperPath = native.hearHelper;
   // For measurements only: OWNSEMBLE_HEAR_IN_APP=1 hears in the app's own
   // process, the GPU included, as before the helper (an A/B of its cost).
   final hearInAppForChecks =
@@ -819,7 +820,10 @@ Future<void> main(List<String> args) async {
   if (hearInAppForChecks) {
     logPerf('hear words: OWNSEMBLE_HEAR_IN_APP=1, hearing in the app');
   } else if (features.lyricsTools && !hearInHelper) {
-    logPerf('hear words: no $hearHelperName, hearing in the app, CPU only');
+    logPerf(
+      'hear words: no ${p.basename(hearHelperPath)}, hearing in the app, '
+      'CPU only',
+    );
   }
   bool hearOnGpuNow() =>
       (hearInHelper || hearInAppForChecks) &&
@@ -865,9 +869,9 @@ Future<void> main(List<String> args) async {
       hearWordsBundle,
       'gigaam/model.json',
     ).parent.path,
-    mpv: p.join(appDir, 'libmpv-2.dll'),
+    mpv: native.mpv,
     tempDir: tempDir,
-    whisperBridge: p.join(appDir, 'ownsemble_whisper.dll'),
+    whisperBridge: native.whisperBridge,
     whisperLibraries: bundleFile(
       modelsRoot,
       whisperBundle,
@@ -952,7 +956,7 @@ Future<void> main(List<String> args) async {
             ),
           )..createSync(recursive: true);
           final gpu = hearOnGpuNow();
-          final onnx = p.join(appDir, 'onnxruntime.dll');
+          final onnx = native.onnxRuntime;
           final gpuOnnx = gpu
               ? bundleFile(
                   modelsRoot,
@@ -1092,7 +1096,7 @@ Future<void> main(List<String> args) async {
     audioOf: audioOf,
     routeKeyOf: lyrics.routeKeyOf,
     decode: (audioPath, outPath) =>
-        decodeForKaraoke(p.join(appDir, 'libmpv-2.dll'), audioPath, outPath),
+        decodeForKaraoke(native.mpv, audioPath, outPath),
     background: karaokeBackground,
     measure: karaokeMeasure.call,
     scratchRoot: () => karaokeScratch,
@@ -1145,7 +1149,7 @@ Future<void> main(List<String> args) async {
     separate: (audioPath, outPath, onProgress, stop, remover) async {
       final temp = Directory(p.join(p.dirname(outPath), 'separate'))
         ..createSync(recursive: true);
-      final onnx = p.join(appDir, 'onnxruntime.dll');
+      final onnx = native.onnxRuntime;
       final gpu = hearOnGpuNow();
       // Best only on the GPU; the CPU try after a GPU failure takes Fast.
       final best = gpu && remover == VoiceRemover.best;
@@ -1200,7 +1204,7 @@ Future<void> main(List<String> args) async {
                     instHq4FileName,
                   ).path,
             remover: onGpu && best ? VoiceRemover.best : VoiceRemover.fast,
-            mpvPath: p.join(appDir, 'libmpv-2.dll'),
+            mpvPath: native.mpv,
             tempDir: temp.path,
             threads: settings.hearThreads,
             directMlDevice: onGpu ? directMlBestGpu : null,

@@ -26,6 +26,7 @@ import 'package:ownsemble/lyrics/gigaam_job.dart';
 import 'package:ownsemble/lyrics/model_bundle.dart';
 import 'package:ownsemble/lyrics/stt_models.dart';
 import 'package:ownsemble/lyrics/stt_worker.dart';
+import 'package:ownsemble/platform/native_files.dart';
 import 'package:path/path.dart' as p;
 
 Future<void> main(List<String> args) async {
@@ -71,8 +72,8 @@ Future<void> main(List<String> args) async {
     hearWordsBundle,
     'silero_vad_scan.onnx',
   ).path;
-  final release = p.join('build', 'windows', 'x64', 'runner', 'Release');
-  final onnxPath = p.absolute(release, 'onnxruntime.dll');
+  final native = NativeFiles.ofReleaseBuild();
+  final onnxPath = native.onnxRuntime;
   final gpuOnnx = values['--gpu-onnx'];
   final directMl = int.tryParse(values['--dml'] ?? '');
   final out = Directory(outDir)..createSync(recursive: true);

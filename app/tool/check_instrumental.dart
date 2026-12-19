@@ -18,6 +18,7 @@ import 'dart:io';
 
 import 'package:ownsemble/karaoke/instrumental_job.dart';
 import 'package:ownsemble/lyrics/stt_worker.dart';
+import 'package:ownsemble/platform/native_files.dart';
 import 'package:path/path.dart' as p;
 
 Future<void> main(List<String> args) async {
@@ -35,14 +36,14 @@ Future<void> main(List<String> args) async {
     exit(2);
   }
   final threads = int.tryParse(valueOf('--threads') ?? '') ?? 8;
-  final release = p.join('build', 'windows', 'x64', 'runner', 'Release');
+  final native = NativeFiles.ofReleaseBuild();
   final gpuOnnx = valueOf('--gpu-onnx');
   final directMl = int.tryParse(valueOf('--dml') ?? '');
   final remover = VoiceRemover.values.byName(valueOf('--remover') ?? 'fast');
   final out = Directory(outDir)..createSync(recursive: true);
   final temp = Directory(p.join(outDir, 'tmp'))..createSync();
   final worker = SttWorker(
-    onnxRuntimePath: p.absolute(release, 'onnxruntime.dll'),
+    onnxRuntimePath: native.onnxRuntime,
     gpuOnnxRuntimePath: gpuOnnx == null ? null : p.absolute(gpuOnnx),
     log: print,
   );
@@ -53,7 +54,7 @@ Future<void> main(List<String> args) async {
           audioPath: p.join(audioDir, '$name.mp3'),
           outPath: p.join(out.path, '$name.inst.f32'),
           modelPath: p.absolute(model),
-          mpvPath: p.absolute(release, 'libmpv-2.dll'),
+          mpvPath: native.mpv,
           tempDir: temp.path,
           threads: threads,
           directMlDevice: directMl,
