@@ -58,6 +58,7 @@ import 'package:ownsemble/ui/shell_settings.dart';
 import 'package:ownsemble/ui/sources_scope.dart';
 import 'package:ownsemble/ui/theme.dart';
 import 'package:ownsemble/vk/vk_client.dart';
+import 'package:ownsemble/platform/platform_features.dart';
 import 'package:path/path.dart' as p;
 
 import '../test/stt_fakes.dart';
@@ -122,7 +123,7 @@ class _ShownExporter extends KaraokeExporter {
         background: (cover, shape) async => Uint8List(0),
         measure: (text, size) => 0,
         scratchRoot: () => Directory.systemTemp,
-        outputFolder: () => Directory(r'C:\Users\User\Videos\Ownsemble'),
+        outputFolder: () => Directory(videosRoot),
         separatorReady: () => false,
         downloadSeparator: (onProgress, stop) async {},
         separate: (audio, out, onProgress, stop, remover) async {},
@@ -243,6 +244,12 @@ Map<String, Object?> _plainReply() => {
   },
 };
 
+/// Where the shots say the videos go: the user's Videos folder as each
+/// system names it.
+final videosRoot = Platform.isWindows
+    ? r'C:\Users\User\Videos\Ownsemble'
+    : '/home/user/Videos/Ownsemble';
+
 void main() {
   setUpAll(() async {
     await loadFont('Golos Text', [
@@ -255,7 +262,7 @@ void main() {
         '..',
         '..',
         'material_fonts',
-        'materialicons-regular.otf',
+        'MaterialIcons-Regular.otf',
       ),
     );
     if (File(icons).existsSync()) await loadFont('MaterialIcons', [icons]);
@@ -554,7 +561,8 @@ void main() {
     final karaoke = KaraokeExports(
       exporter: exporter,
       outputFolder: exporter.outputFolder,
-      toolMegabytes: 10,
+      // Linux uses the system's ffmpeg: nothing to download (plan 23 C4f).
+      toolMegabytes: PlatformFeatures.current.systemVideoMaker ? 0 : 10,
       separatorMegabytes: 59,
       bestMegabytes: 948,
       separatesOnGpu: bestSteps.contains(step) && step != 'karaokenobest'
@@ -732,9 +740,7 @@ void main() {
         await settle();
         if (step == 'batchdone') {
           exporter.ends.complete(
-            KaraokeDone([
-              File(r'C:\Users\User\Videos\Ownsemble\Лето\last.mp4'),
-            ]),
+            KaraokeDone([File(p.join(videosRoot, 'Лето', 'last.mp4'))]),
           );
           await settle();
         }
@@ -764,12 +770,16 @@ void main() {
                   : null,
               [
                 File(
-                  r'C:\Users\User\Videos\Ownsemble\Северные комнаты - '
-                  'Огни пристани (karaoke).mp4',
+                  p.join(
+                    videosRoot,
+                    'Северные комнаты - Огни пристани (karaoke).mp4',
+                  ),
                 ),
                 File(
-                  r'C:\Users\User\Videos\Ownsemble\Северные комнаты - '
-                  'Огни пристани (karaoke, vertical).mp4',
+                  p.join(
+                    videosRoot,
+                    'Северные комнаты - Огни пристани (karaoke, vertical).mp4',
+                  ),
                 ),
               ],
             ),

@@ -228,7 +228,7 @@ void main() {
         '..',
         '..',
         'material_fonts',
-        'materialicons-regular.otf',
+        'MaterialIcons-Regular.otf',
       ),
     );
     if (File(icons).existsSync()) await loadFont('MaterialIcons', [icons]);
