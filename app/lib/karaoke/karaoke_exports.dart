@@ -248,10 +248,20 @@ void showFileInFolder(File file) {
   unawaited(_showOnLinux(file));
 }
 
+/// The file list FileManager1.ShowItems takes, as gdbus reads it: a
+/// GVariant list of one single-quoted string, the file's URI. Uri.file
+/// leaves an apostrophe as it is, which would end the string early
+/// ("Don't Stop"), so it becomes %27 (review finding, plan 23 C4h).
+@visibleForTesting
+String showItemsArgument(String absolutePath) {
+  final uri = Uri.file(
+    absolutePath,
+    windows: false,
+  ).toString().replaceAll("'", '%27');
+  return "['$uri']";
+}
+
 Future<void> _showOnLinux(File file) async {
-  // A GVariant string list: the file's URI in single quotes (a URI has no
-  // quote of its own: Uri.file escapes it).
-  final uri = Uri.file(file.absolute.path).toString();
   try {
     final shown = await Process.run('gdbus', [
       'call',
@@ -262,7 +272,7 @@ Future<void> _showOnLinux(File file) async {
       '/org/freedesktop/FileManager1',
       '--method',
       'org.freedesktop.FileManager1.ShowItems',
-      "['$uri']",
+      showItemsArgument(file.absolute.path),
       '',
     ]);
     if (shown.exitCode == 0) return;
