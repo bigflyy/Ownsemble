@@ -367,9 +367,15 @@ class _KaraokeDialogState extends State<KaraokeDialog> {
             "it in Ownsemble's video-tools-1 release).",
       ...karaokeRemoverLicences(downloads),
       if (downloads.any((item) => item.$1 == 'the GPU add-on'))
-        'The GPU add-on is ONNX Runtime (MIT) and DirectML (Microsoft): '
-            'the voice comes out about ten times faster on the GPU; Hear '
-            'the words uses it too. If the GPU fails, the CPU takes over.',
+        Platform.isWindows
+            ? 'The GPU add-on is ONNX Runtime (MIT) and DirectML (Microsoft): '
+                  'the voice comes out about ten times faster on the GPU; Hear '
+                  'the words uses it too. If the GPU fails, the CPU takes over.'
+            // Linux (plan 23 C4e): 5-7x the CPU on song #57.
+            : "The GPU add-on is ONNX Runtime's WebGPU plugin (MIT, with "
+                  "Dawn) and whisper.cpp's Vulkan library (MIT): the voice "
+                  'comes out about six times faster on the GPU; Hear the '
+                  'words uses it too. If the GPU fails, the CPU takes over.',
       if (downloads.any((item) => item.$1 == 'the fit model'))
         'The fit model is MMS_FA (Pratap et al., Meta AI, 2023), for '
             'non-commercial use (CC BY-NC 4.0).',

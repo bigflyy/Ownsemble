@@ -508,7 +508,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
-        // Hear the words needs its tools beside the app (Windows only).
+        // Hear the words needs its tools beside the app (not on Android).
         if (widget._offered.lyricsTools) ...[
           _SettingRow(
             label: 'Hear the words on',

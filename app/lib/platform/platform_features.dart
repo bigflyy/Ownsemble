@@ -82,15 +82,15 @@ class PlatformFeatures {
       phoneLayout: true,
       mediaSession: true,
     ),
-    // Plan 23: library, playback, the VK login, the tray and the start at
-    // login so far.
+    // Plan 23: library, playback, the VK login, the tray, the start at
+    // login, and the lyrics tools and karaoke (C4).
     AppPlatform.linux => const PlatformFeatures(
       platform: AppPlatform.linux,
       tray: true,
       startWithSystem: true,
       sessions: SessionKeeping.linuxSecretService,
-      lyricsTools: false,
-      karaoke: false,
+      lyricsTools: true,
+      karaoke: true,
       readableFiles: false,
       backup: false,
       openFolders: true,
@@ -127,8 +127,8 @@ class PlatformFeatures {
   /// How VK sessions from the login window are kept between runs.
   final SessionKeeping sessions;
 
-  /// Hear the words and Fit to this recording: onnxruntime.dll,
-  /// libmpv-2.dll and the hear helper beside the app.
+  /// Hear the words and Fit to this recording: ONNX Runtime, libmpv and
+  /// the hear helper (lib/platform/native_files.dart).
   final bool lyricsTools;
 
   /// Karaoke videos (ffmpeg, the voice remover in the hear helper).
