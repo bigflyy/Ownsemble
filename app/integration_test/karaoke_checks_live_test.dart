@@ -239,8 +239,15 @@ void main() {
     await waitUntil(tester, () => player.isReady, what: 'player ready');
     await screen.sync!.idle.timeout(const Duration(minutes: 5));
     await tester.pump();
-    final window = OwnWindow.find();
-    window.resize((1600 * window.scale).round(), (1000 * window.scale).round());
+    if (Platform.isWindows) {
+      final window = OwnWindow.find();
+      window.resize(
+        (1600 * window.scale).round(),
+        (1000 * window.scale).round(),
+      );
+    } else {
+      await resizeOwnX11Window(1600, 1000);
+    }
     await tester.pump(const Duration(seconds: 1));
     await tester.pump();
 
@@ -479,7 +486,8 @@ void main() {
     expect(
       firstSteps,
       containsAllInOrder([
-        'download-videoMaker',
+        // Linux uses the system's ffmpeg: nothing to download (plan 23 C4f).
+        if (Platform.isWindows) 'download-videoMaker',
         'separate',
         'render-1',
         'render-2',
