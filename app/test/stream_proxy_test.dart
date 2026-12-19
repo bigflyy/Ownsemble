@@ -590,6 +590,76 @@ void main() {
       expect(part().existsSync(), isFalse);
     });
 
+    // Plan 20 D1: a song cut off by a lost connection must not count as
+    // played to its end, or the player starts the next song. Only a file
+    // that reached mpv through to its last byte has an end.
+    group('whether the file reached mpv through to its end', () {
+      test('not when the audio server broke off, while saving', () async {
+        final stream = proxy.add(
+          Uri.parse('http://127.0.0.1:${upstream.port}/short'),
+          cacheTo: target(),
+        );
+        try {
+          await get(stream.localUri);
+        } on HttpException {
+          // The player sees the cut too.
+        }
+        await stream.stored;
+        expect(stream.deliveredToEnd, isFalse);
+      });
+
+      test('not when the audio server broke off, without saving', () async {
+        final stream = proxy.add(
+          Uri.parse('http://127.0.0.1:${upstream.port}/short'),
+        );
+        try {
+          await get(stream.localUri);
+        } on HttpException {
+          // The player sees the cut too.
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(stream.deliveredToEnd, isFalse);
+      });
+
+      test('yes for the whole file, with or without saving', () async {
+        final saved = proxy.add(
+          Uri.parse('http://127.0.0.1:${upstream.port}/a'),
+          cacheTo: target(),
+        );
+        expect(saved.deliveredToEnd, isFalse);
+        await get(saved.localUri);
+        await saved.stored;
+        expect(saved.deliveredToEnd, isTrue);
+
+        final plain = proxy.add(
+          Uri.parse('http://127.0.0.1:${upstream.port}/b'),
+        );
+        await get(plain.localUri);
+        expect(plain.deliveredToEnd, isTrue);
+      });
+
+      test('yes for a range that runs to the end (a seek)', () async {
+        final stream = proxy.add(
+          Uri.parse('http://127.0.0.1:${upstream.port}/c'),
+        );
+        await get(stream.localUri, range: 'bytes=50000-');
+        expect(stream.deliveredToEnd, isTrue);
+      });
+
+      test('not when the player hung up, nor for its look at the last '
+          'bytes', () async {
+        final stream = proxy.add(
+          Uri.parse('http://127.0.0.1:${upstream.port}/crawl'),
+          cacheTo: target(),
+        );
+        await readAndHangUp(stream.localUri, 100);
+        await get(stream.localUri, range: 'bytes=${audio.length - 128}-');
+        expect(stream.deliveredToEnd, isFalse);
+        await stream.stored;
+        expect(stream.deliveredToEnd, isFalse);
+      });
+    });
+
     test('a body cut short is named as a lost save', () async {
       final lost = proxy.lostSaves.first;
       final stream = proxy.add(

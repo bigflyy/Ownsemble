@@ -148,6 +148,24 @@ class ProxiedStream {
   /// answered with an error instead of audio. Never completes on success.
   Future<int> get upstreamFailure => _failure.future;
 
+  /// Whether mpv got the file through to its last byte in one reply that
+  /// starts before the file's last bytes (plan 20 D1). Until then the end of
+  /// what mpv has is not the song's end: the audio server broke off or went
+  /// quiet, and the player must not start the next song. mpv's early look
+  /// at the file's last bytes (an ID3v1 tag) does not count.
+  bool get deliveredToEnd => _deliveredToEnd;
+  bool _deliveredToEnd = false;
+
+  /// Notes a reply to mpv that ended normally after [sent] bytes, from byte
+  /// [from] to the file's end ([to], exclusive) of a file of [size] bytes
+  /// (negative when not known).
+  void _sent(int from, int sent, int to, int size) {
+    if (sent < to - from) return;
+    if (size < 0 || (to >= size && from < size - StreamProxy._endBytes)) {
+      _deliveredToEnd = true;
+    }
+  }
+
   void _fail(int status) {
     _failedWith ??= status;
     if (!_failure.isCompleted) _failure.complete(status);
@@ -708,6 +726,7 @@ class StreamProxy {
       return;
     }
 
+    final listening = _watchHangUp(response);
     final body = source.transform<List<int>>(
       StreamTransformer.fromHandlers(
         handleData: (chunk, sink) {
@@ -720,10 +739,19 @@ class StreamProxy {
     );
     try {
       await response.addStream(body);
-      await response.close();
       // mpv may hang up without an error reaching the proxy.
       final short =
           upstream.contentLength >= 0 && trace.bytes < upstream.contentLength;
+      if (!short && listening()) {
+        final from = trace.fromByte ?? 0;
+        stream._sent(
+          from,
+          trace.bytes,
+          upstream.contentLength < 0 ? -1 : from + upstream.contentLength,
+          total,
+        );
+      }
+      await response.close();
       _report(trace, short ? 'mpv hung up' : 'done');
     } catch (_) {
       // mpv closed the connection (new song, seek or stop).
@@ -849,6 +877,8 @@ class StreamProxy {
     final buffer = stream._buffer;
     final Stream<List<int>> body;
     String? ranges;
+    // Answered from the file's last bytes only: mpv's look at its tag.
+    var fromEnd = false;
     if (buffer != null &&
         (buffer.savedTo != null ||
             (!buffer.ended &&
@@ -874,6 +904,7 @@ class StreamProxy {
       );
       if (end == null || end.size != size || from < end.start) return false;
       trace.tries.add("from the file's end");
+      fromEnd = true;
       body = Stream.value(Uint8List.sublistView(end.bytes, from - end.start));
       ranges = end.ranges;
     }
@@ -894,6 +925,7 @@ class StreamProxy {
         'bytes $from-${size - 1}/$size',
       );
     }
+    final listening = _watchHangUp(response);
     try {
       await response.addStream(
         body.map((chunk) {
@@ -902,6 +934,7 @@ class StreamProxy {
           return chunk;
         }),
       );
+      if (!fromEnd && listening()) stream._sent(from, trace.bytes, size, size);
       await response.close();
       _report(trace, trace.bytes < size - from ? 'mpv hung up' : 'done');
     } on _FollowFailed catch (failed) {
@@ -1028,6 +1061,16 @@ class StreamProxy {
       outgoing?.abort();
       return null;
     }
+  }
+
+  /// Whether mpv still listens to [response]: a hang-up ends the response
+  /// quietly, and later writes still succeed (see [_serveAndSave]), so a
+  /// response done before the proxy closes it means mpv is gone. Call
+  /// before closing it.
+  static bool Function() _watchHangUp(HttpResponse response) {
+    var gone = false;
+    response.done.then((_) => gone = true, onError: (Object _) => gone = true);
+    return () => !gone;
   }
 
   void _report(_Trace trace, String end) {
@@ -1182,6 +1225,10 @@ class StreamProxy {
     // end only as it plays, minutes later, and the save must not wait that
     // long (found on real VK, 2026-11-05: an 8.8 MB file stayed a .part).
     if (!mpvGone) {
+      // Every byte handed to mpv over the loopback reaches it.
+      if (complete) {
+        stream._sent(0, trace.bytes, total < 0 ? trace.bytes : total, total);
+      }
       closing = true;
       try {
         await response.close();
