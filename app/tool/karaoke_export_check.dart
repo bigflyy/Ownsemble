@@ -9,6 +9,9 @@
 //   KARAOKE_SONGS=660306161_456239025:heard,660306161_456239134:lrclib \
 //   flutter test tool/karaoke_export_check.dart
 //
+// On Linux the video maker is the system's ffmpeg (nothing downloaded) and
+// KARAOKE_MPV is libmpv.so.2.
+//
 // Videos go to KARAOKE_OUT/videos (never the user's Videos folder). Prints
 // only keys, numbers and shapes (no song names: they may be Russian).
 
@@ -22,6 +25,7 @@ import 'package:ownsemble/karaoke/karaoke_background.dart';
 import 'package:ownsemble/karaoke/karaoke_exporter.dart';
 import 'package:ownsemble/karaoke/karaoke_measure.dart';
 import 'package:ownsemble/karaoke/karaoke_script.dart';
+import 'package:ownsemble/karaoke/system_ffmpeg.dart';
 import 'package:ownsemble/karaoke/video_tools.dart';
 import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/lyrics/heard_lyrics.dart';
@@ -61,7 +65,10 @@ void main() {
 
     var downloaded = 0;
     final exporter = KaraokeExporter(
-      toolReady: () => bundleReady(models, videoToolsBundle),
+      // Linux: Ubuntu's own ffmpeg, as the app uses it (plan 23 C4f).
+      toolReady: () => Platform.isWindows
+          ? bundleReady(models, videoToolsBundle)
+          : findOnPath('ffmpeg') != null,
       downloadTool: (onProgress, stop) async {
         final clock = Stopwatch()..start();
         await downloadBundle(
@@ -77,8 +84,9 @@ void main() {
           'tool downloaded: $downloaded bytes in ${clock.elapsedMilliseconds} ms',
         );
       },
-      ffmpegPath: () =>
-          bundleFile(models, videoToolsBundle, ffmpegFileName).path,
+      ffmpegPath: () => Platform.isWindows
+          ? bundleFile(models, videoToolsBundle, ffmpegFileName).path
+          : findOnPath('ffmpeg')!,
       audioOf: (track, onProgress) async =>
           p.join(data, 'cache', 'vk_${track.sourceKey}.mp3'),
       routeKeyOf: (track) => track.sourceKey,
