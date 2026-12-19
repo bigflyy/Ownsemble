@@ -46,7 +46,11 @@ void main() {
     final songs = env['KARAOKE_SONGS']!.split(',');
 
     // Segoe UI Bold under its own name, as DirectWrite gives it to libass.
-    final font = File(r'C:\Windows\Fonts\segoeuib.ttf').readAsBytesSync();
+    final font = File(
+      Platform.isWindows
+          ? r'C:\Windows\Fonts\segoeuib.ttf'
+          : '/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf',
+    ).readAsBytesSync();
     await (FontLoader(
       'KaraokeSegoe',
     )..addFont(Future.value(ByteData.sublistView(font)))).load();

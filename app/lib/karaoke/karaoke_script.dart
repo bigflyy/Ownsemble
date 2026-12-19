@@ -1,6 +1,6 @@
 /// The picture of a karaoke video (plan 11 C1): a song's timed lyrics as an
 /// ASS subtitle script, which libass inside ffmpeg draws over the blurred
-/// cover. Pure Dart, no I/O.
+/// cover. Pure Dart, no I/O (dart:io only says which platform's font).
 ///
 /// What the script shows, for each sung line:
 ///  - the line being sung in the middle, its words filling from white to
@@ -25,6 +25,7 @@
 /// is and places the lines around the sung one without overlap.
 library;
 
+import 'dart:io';
 import 'dart:math' as math;
 
 import '../lyrics/lyrics.dart';
@@ -71,13 +72,20 @@ const countdownGapMs = 6000;
 /// this long (its words are spread over it).
 const guessedLineMaxMs = 8000;
 
-/// The font every style uses (bold). Segoe UI ships with Windows and has
-/// Latin, Cyrillic and Greek.
-const karaokeFont = 'Segoe UI';
+/// The font every style uses (bold), per platform (Linux: plan 23 C4f).
+/// Segoe UI ships with Windows, Noto Sans with Ubuntu (fonts-noto-core);
+/// both have Latin, Cyrillic and Greek. libass finds it by name
+/// (DirectWrite on Windows, fontconfig on Linux), as Flutter does when it
+/// measures the rows.
+String get karaokeFont => Platform.isWindows ? 'Segoe UI' : 'Noto Sans';
+
+/// [segoeUiEmPerAssSize] or [notoSansEmPerAssSize], for [karaokeFont].
+double get karaokeEmPerAssSize =>
+    Platform.isWindows ? segoeUiEmPerAssSize : notoSansEmPerAssSize;
 
 /// The width in video pixels of [text] drawn in bold [karaokeFont] at the
 /// ASS font size [size]. In the app this is Flutter's text layout at the
-/// em size [size] * [segoeUiEmPerAssSize]; tests pass a fake.
+/// em size [size] * [karaokeEmPerAssSize]; tests pass a fake.
 typedef TextWidth = double Function(String text, int size);
 
 /// The em size of Segoe UI for one unit of ASS font size. libass (like
@@ -86,6 +94,10 @@ typedef TextWidth = double Function(String text, int size);
 /// segoeui.ttf and segoeuib.ttf, 2026-11-28). So a 76 px ASS font has a
 /// 57 px em, and one row of text is exactly [size] pixels tall.
 const segoeUiEmPerAssSize = 2048 / (2210 + 514);
+
+/// The same for bold Noto Sans: winAscent + winDescent 1069 + 293 of its
+/// 1000 units (read from NotoSans-Bold.ttf of fonts-noto-core, 2026-12-19).
+const notoSansEmPerAssSize = 1000 / (1069 + 293);
 
 /// Space between the sung block and the dim lines, in video pixels.
 const _blockGap = 28;

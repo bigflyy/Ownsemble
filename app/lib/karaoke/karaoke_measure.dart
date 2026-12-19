@@ -1,7 +1,7 @@
 /// Text widths for breaking karaoke lines into rows (plan 11 C1), measured
 /// with Flutter's own text layout so they match what libass draws in the
-/// video: the same font (bold Segoe UI, found by DirectWrite on Windows)
-/// at the same em size.
+/// video: the same font (bold Segoe UI, found by DirectWrite on Windows;
+/// bold Noto Sans through fontconfig on Linux) at the same em size.
 library;
 
 import 'package:flutter/painting.dart';
@@ -13,10 +13,14 @@ import 'karaoke_script.dart';
 /// several times.
 class KaraokeMeasure {
   /// [fontFamily] is [karaokeFont] in the app; a test or tool that loads
-  /// the font file itself passes the name it registered.
-  KaraokeMeasure({this.fontFamily = karaokeFont});
+  /// the font file itself passes the name it registered. [emPerAssSize] is
+  /// that font's [karaokeEmPerAssSize].
+  KaraokeMeasure({String? fontFamily, double? emPerAssSize})
+    : fontFamily = fontFamily ?? karaokeFont,
+      emPerAssSize = emPerAssSize ?? karaokeEmPerAssSize;
 
   final String fontFamily;
+  final double emPerAssSize;
   final _widths = <(String, int), double>{};
 
   /// The width in video pixels of [text] at the ASS font size [size].
@@ -30,7 +34,7 @@ class KaraokeMeasure {
         style: TextStyle(
           fontFamily: fontFamily,
           fontWeight: FontWeight.bold,
-          fontSize: size * segoeUiEmPerAssSize,
+          fontSize: size * emPerAssSize,
         ),
       ),
       textDirection: TextDirection.ltr,

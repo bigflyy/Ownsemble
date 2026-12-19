@@ -49,7 +49,11 @@ void main() {
     final videos = Directory(p.join(outDir.path, 'videos'));
     final scratch = Directory(p.join(outDir.path, 'tmp'));
 
-    final font = File(r'C:\Windows\Fonts\segoeuib.ttf').readAsBytesSync();
+    final font = File(
+      Platform.isWindows
+          ? r'C:\Windows\Fonts\segoeuib.ttf'
+          : '/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf',
+    ).readAsBytesSync();
     await (FontLoader(
       'KaraokeSegoe',
     )..addFont(Future.value(ByteData.sublistView(font)))).load();
