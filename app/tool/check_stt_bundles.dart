@@ -156,9 +156,17 @@ void _loadWhisper(String folder) {
   print('PATH: ${Platform.environment['PATH']}');
   // The order whisper.dll needs them in: the loader then finds ggml-base
   // and ggml by name among the modules already loaded.
-  final base = DynamicLibrary.open(p.join(folder, 'ggml-base.dll'));
-  final ggml = DynamicLibrary.open(p.join(folder, 'ggml.dll'));
-  final whisper = DynamicLibrary.open(p.join(folder, 'whisper.dll'));
+  // Linux: by their SONAMEs, as the bridge opens them (plan 23 C4c).
+  final windows = Platform.isWindows;
+  final base = DynamicLibrary.open(
+    p.join(folder, windows ? 'ggml-base.dll' : 'libggml-base.so.0'),
+  );
+  final ggml = DynamicLibrary.open(
+    p.join(folder, windows ? 'ggml.dll' : 'libggml.so.0'),
+  );
+  final whisper = DynamicLibrary.open(
+    p.join(folder, windows ? 'whisper.dll' : 'libwhisper.so.1'),
+  );
   final loadAll = ggml.lookupFunction<_LoadAllC, _LoadAll>(
     'ggml_backend_load_all_from_path',
   );
@@ -199,6 +207,20 @@ void _loadWhisper(String folder) {
 /// Every loaded library whose name starts with ggml or whisper, with its
 /// path: all must be in the bundle folder.
 void _printModules() {
+  if (!Platform.isWindows) {
+    // Linux: the process's mapped files (plan 23 C4c).
+    final paths = {
+      for (final line in File('/proc/self/maps').readAsLinesSync())
+        if (line.contains('/')) line.substring(line.indexOf('/')),
+    };
+    for (final path in paths) {
+      final file = p.basename(path).toLowerCase();
+      if (file.startsWith('libggml') || file.startsWith('libwhisper')) {
+        print('module: $path');
+      }
+    }
+    return;
+  }
   final psapi = DynamicLibrary.open('psapi.dll');
   final kernel = DynamicLibrary.open('kernel32.dll');
   final enumModules = psapi
