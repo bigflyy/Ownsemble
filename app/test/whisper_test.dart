@@ -236,15 +236,15 @@ void main() {
         addTearDown(() {
           if (partial.existsSync()) partial.deleteSync(recursive: true);
         });
-        final copy = File(p.join(source!, 'ggml-base.dll'))
-            .copySync(p.join(partial.path, 'ggml-base.dll'));
+        final copy = File(p.join(source!, _ggmlBase))
+            .copySync(p.join(partial.path, _ggmlBase));
         expect(
           () => WhisperLibrary.load(bridge!, partial.path),
           throwsA(
             isA<WhisperError>().having(
               (e) => e.message,
               'message',
-              contains('ggml.dll'),
+              contains(_ggml),
             ),
           ),
         );
@@ -270,8 +270,8 @@ void main() {
         addTearDown(() {
           if (partial.existsSync()) partial.deleteSync(recursive: true);
         });
-        File(p.join(source, 'ggml-base.dll'))
-            .copySync(p.join(partial.path, 'ggml-base.dll'));
+        File(p.join(source, _ggmlBase))
+            .copySync(p.join(partial.path, _ggmlBase));
         expect(
           () => WhisperLibrary.load(bridge!, partial.path),
           throwsA(isA<WhisperError>()),
@@ -308,5 +308,10 @@ String? _bundleLibraries() {
     'whisper-turbo-1',
     'whisper.cpp',
   );
-  return File(p.join(folder, 'ggml-base.dll')).existsSync() ? folder : null;
+  return File(p.join(folder, _ggmlBase)).existsSync() ? folder : null;
 }
+
+/// whisper.cpp's base and ggml libraries as this platform's build names
+/// them (Linux: by their SONAMEs, plan 23 C4c).
+final _ggmlBase = Platform.isWindows ? 'ggml-base.dll' : 'libggml-base.so.0';
+final _ggml = Platform.isWindows ? 'ggml.dll' : 'libggml.so.0';

@@ -40,6 +40,12 @@ __declspec(dllimport) ow_terminate_handler __cdecl set_terminate(
 #include <pthread.h>
 typedef void *ow_library;
 #define OW_THREAD_LOCAL __thread
+/* libstdc++'s std::get_terminate and std::set_terminate, looked up by their
+ * C++ names: ggml-base installs its own terminate handler when it loads,
+ * see load_locked. */
+typedef void (*ow_terminate_handler)(void);
+typedef ow_terminate_handler (*fn_get_terminate)(void);
+typedef ow_terminate_handler (*fn_set_terminate)(ow_terminate_handler);
 #endif
 
 #define OW_PINNED_VERSION "1.9.5"
@@ -367,7 +373,10 @@ static int load_locked(const char *lib_dir) {
 #ifdef _WIN32
   const char *names[3] = {"ggml-base.dll", "ggml.dll", "whisper.dll"};
 #else
-  const char *names[3] = {"libggml-base.so", "libggml.so", "libwhisper.so"};
+  /* By their SONAMEs: whisper.cpp's Linux build ships only these files
+   * (no unversioned links), and each library's NEEDED entries name them. */
+  const char *names[3] = {"libggml-base.so.0", "libggml.so.0",
+                          "libwhisper.so.1"};
 #endif
   /* In the order the loader needs them: whisper needs both ggml libraries,
    * and the backends ggml loads next need ggml-base already in memory. */
@@ -377,13 +386,22 @@ static int load_locked(const char *lib_dir) {
   int result = -1;
   const char *version = NULL;
   struct whisper_full_params defaults;
-#ifdef _WIN32
   /* ggml-base's static initialiser replaces the terminate handler with its
-   * own function and asserts it was not already its own. Unloading the DLL
-   * after a failure would leave the handler pointing into freed code, and
-   * the next load in this thread would hit that assert and abort the app
-   * (plan 10 I2i1, found when a failed load was followed by a good one). */
+   * own function and asserts it was not already its own. Unloading the
+   * library after a failure would leave the handler pointing into freed
+   * code, and the next load would hit that assert and abort the app (plan 10
+   * I2i1 on Windows; the same on Linux, plan 23 C4c). */
+#ifdef _WIN32
   ow_terminate_handler terminate_before = _get_terminate();
+#else
+  /* libstdc++ is in every Flutter process already; this only counts it. */
+  void *cxx = dlopen("libstdc++.so.6", RTLD_NOW | RTLD_GLOBAL);
+  fn_get_terminate get_terminate =
+      cxx ? (fn_get_terminate)dlsym(cxx, "_ZSt13get_terminatev") : NULL;
+  fn_set_terminate set_terminate =
+      cxx ? (fn_set_terminate)dlsym(cxx, "_ZSt13set_terminatePFvvE") : NULL;
+  ow_terminate_handler terminate_before =
+      get_terminate != NULL ? get_terminate() : NULL;
 #endif
   base = open_library(lib_dir, names[0]);
   if (base == NULL) goto fail;
@@ -420,6 +438,9 @@ static int load_locked(const char *lib_dir) {
   w = table;
   snprintf(loaded_dir, sizeof loaded_dir, "%s", lib_dir);
   last_error[0] = 0;
+#ifndef _WIN32
+  if (cxx != NULL) dlclose(cxx);
+#endif
   return 0;
 
 fail:
@@ -431,8 +452,15 @@ fail:
     close_library(base);
 #ifdef _WIN32
     set_terminate(terminate_before);
+#else
+    if (set_terminate != NULL && get_terminate != NULL) {
+      set_terminate(terminate_before);
+    }
 #endif
   }
+#ifndef _WIN32
+  if (cxx != NULL) dlclose(cxx);
+#endif
   return result;
 }
 
