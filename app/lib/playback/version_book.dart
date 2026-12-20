@@ -115,10 +115,12 @@ class VersionBook extends ChangeNotifier {
     StreamRoute ownRoute,
     FileFacts own,
   ) async {
+    final before = _choices[track.id];
     _searching.add(track.id);
     notifyListeners();
     try {
-      return _keep(
+      return _keepDecided(
+        before,
         decideVersion(
           trackId: track.id,
           listedSec: track.durationSec,
@@ -129,7 +131,8 @@ class VersionBook extends ChangeNotifier {
         ),
       );
     } on Object {
-      return _keep(
+      return _keepDecided(
+        before,
         VersionChoice(
           trackId: track.id,
           state: VersionState.none,
@@ -337,11 +340,31 @@ class VersionBook extends ChangeNotifier {
   void reset(Track track) => forget(track, byUser: true);
 
   /// Forgets [track]'s choice (also when its chosen file changed on VK);
-  /// [byUser] when the user asked for it.
-  void forget(Track track, {bool byUser = false}) {
-    if (_choices.remove(track.id) == null) return;
+  /// [byUser] when the user asked for it. With [only], forgets it only while
+  /// that choice is still the one kept: a play that found its chosen file
+  /// gone must not forget a version picked meanwhile (B47).
+  void forget(Track track, {bool byUser = false, VersionChoice? only}) {
+    final kept = _choices[track.id];
+    if (kept == null) return;
+    if (only != null && !_same(kept, only)) return;
+    _choices.remove(track.id);
     if (persist) _store.removeVersionChoice(track.id, byUser: byUser);
     notifyListeners();
+  }
+
+  /// Whether [a] and [b] are the same decision (a reload makes new objects).
+  static bool _same(VersionChoice a, VersionChoice b) =>
+      a.state == b.state &&
+      a.fileKey == b.fileKey &&
+      a.decidedAtMs == b.decidedAtMs;
+
+  /// Keeps what [decide] found, unless a choice was made for the song while
+  /// it searched (the user's pick, or one from another device): that one
+  /// stays and is returned.
+  VersionChoice _keepDecided(VersionChoice? before, VersionChoice decided) {
+    final now = _choices[decided.trackId];
+    if (now != null && (before == null || !_same(now, before))) return now;
+    return _keep(decided);
   }
 
   VersionChoice _keep(VersionChoice choice) {

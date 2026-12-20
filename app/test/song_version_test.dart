@@ -260,6 +260,39 @@ void main() {
       expect(book().choiceFor(song), isNull);
     });
 
+    test('a play that found its chosen file gone keeps a newer pick', () async {
+      // B47: a play of the suggested upload resolves slowly; the user picks
+      // another upload meanwhile; the old play then gets no link and
+      // forgets the choice it played, not the user's new pick.
+      final versions = book();
+      final played = await versions.decide(song, route, swapped);
+      expect(played.state, VersionState.suggested);
+      final other = found.firstWhere((v) => v.key != played.fileKey);
+      versions.pick(song, other);
+      versions.forget(song, only: played);
+      expect(versions.choiceFor(song)!.state, VersionState.picked);
+      expect(book().choiceFor(song)!.fileKey, other.key);
+      // The pick itself gone: forgotten as before.
+      versions.forget(song, only: versions.choiceFor(song));
+      expect(versions.choiceFor(song), isNull);
+      expect(book().choiceFor(song), isNull);
+    });
+
+    test('a pick made while the version search runs is kept', () async {
+      final versions = book();
+      final hold = holdSearch = Completer<void>();
+      final deciding = versions.decide(song, route, swapped);
+      await Future<void>.delayed(Duration.zero);
+      final other = found.last;
+      versions.pick(song, other);
+      hold.complete();
+      final decided = await deciding;
+      expect(decided.state, VersionState.picked);
+      expect(versions.choiceFor(song)!.fileKey, other.key);
+      expect(book().choiceFor(song)!.state, VersionState.picked);
+      expect(book().choiceFor(song)!.fileKey, other.key);
+    });
+
     test('a sync that lists another length makes the choice stale', () async {
       await book().decide(song, route, swapped);
       final source = song.sourceId;

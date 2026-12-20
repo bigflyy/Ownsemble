@@ -782,8 +782,9 @@ class PlayerService {
         var next = news;
         if (choice != null && !choice.playsOwnFile) {
           // The chosen upload is gone or changed too: the song's own file
-          // is checked again, and a new choice made if needed.
-          versions.forget(track);
+          // is checked again, and a new choice made if needed. Only this
+          // play's choice: a version picked meanwhile stays (B47).
+          versions.forget(track, only: choice);
         } else if (error is _OtherRecording && routed != null) {
           final decided = await versions.decide(
             track,
