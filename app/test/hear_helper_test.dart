@@ -12,7 +12,8 @@ import 'package:ownsemble/lyrics/hear_helper.dart';
 import 'package:ownsemble/lyrics/stt_worker.dart';
 
 /// Counts [units] units of [unitMs] each; waits at unit [waitAt] until the
-/// file [gate] exists (so a test can cancel during it).
+/// file [gate] exists (so a test can cancel during it); writes [gate].waiting
+/// once it waits there.
 class CountJob extends WorkerJob<int> {
   const CountJob(this.units, {this.unitMs = 2, this.waitAt, this.gate});
   final int units;
@@ -27,6 +28,9 @@ class CountJob extends WorkerJob<int> {
   int run(WorkerContext context) {
     for (var i = 1; i <= units; i++) {
       if (i == waitAt) {
+        // Tells the test the job is inside this unit, past the cancel
+        // check of the unit before (B48).
+        File('$gate.waiting').writeAsStringSync('');
         final until = DateTime.now().add(const Duration(seconds: 10));
         while (!File(gate!).existsSync() && DateTime.now().isBefore(until)) {
           sleep(const Duration(milliseconds: 5));
@@ -191,11 +195,22 @@ void main() {
         '${Directory.systemTemp.createTempSync('hear-helper').path}/go',
       );
       final task = runner.run(CountJob(5, waitAt: 2, gate: gate.path));
-      await task.progress.first;
+      final cancelled = expectLater(
+        task.result,
+        throwsA(isA<WorkerCancelled>()),
+      );
+      // Cancel once the job waits inside unit 2: a cancel sent on unit 1's
+      // progress could land before unit 1's own check (B48, slow CI).
+      final waiting = File('${gate.path}.waiting');
+      final until = DateTime.now().add(const Duration(seconds: 10));
+      while (!waiting.existsSync() && DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(waiting.existsSync(), isTrue);
       task.cancel();
       await _settle();
       gate.createSync();
-      await expectLater(task.result, throwsA(isA<WorkerCancelled>()));
+      await cancelled;
       expect(started.single.kills, 0);
       await runner.close();
       expect(started.single.exited, isTrue);

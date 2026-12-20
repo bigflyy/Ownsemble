@@ -9,7 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ownsemble/lyrics/stt_worker.dart';
 
 /// Counts [units] units, each [unitMs] of busy work; waits at unit
-/// [waitAt] until [gate] exists (so a test can cancel during it).
+/// [waitAt] until [gate] exists (so a test can cancel during it); writes [gate].waiting
+/// once it waits there.
 class CountJob extends WorkerJob<int> {
   const CountJob(this.units, {this.unitMs = 5, this.waitAt, this.gate});
   final int units;
@@ -24,6 +25,9 @@ class CountJob extends WorkerJob<int> {
   int run(WorkerContext context) {
     for (var i = 1; i <= units; i++) {
       if (i == waitAt) {
+        // Tells the test the job is inside this unit, past the cancel
+        // check of the unit before (B48).
+        File('$gate.waiting').writeAsStringSync('');
         final until = DateTime.now().add(const Duration(seconds: 10));
         while (!File(gate!).existsSync() && DateTime.now().isBefore(until)) {
           sleep(const Duration(milliseconds: 5));
@@ -126,15 +130,14 @@ void main() {
     final gate = '${dir.path}/go';
     final task = worker.run(CountJob(10, waitAt: 3, gate: gate));
     final seen = <int>[];
-    task.progress.listen((p) {
-      seen.add(p.done);
-      if (p.done == 2) {
-        // The job is now in unit 3, waiting for the gate.
-        task.cancel();
-        File(gate).writeAsStringSync('');
-      }
-    });
-    await expectLater(task.result, throwsA(isA<WorkerCancelled>()));
+    task.progress.listen((p) => seen.add(p.done));
+    final cancelled = expectLater(task.result, throwsA(isA<WorkerCancelled>()));
+    // Cancel once the job waits inside unit 3: a cancel sent on unit 2's
+    // progress could land before unit 2's own check (B48, slow CI).
+    await _waitFor(File('$gate.waiting'));
+    task.cancel();
+    File(gate).writeAsStringSync('');
+    await cancelled;
     expect(seen, [1, 2, 3], reason: 'unit 3 finishes, unit 4 never starts');
     expect(logged.single, startsWith('stt count: cancelled'));
   });
@@ -222,4 +225,13 @@ void main() {
     await expectLater(waiting.result, throwsA(isA<WorkerCancelled>()));
     expect(waitingStarted, isFalse);
   });
+}
+
+/// Waits until [file] exists (at most 10 s).
+Future<void> _waitFor(File file) async {
+  final until = DateTime.now().add(const Duration(seconds: 10));
+  while (!file.existsSync()) {
+    if (DateTime.now().isAfter(until)) fail('${file.path} never came');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
 }
