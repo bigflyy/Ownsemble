@@ -553,10 +553,21 @@ class PlayerService {
           ? null
           : resolveAudioPath(dataDir, storedPath);
       var hasFile = localFile != null && File(localFile).existsSync();
+      if (hasFile && storage != null && storage.isOutdated(track)) {
+        // The file holds the version chosen before: its replacement did not
+        // finish (plan 24 B0). The version chosen now streams; a download
+        // stays until the save of this stream takes its place.
+        if (!storage.stateOf(track).pinned) storage.removeStored(track);
+        hasFile = false;
+        _log?.writeln(
+          '${_logClock.elapsedMilliseconds} stored file of song ${track.id} '
+          'holds the version chosen before, streaming instead',
+        );
+      }
       if (hasFile && expectSeconds != null) {
         // A stored file of another recording (saved after VK swapped the
         // song's file) is thrown away, and the song streams the right one.
-        final facts = measureFile(File(localFile));
+        final facts = measureFile(File(localFile!));
         if (facts != null && facts.differsFrom(expectSeconds)) {
           downloadAgain = storage?.stateOf(track).pinned ?? false;
           storage?.removeStored(track);

@@ -46,6 +46,14 @@ class AudioStorage extends ChangeNotifier {
   /// hundred times.
   Listenable get progress => _progress;
 
+  /// Marks [track]'s stored file as holding the version chosen before
+  /// (plan 24 B0): a play streams the version chosen now instead, and a
+  /// download stays until a new file takes its place.
+  void markOutdated(Track track) => _store.markAudioOutdated(track.id);
+
+  /// Whether [track]'s stored file holds the version chosen before.
+  bool isOutdated(Track track) => _store.audioOutdated(track.id);
+
   /// How [track]'s audio is stored now.
   StoredState stateOf(Track track) =>
       _changed[track.id] ?? (path: track.localPath, pinned: track.pinned);
@@ -209,7 +217,9 @@ class AudioStorage extends ChangeNotifier {
 
   /// Records that [track]'s whole audio is now at [path] ([bytes] long),
   /// then removes the oldest cached songs if the cache is over its limit;
-  /// [keep] (the song playing now) and [track] itself stay.
+  /// [keep] (the song playing now) and [track] itself stay. A file stored
+  /// before under another name goes, unless another song points at it (the
+  /// save of a stream took the place of an outdated download).
   void recordStored(
     Track track,
     String path,
@@ -217,9 +227,13 @@ class AudioStorage extends ChangeNotifier {
     bool pinned = false,
     Set<int> keep = const {},
   }) {
-    final wasPinned = stateOf(track).pinned;
+    final before = stateOf(track);
     _store.saveAudioFile(track.id, path, bytes, pinned: pinned);
-    _changed[track.id] = (path: path, pinned: pinned || wasPinned);
+    _changed[track.id] = (path: path, pinned: pinned || before.pinned);
+    final old = before.path;
+    if (old != null && fileAt(old).path != fileAt(path).path) {
+      _deleteIfUnused(old);
+    }
     applyLimit(keep: {...keep, track.id});
     notifyListeners();
   }

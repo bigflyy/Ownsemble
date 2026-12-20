@@ -778,6 +778,37 @@ void main() {
     expect(migrated.lyricsOf('netease', '2_2')!.fetchedAtMs, 7, reason: 'none');
   });
 
+  test('version 31 gains outdated marks; stored files stay current', () {
+    final store = LibraryStore.open(dbPath);
+    final vk = store.ensureSource(TrackSource.vk, account: '1', name: 'VK');
+    store.upsertAll(vk, const [
+      NewTrack(
+        sourceKey: '1_1',
+        artist: 'Сплин',
+        title: 'Романс',
+        durationSec: 200,
+        addedAt: 1,
+      ),
+    ]);
+    final id = store.loadAll().single.id;
+    store
+      ..saveAudioFile(id, 'cache/vk_1_1.mp3', 10, pinned: true)
+      ..close();
+    sqlite3.open(dbPath)
+      ..execute('ALTER TABLE audio_files DROP COLUMN outdated')
+      ..execute('PRAGMA user_version = 31')
+      ..close();
+
+    final migrated = LibraryStore.open(dbPath);
+    addTearDown(migrated.close);
+    expect(versionOf(dbPath), librarySchemaVersion);
+    expect(migrated.audioOutdated(id), isFalse);
+    migrated.markAudioOutdated(id);
+    expect(migrated.audioOutdated(id), isTrue);
+    migrated.saveAudioFile(id, 'cache/vk_1_1.v2.mp3', 12);
+    expect(migrated.audioOutdated(id), isFalse);
+  });
+
   test('a library from a newer build is refused and left alone', () {
     final db = sqlite3.open(dbPath);
     db.execute('PRAGMA user_version = ${librarySchemaVersion + 1}');

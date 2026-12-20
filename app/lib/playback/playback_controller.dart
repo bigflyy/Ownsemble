@@ -443,6 +443,10 @@ class PlaybackController extends ChangeNotifier {
       }
       final state = storage.stateOf(track);
       if (state.path != null && state.pinned) {
+        // Until the new version's file is whole the old one is outdated:
+        // a play streams the new version, and a failed replacement neither
+        // plays the old recording as the new one nor loses it (plan 24 B0).
+        storage.markOutdated(track);
         try {
           await storage.replaceDownload(track, () => _linkOf(track));
           final downloaded = onDownloaded;

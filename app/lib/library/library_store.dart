@@ -1830,6 +1830,8 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
 
   /// Records that the audio of [trackId] is stored at [path] ([bytes] long).
   /// A song that is already downloaded stays downloaded.
+  ///
+  /// A new file is never outdated (see [markAudioOutdated]).
   void saveAudioFile(
     int trackId,
     String path,
@@ -1844,10 +1846,27 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       path = excluded.path,
       bytes = excluded.bytes,
       pinned = max(audio_files.pinned, excluded.pinned),
-      stored_at_ms = excluded.stored_at_ms
+      stored_at_ms = excluded.stored_at_ms,
+      outdated = 0
     ''',
     [trackId, path, bytes, pinned ? 1 : 0, atMs ?? _now()],
   );
+
+  /// Marks the stored file of [trackId] as holding the version the user
+  /// chose before (plan 24 B0): its replacement by the one chosen now has
+  /// not finished, so a play streams the new one instead. Cleared when a
+  /// new file is stored.
+  void markAudioOutdated(int trackId) => _db.execute(
+    'UPDATE audio_files SET outdated = 1 WHERE track_id = ?',
+    [trackId],
+  );
+
+  /// Whether the stored file of [trackId] is outdated (see
+  /// [markAudioOutdated]).
+  bool audioOutdated(int trackId) => _db.select(
+    'SELECT 1 FROM audio_files WHERE track_id = ? AND outdated = 1',
+    [trackId],
+  ).isNotEmpty;
 
   /// Marks the stored audio of [trackId] as downloaded (kept) or as plain
   /// cache. Does nothing when the song has no stored audio.

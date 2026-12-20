@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// Schema version this build reads and writes (`PRAGMA user_version`).
 ///
 /// 0 is the speed-gate build's single `tracks` table (or an empty file).
-const librarySchemaVersion = 31;
+const librarySchemaVersion = 32;
 
 /// How many colors sources can have; the theme has one per slot, from 1.
 const sourceColorCount = 6;
@@ -87,6 +87,7 @@ void migrateLibrary(Database db, {String? dataDir}) {
     if (version < 29) _addChangeLog(db);
     if (version < 30) _addPlayDevices(db);
     if (version < 31) _addFitLengthsAndChoices(db);
+    if (version < 32) _addOutdatedFiles(db);
     db.execute('PRAGMA user_version = $librarySchemaVersion');
     db.execute('COMMIT');
   } catch (_) {
@@ -805,6 +806,17 @@ void _addFitLengthsAndChoices(Database db) {
       PRIMARY KEY (ref, source)
     ) WITHOUT ROWID
   ''');
+}
+
+/// Version 32 (plan 24 B0): a download marked outdated holds the version
+/// chosen before, until its replacement by the one chosen now is whole.
+void _addOutdatedFiles(Database db) {
+  final columns = db.select('PRAGMA table_info(audio_files)');
+  if (!columns.any((column) => column['name'] == 'outdated')) {
+    db.execute(
+      'ALTER TABLE audio_files ADD COLUMN outdated INTEGER NOT NULL DEFAULT 0',
+    );
+  }
 }
 
 /// Version 30 (plan 16): which device each play was heard on, for Stats by

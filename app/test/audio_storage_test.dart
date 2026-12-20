@@ -355,6 +355,48 @@ void main() {
         },
       );
 
+      // Plan 24 B0: the user chose another version, its download failed;
+      // the old download is outdated until a new file takes its place.
+      test('a new file clears an outdated download, and the save of a '
+          'stream under the usual name takes the place of a .v2 one', () async {
+        final old = await downloaded();
+        await storage.replaceDownload(
+          songs[4],
+          () async => Uri.parse('http://127.0.0.1:${server.port}/other'),
+        );
+        final second = storage.stateOf(songs[4]).path!;
+        expect(second, isNot(old));
+        storage.markOutdated(songs[4]);
+        expect(storage.isOutdated(songs[4]), isTrue);
+        // The next play streams the version chosen now and saves it.
+        final usual = storage.relativePathFor(songs[4]);
+        storage.fileAt(usual).writeAsBytesSync(otherAudio);
+        storage.recordStored(songs[4], usual, otherAudio.length);
+        final state = storage.stateOf(songs[4]);
+        expect(state.path, usual);
+        expect(state.pinned, isTrue, reason: 'still downloaded');
+        expect(storage.isOutdated(songs[4]), isFalse);
+        expect(storage.fileAt(second).existsSync(), isFalse);
+      });
+
+      test('a failed replacement leaves the download outdated', () async {
+        await downloaded();
+        storage.markOutdated(songs[4]);
+        await expectLater(
+          storage.replaceDownload(
+            songs[4],
+            () async => Uri.parse('http://127.0.0.1:${server.port}/missing'),
+          ),
+          throwsA(isA<HttpException>()),
+        );
+        expect(storage.isOutdated(songs[4]), isTrue);
+        await storage.replaceDownload(
+          songs[4],
+          () async => Uri.parse('http://127.0.0.1:${server.port}/other'),
+        );
+        expect(storage.isOutdated(songs[4]), isFalse);
+      });
+
       test('a failed replacement keeps the old download playable', () async {
         final old = await downloaded();
         await expectLater(

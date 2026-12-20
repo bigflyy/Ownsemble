@@ -1434,7 +1434,10 @@ void main() {
       expect(error, isNotNull);
       final state = player.storage!.stateOf(song);
       expect(state.pinned, isTrue);
-      expect(file.existsSync(), isTrue, reason: 'still playable offline');
+      expect(file.existsSync(), isTrue, reason: 'kept');
+      // Plan 24 B0: the kept file holds the version chosen before, so a
+      // play streams the new one instead of taking it for that one.
+      expect(player.storage!.isOutdated(song), isTrue);
     });
   });
 
