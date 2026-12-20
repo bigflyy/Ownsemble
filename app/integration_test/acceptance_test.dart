@@ -43,6 +43,8 @@ import 'package:ownsemble/playback/stream_proxy.dart'
     show LostSave, ProxyRequestLog;
 import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/storage/cover_store.dart';
+import 'package:ownsemble/storage/stored_check.dart'
+    show storedCheckDoneSetting;
 import 'package:ownsemble/ui/catalog_search.dart';
 import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/filter_bar.dart';
@@ -459,6 +461,9 @@ void main() {
       read: copied.readSetting,
       write: copied.writeSetting,
     ).dockTo(PlayerDock.bottom);
+    // The one-time check of saved songs (stored_check.dart) runs after the
+    // start sync unless an earlier run finished it.
+    final storedCheckRuns = copied.readSetting(storedCheckDoneSetting) == null;
     copied.close();
     await app.main([
       '--data-dir',
@@ -485,6 +490,29 @@ void main() {
     });
     await waitUntil(tester, () => player.isReady, what: 'player ready');
     expect(library.all, isNotEmpty);
+
+    // B44: a library made on Windows stores `cache\vk_....mp3`. Copied to
+    // another system, every stored song must still find its file, or it
+    // streams and is saved again.
+    final storage = player.storage!;
+    final storedAtStart = {
+      for (final t in library.all)
+        if (storage.stateOf(t).path != null) t.id,
+    };
+    final windowsPaths = library.all
+        .where((t) => storage.stateOf(t).path?.contains(r'\') ?? false)
+        .length;
+    final notFound = [
+      for (final t in library.all)
+        if (storedAtStart.contains(t.id) && !storage.hasFile(t)) songName(t),
+    ];
+    // ignore: avoid_print
+    print(
+      'stored songs at start: ${storedAtStart.length} '
+      '($windowsPaths with Windows paths), file not found: '
+      '${notFound.length} ${notFound.join('; ')}',
+    );
+    expect(notFound, isEmpty, reason: 'every stored song finds its file');
 
     // The app syncs itself on start, in the background, with progress. The
     // made-up song is marked gone and kept; every real song stays. On a slow
@@ -719,8 +747,41 @@ void main() {
     final playedMarked = <String>[];
     final foundAtPlay = <String>[];
     var slowRetries = 0;
+    var playedFromFile = 0;
+    final storedButStreamed = <String>[];
+    // That check removes saved files it judges not the song's own, so the
+    // B44 count waits for its last line and counts only songs still stored
+    // when played. (Session 136: it removed 16 of 24 good files of the feel
+    // library, judging by exact size; open check B45.)
+    final perfLog = File(p.join(copyDir, 'perf.log'));
+    final storedCheckEnd = RegExp(r' stored check( stopped)?: (?!song )');
+    String storedCheckSummary() => !perfLog.existsSync()
+        ? ''
+        : perfLog.readAsLinesSync().lastWhere(
+            storedCheckEnd.hasMatch,
+            orElse: () => '',
+          );
+    if (storedCheckRuns) {
+      await waitUntil(
+        tester,
+        () => storedCheckSummary().isNotEmpty,
+        timeout: const Duration(seconds: 120),
+        what: 'the one-time check of saved songs',
+      );
+    }
+    final storedBeforePlays = storedAtStart
+        .where(
+          (id) => storage.hasFile(library.all.firstWhere((t) => t.id == id)),
+        )
+        .length;
+    // ignore: avoid_print
+    print(
+      'saved songs check: ${storedCheckRuns ? storedCheckSummary().split(storedCheckEnd).last : 'done in an earlier run'}; '
+      'stored at start and still stored: $storedBeforePlays of ${storedAtStart.length}',
+    );
     for (final (index, track)
         in library.all.take(quick ? 15 : 1 << 30).indexed) {
+      final storedNow = storage.hasFile(track);
       var timing = await playByTap(tester, track, label: 'song #$index');
       // On a congested line a stream can take longer than the player's 20 s
       // limit; a user clicks again. Only a second failure is a problem.
@@ -731,6 +792,14 @@ void main() {
       // Stage M2: a swap is found by the check after the sync, never by
       // a play (except a song whose search failed there).
       if (timing.versionNews != null) foundAtPlay.add(songName(track));
+      // B44: a song stored at start, and still stored, plays from its file.
+      if (timing.ok && storedAtStart.contains(track.id) && storedNow) {
+        if (timing.cached) {
+          playedFromFile++;
+        } else {
+          storedButStreamed.add(songName(track));
+        }
+      }
       if (track.id == fakeSong.id) {
         expect(
           find.descendant(
@@ -840,6 +909,19 @@ void main() {
       'retried after no sound in 20 s (slow line): $slowRetries, '
       'problems: ${problems.length}',
     );
+    // ignore: avoid_print
+    print(
+      'stored songs played from their file: $playedFromFile, streamed '
+      'instead: ${storedButStreamed.length} ${storedButStreamed.join('; ')}',
+    );
+    expect(
+      storedButStreamed,
+      isEmpty,
+      reason: 'a stored song plays from its file (B44)',
+    );
+    if (storedBeforePlays > 0 && !quick) {
+      expect(playedFromFile, greaterThan(0), reason: 'B44 was exercised');
+    }
     // ignore: avoid_print
     print('not played: ${notPlayed.isEmpty ? 'none' : notPlayed.join('; ')}');
     // ignore: avoid_print
@@ -2066,8 +2148,7 @@ void main() {
 
     // Stored audio: a streamed song is saved while it plays and then plays
     // from disk; Download keeps a song; the cache limit removes cached
-    // songs but never downloaded ones.
-    final storage = player.storage!;
+    // songs but never downloaded ones (storage: see B44 near the start).
     bool storedNow(Track t) => storage.stateOf(t).path != null;
 
     // Saves that go on (Stage I): a seek keeps the save of the song playing;
