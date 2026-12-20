@@ -944,6 +944,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
         refresh: refresh,
       );
 
+  /// Tells the user that the new version of a downloaded song could not be
+  /// downloaded (B46): the old download stays and plays.
+  void _tellDownloadFailed(ScaffoldMessengerState messenger, String? error) {
+    if (error == null || !mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Could not download this version: $error. '
+          'The downloaded file stays as it was.',
+        ),
+      ),
+    );
+  }
+
   /// The right-click menu of a row in a song's versions: use it for the
   /// song, back to automatic, and what any song outside the library offers.
   Future<void> _showVersionMenu(
@@ -1005,7 +1019,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
         );
-        await widget.playback.versionChanged(row);
+        _tellDownloadFailed(
+          messenger,
+          await widget.playback.versionChanged(row),
+        );
       case 'reset':
         versions.reset(row);
         messenger.showSnackBar(
@@ -1016,7 +1033,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
         );
-        await widget.playback.versionChanged(row);
+        _tellDownloadFailed(
+          messenger,
+          await widget.playback.versionChanged(row),
+        );
       case 'play-next':
         await widget.playback.playNext(track);
       case 'add-to-queue':

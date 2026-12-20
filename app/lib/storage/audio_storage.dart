@@ -53,6 +53,10 @@ class AudioStorage extends ChangeNotifier {
   /// Whether a Download of [track] is in progress.
   bool isDownloading(Track track) => _downloading.contains(track.id);
 
+  /// The save of [track] running while it streams (completes with the
+  /// size once saved, or null); null when none runs.
+  Future<int?>? savingOf(Track track) => _saving[track.id];
+
   /// Whether [track] is being saved while it streams.
   bool isSaving(Track track) => _saving.containsKey(track.id);
 
@@ -285,14 +289,74 @@ class AudioStorage extends ChangeNotifier {
   /// Downloads running, by track id, so a second ask can wait for one.
   final _runs = <int, Future<void>>{};
 
+  /// The Download (or save for lyrics fitting) of [track] running now;
+  /// null when none runs.
+  Future<void>? downloadOf(Track track) => _runs[track.id];
+
+  /// Downloads [track] anew in the version that plays now (another one was
+  /// chosen, B46) and keeps it downloaded. The old file stays, downloaded,
+  /// until the new one is whole, so a failed download leaves the song
+  /// playable offline. The new file gets the other of two names: the old
+  /// one may be open in the player, which Windows does not let go.
+  Future<void> replaceDownload(
+    Track track,
+    Future<Uri?> Function() resolveUrl,
+  ) async {
+    final running = _runs[track.id];
+    if (running != null) {
+      try {
+        await running;
+      } on Object {
+        // The old version's download: its error does not matter now.
+      }
+    }
+    if (!_downloading.add(track.id)) {
+      throw StateError('another download of this song is running');
+    }
+    notifyListeners();
+    final old = stateOf(track).path;
+    // Compared as files: a path stored on Windows (cache\vk_1_1.mp3) is
+    // the usual name's file here too (B44), and must not be deleted as the
+    // old one after the new download took that name (live check 137i).
+    bool sameFile(String a, String b) => fileAt(a).path == fileAt(b).path;
+    final usual = relativePathFor(track);
+    final target = old != null && sameFile(old, usual)
+        ? p.setExtension(usual, '.v2.mp3')
+        : usual;
+    final run = _fetch(track, resolveUrl, pin: true, into: target);
+    _runs[track.id] = run;
+    try {
+      await run;
+    } finally {
+      if (identical(_runs[track.id], run)) _runs.remove(track.id);
+    }
+    if (old != null && !sameFile(old, target)) _deleteIfUnused(old);
+  }
+
+  /// Deletes the file at [path] unless a song still points at it.
+  void _deleteIfUnused(String path) {
+    if (_store.audioPathUsers(path) != 0) return;
+    try {
+      fileAt(path).deleteSync();
+    } on FileSystemException {
+      // Already gone, or open in mpv: no row points at it, so it is unused.
+    }
+  }
+
+  /// Deletes [path] once no song points at it any more: the file a removal
+  /// could not delete while the player held it open (Windows).
+  void deleteLeftover(String path) => _deleteIfUnused(path);
+
   Future<void> _fetch(
     Track track,
     Future<Uri?> Function() resolveUrl, {
     required bool pin,
+    String? into,
   }) async {
     try {
-      // The song is being saved while it streams: wait for that save.
-      final saving = _saving[track.id];
+      // The song is being saved while it streams: wait for that save. A
+      // replacement ([into]) fetches the version chosen now instead.
+      final saving = into == null ? _saving[track.id] : null;
       if (saving != null && await saving != null) {
         final path = stateOf(track).path;
         if (path != null && !pin) return;
@@ -304,7 +368,7 @@ class AudioStorage extends ChangeNotifier {
       }
       final url = await resolveUrl();
       if (url == null) throw StateError('VK has no stream for this song');
-      final path = relativePathFor(track);
+      final path = into ?? relativePathFor(track);
       void onProgress(int bytes, int total) =>
           noteProgress(track, bytes, total);
       final bytes = await fetchToFile(
@@ -329,13 +393,7 @@ class AudioStorage extends ChangeNotifier {
     if (path == null) return;
     _store.removeAudioFile(track.id);
     _changed[track.id] = (path: null, pinned: false);
-    if (_store.audioPathUsers(path) == 0) {
-      try {
-        fileAt(path).deleteSync();
-      } on FileSystemException {
-        // Already gone, or open in mpv: the row is gone, so it is not used.
-      }
-    }
+    _deleteIfUnused(path);
     notifyListeners();
   }
 

@@ -550,6 +550,23 @@ void main() {
       expect(await keep.stored, audio.length);
     });
 
+    test('stopSavingTo stops the saves into that file only (B46)', () async {
+      final old = proxy.add(
+        Uri.parse('http://127.0.0.1:${upstream.port}/slow'),
+        cacheTo: target(),
+      );
+      final other = proxy.add(
+        Uri.parse('http://127.0.0.1:${upstream.port}/a'),
+        cacheTo: File('${dir.path}/other.mp3'),
+      );
+      await readAndHangUp(old.localUri, 100);
+      await readAndHangUp(other.localUri, 100);
+      proxy.stopSavingTo(target(), 'another version was chosen');
+      expect(await old.stored, isNull);
+      expect(target().existsSync(), isFalse);
+      expect(await other.stored, audio.length);
+    });
+
     test('a seek does not stop a running save', () async {
       final stream = proxy.add(
         Uri.parse('http://127.0.0.1:${upstream.port}/slow'),

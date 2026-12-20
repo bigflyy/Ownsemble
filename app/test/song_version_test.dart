@@ -292,13 +292,16 @@ void main() {
           nowMs: 5,
         ),
       );
-      versions.reload();
+      // It names the songs whose chosen file changed (B46: their saved
+      // file is of the version chosen before).
+      expect(versions.reload(), {song.id});
       expect(notified, 1);
       expect(versions.choiceFor(song)!.state, VersionState.suggested);
+      expect(versions.reload(), isEmpty, reason: 'nothing changed');
 
       // VK gave the file back: the check forgot it, and so does the book.
       store.removeVersionChoice(song.id);
-      versions.reload();
+      expect(versions.reload(), {song.id});
       expect(versions.choiceFor(song), isNull);
 
       // A choice kept only for this run (the search failed) stays.

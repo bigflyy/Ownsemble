@@ -1410,7 +1410,16 @@ Future<void> main(List<String> args) async {
         });
       }
       if (any({ChangeKind.songVersion})) {
-        step('versions', () => player.versions?.reload());
+        step('versions', () {
+          // A version picked (or reset) on another device: the saved file
+          // here is of the version chosen before (B46).
+          final changed = player.versions?.reload() ?? const <int>{};
+          for (final id in changed) {
+            if (library.byId(id) case final track?) {
+              unawaited(playback.versionChanged(track));
+            }
+          }
+        });
       }
       if (any({
         ChangeKind.lyricsPick,

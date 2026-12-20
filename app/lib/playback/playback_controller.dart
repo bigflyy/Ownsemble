@@ -401,14 +401,7 @@ class PlaybackController extends ChangeNotifier {
       // A file already on disk was measured when it played, so it is only
       // marked kept, at once and without asking VK.
       if (!storage.hasFile(track)) await player.checkVersion(track);
-      await storage.download(track, () async {
-        final resolved = await player.resolveStream(track);
-        if (resolved == null) return null;
-        if (resolved.stream.link == null) {
-          throw StateError(noStreamReason(resolved.stream));
-        }
-        return resolved.stream.link;
-      }, pin: pin);
+      await storage.download(track, () => _linkOf(track), pin: pin);
       final downloaded = onDownloaded;
       if (pin && downloaded != null) unawaited(downloaded(track));
       return null;
@@ -417,11 +410,65 @@ class PlaybackController extends ChangeNotifier {
     }
   }
 
-  /// The version that plays for [track] changed: the song starts again
-  /// with the new one when it is the song playing. A version playing from
-  /// the versions list goes on as it is.
-  Future<void> versionChanged(Track track) async {
+  /// The version that plays for [track] changed (the user picked one, or
+  /// went back to automatic): the song starts again with the new one when
+  /// it is the song playing. A version playing from the versions list goes
+  /// on as it is.
+  ///
+  /// The saved file is of the version saved before (B46: the player keeps
+  /// a saved file whose length is within 3 s of the chosen version's, so a
+  /// picked version of about the same length went on playing the old one).
+  /// A saved song's file goes, with any save of it still running; a
+  /// downloaded song gets the new version first and loses the old file
+  /// only then. Returns why that download failed (the old one stays), or
+  /// null.
+  Future<String?> versionChanged(Track track) async {
+    final storage = player.storage;
+    String? error;
+    String? leftover;
+    if (storage != null) {
+      // A Download running now fetches the version chosen before.
+      try {
+        await storage.downloadOf(track);
+      } on Object {
+        // Its error was the old version's.
+      }
+      player.stopSaving(track, 'another version was chosen');
+      // The stopped save ends shortly; until then the new version's play
+      // would not save itself.
+      try {
+        await storage.savingOf(track)?.timeout(const Duration(seconds: 2));
+      } on Object {
+        // Still ending, or failed: the play streams without saving.
+      }
+      final state = storage.stateOf(track);
+      if (state.path != null && state.pinned) {
+        try {
+          await storage.replaceDownload(track, () => _linkOf(track));
+          final downloaded = onDownloaded;
+          if (downloaded != null) unawaited(downloaded(track));
+        } catch (failure) {
+          error = describePlayError(failure);
+        }
+      } else {
+        leftover = state.path;
+        storage.removeStored(track);
+      }
+    }
     if (player.current?.id == track.id) await _play(track, record: false);
+    // Windows does not delete a file the player has open: now it is closed.
+    if (leftover != null) storage?.deleteLeftover(leftover);
+    return error;
+  }
+
+  /// The link a Download of [track] fetches: the version that plays.
+  Future<Uri?> _linkOf(Track track) async {
+    final resolved = await player.resolveStream(track);
+    if (resolved == null) return null;
+    if (resolved.stream.link == null) {
+      throw StateError(noStreamReason(resolved.stream));
+    }
+    return resolved.stream.link;
   }
 
   /// Makes a downloaded song plain cache again.

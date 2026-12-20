@@ -208,11 +208,16 @@ void main() {
   group('downloads over HTTP', () {
     late HttpServer server;
     final audio = List<int>.generate(70000, (i) => i % 253);
+    final otherAudio = List<int>.generate(69000, (i) => i % 251);
     setUp(() async {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
         if (request.uri.path == '/missing') {
           request.response.statusCode = HttpStatus.notFound;
+        } else if (request.uri.path == '/other') {
+          // Another version of the song: other bytes.
+          request.response.contentLength = otherAudio.length;
+          request.response.add(otherAudio);
         } else if (request.uri.path == '/broken') {
           // What VK's audio server answers for a file it cannot deliver.
           request.response.statusCode = HttpStatus.gatewayTimeout;
@@ -288,6 +293,88 @@ void main() {
       await fitSave;
       expect(storage.hasFile(songs[3]), isTrue);
       expect(storage.stateOf(songs[3]).pinned, isTrue);
+    });
+
+    // B46 (session 137): another version chosen for a downloaded song.
+    group('replacing a download', () {
+      Future<String> downloaded() async {
+        await storage.download(
+          songs[4],
+          () async => Uri.parse('http://127.0.0.1:${server.port}/a.mp3'),
+        );
+        return storage.stateOf(songs[4]).path!;
+      }
+
+      test('the new version takes the old file\'s place once whole, under '
+          'another name (the old one may be open in the player)', () async {
+        final old = await downloaded();
+        await storage.replaceDownload(
+          songs[4],
+          () async => Uri.parse('http://127.0.0.1:${server.port}/other'),
+        );
+        final state = storage.stateOf(songs[4]);
+        expect(state.pinned, isTrue);
+        expect(state.path, isNot(old));
+        expect(storage.fileAt(state.path!).readAsBytesSync(), otherAudio);
+        expect(storage.fileAt(old).existsSync(), isFalse);
+        final reopened = store.loadAll().firstWhere((t) => t.id == songs[4].id);
+        expect(reopened.localPath, state.path);
+        expect(reopened.isDownloaded, isTrue);
+        // The next replacement goes back to the first name.
+        await storage.replaceDownload(
+          songs[4],
+          () async => Uri.parse('http://127.0.0.1:${server.port}/a.mp3'),
+        );
+        expect(storage.stateOf(songs[4]).path, old);
+        expect(storage.fileAt(old).readAsBytesSync(), audio);
+        expect(storage.fileAt(state.path!).existsSync(), isFalse);
+      });
+
+      test(
+        'a download stored with a Windows path (cache\\...) is replaced '
+        'under the other name, never deleted after it (live check 137i)',
+        () async {
+          final windowsPath = r'cache\vk_1_4.mp3';
+          storage.fileAt(windowsPath)
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(audio);
+          storage.recordStored(
+            songs[4],
+            windowsPath,
+            audio.length,
+            pinned: true,
+          );
+          expect(storage.hasFile(songs[4]), isTrue);
+          await storage.replaceDownload(
+            songs[4],
+            () async => Uri.parse('http://127.0.0.1:${server.port}/other'),
+          );
+          final state = storage.stateOf(songs[4]);
+          expect(storage.fileAt(state.path!).readAsBytesSync(), otherAudio);
+          expect(storage.hasFile(songs[4]), isTrue);
+        },
+      );
+
+      test('a failed replacement keeps the old download playable', () async {
+        final old = await downloaded();
+        await expectLater(
+          storage.replaceDownload(
+            songs[4],
+            () async => Uri.parse('http://127.0.0.1:${server.port}/missing'),
+          ),
+          throwsA(isA<HttpException>()),
+        );
+        final state = storage.stateOf(songs[4]);
+        expect(state.path, old);
+        expect(state.pinned, isTrue);
+        expect(storage.fileAt(old).readAsBytesSync(), audio);
+        expect(storage.isDownloading(songs[4]), isFalse);
+        expect(
+          Directory(p.join(dir.path, 'cache')).listSync().map((f) => f.path),
+          [storage.fileAt(old).path],
+          reason: 'no .part file left',
+        );
+      });
     });
 
     test('a download reports how far it got and ends fully stored', () async {

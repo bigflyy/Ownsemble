@@ -542,7 +542,13 @@ class PlayerService {
       );
       _heard.reset();
       String uri;
-      final storedPath = storage?.stateOf(track).path ?? track.localPath;
+      // The storage's state alone: it already falls back to the row's path,
+      // and a removed file's row path is stale (a file Windows did not let
+      // go would play again).
+      final storage = this.storage;
+      final storedPath = storage != null
+          ? storage.stateOf(track).path
+          : track.localPath;
       final localFile = storedPath == null
           ? null
           : resolveAudioPath(dataDir, storedPath);
@@ -844,6 +850,15 @@ class PlayerService {
       "VK changed this song's file to another recording. Playing the "
           'suggested match instead; the mark on the song lets you choose.',
   };
+
+  /// Stops every save of [track] still running (its play now, or a skipped
+  /// play whose save goes on) for [reason], so it does not store a file
+  /// that is no longer wanted.
+  void stopSaving(Track track, String reason) {
+    final storage = this.storage;
+    if (storage == null) return;
+    _proxy.stopSavingTo(storage.fileAt(storage.relativePathFor(track)), reason);
+  }
 
   /// Downloads [track] again after its downloaded file turned out to be
   /// another recording; the save of the play that found it is taken over.

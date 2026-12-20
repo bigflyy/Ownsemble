@@ -289,8 +289,11 @@ class VersionBook extends ChangeNotifier {
   /// Takes over the choices stored in the library, which the background
   /// check after a sync decides (Stage M2), so swapped songs show their tag
   /// before they are played. A stored choice wins over the one in memory; a
-  /// choice kept only in memory (VK's search failed) stays.
-  void reload() {
+  /// choice kept only in memory (VK's search failed) stays. Returns the
+  /// songs whose chosen file changed (B46: their saved file is of the
+  /// version chosen before).
+  Set<int> reload() {
+    final before = {for (final e in _choices.entries) e.key: e.value.fileKey};
     final stored = _store.versionChoices();
     if (persist) {
       _choices.removeWhere(
@@ -299,6 +302,10 @@ class VersionBook extends ChangeNotifier {
     }
     _choices.addAll(stored);
     notifyListeners();
+    return {
+      for (final id in {...before.keys, ..._choices.keys})
+        if (before[id] != _choices[id]?.fileKey) id,
+    };
   }
 
   /// The user picked [version] for [track]: it plays from now on, until

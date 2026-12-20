@@ -537,6 +537,16 @@ class StreamProxy {
   /// completes shortly, so a new save of the same song can start.
   void letGo(ProxiedStream stream, String reason) => _stop(stream, reason);
 
+  /// Stops every save into [file], registered, kept or still running
+  /// alone, for [reason]: what it saves is no longer wanted (B46: another
+  /// version of the song was chosen).
+  void stopSavingTo(File file, String reason) {
+    final target = file.absolute.path;
+    for (final stream in {..._streams.values, ..._kept, ..._caching}) {
+      if (stream._cacheTo?.absolute.path == target) _stop(stream, reason);
+    }
+  }
+
   /// Cancels saving every stream except [keep], so downloads of songs no
   /// longer playing do not take bandwidth from the new one.
   void cancelCachingExcept(ProxiedStream? keep, [String reason = 'canceled']) {

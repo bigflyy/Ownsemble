@@ -9,6 +9,7 @@ import 'package:ownsemble/library/track.dart';
 import 'package:ownsemble/playback/play_queue.dart';
 import 'package:ownsemble/playback/playback_controller.dart';
 import 'package:ownsemble/playback/player_service.dart';
+import 'package:ownsemble/playback/stream_route.dart' show RoutedStream;
 import 'package:ownsemble/storage/audio_storage.dart';
 
 /// Player stand-in: records requests; songs in [failing] cannot play.
@@ -152,6 +153,22 @@ class FakePlayer implements PlayerService {
   Future<void> checkVersion(Track track) async {
     versionChecks.add(track.id);
     await holdVersionCheck?.future;
+  }
+
+  /// Songs whose running saves were stopped, with the reason.
+  final savesStopped = <(int, String)>[];
+
+  @override
+  void stopSaving(Track track, String reason) =>
+      savesStopped.add((track.id, reason));
+
+  /// Songs whose stream link was asked for; it fails (no connection).
+  final linksAsked = <int>[];
+
+  @override
+  Future<RoutedStream?> resolveStream(Track track) async {
+    linksAsked.add(track.id);
+    throw const SocketException('no connection');
   }
 
   /// Starts refused before the player was asked (offline mode, plan 20).
@@ -1380,6 +1397,44 @@ void main() {
       await settle();
       expect(storage.stateOf(song).pinned, isTrue);
       expect(player.versionChecks, isEmpty);
+    });
+
+    // B46 (session 137): one saved file per song, and the player plays it
+    // while its length is within 3 s of the chosen version's, so a picked
+    // version of about the same length kept playing the old saved file.
+    File savedFile() {
+      final storage = player.storage!;
+      final path = storage.relativePathFor(song);
+      final file = storage.fileAt(path)
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(List.filled(1000, 1));
+      storage.recordStored(song, path, 1000);
+      return file;
+    }
+
+    test('another version chosen: the saved file of the old one goes, '
+        'with its running save', () async {
+      final file = savedFile();
+      expect(await playback.versionChanged(song), isNull);
+      await settle();
+      expect(player.storage!.stateOf(song).path, isNull);
+      expect(file.existsSync(), isFalse);
+      expect(player.savesStopped.map((s) => s.$1), [song.id]);
+      expect(player.linksAsked, isEmpty, reason: 'not downloaded again');
+    });
+
+    test('another version chosen for a downloaded song: the new version is '
+        'downloaded first; when that fails the old download stays, and the '
+        'user is told', () async {
+      final file = savedFile();
+      await playback.download(song);
+      expect(player.storage!.stateOf(song).pinned, isTrue);
+      final error = await playback.versionChanged(song);
+      expect(player.linksAsked, [song.id], reason: 'downloading again');
+      expect(error, isNotNull);
+      final state = player.storage!.stateOf(song);
+      expect(state.pinned, isTrue);
+      expect(file.existsSync(), isTrue, reason: 'still playable offline');
     });
   });
 
