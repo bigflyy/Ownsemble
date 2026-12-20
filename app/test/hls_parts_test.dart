@@ -157,11 +157,14 @@ https://cf.example/media/0/3.m4s?sig=d
         final reader = PartReader(list(30), http: http, parallel: 2)..start();
         final far = await reader.part(25);
         expect(far, bytesOf(25));
-        // At most the two running when it was asked came before it.
-        expect(asked.indexOf('25'), lessThanOrEqualTo(2));
         await reader.whole;
-        final after = asked.sublist(asked.indexOf('25'));
-        expect(after.take(3), ['25', '26', '27']);
+        // The two running when it was asked, then it and the part after it
+        // (both start as those two end, so they may reach the server in
+        // either order: CI on Windows, 2026-12-20), then the rest on from
+        // there before the start of the song.
+        expect(asked.take(2).toSet(), {'0', '1'});
+        expect(asked.skip(2).take(2).toSet(), {'25', '26'});
+        expect(asked.indexOf('27'), lessThan(asked.indexOf('2')));
         expect(asked.length, 31);
       },
     );
