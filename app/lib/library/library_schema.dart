@@ -25,8 +25,24 @@ class NewerLibraryException implements Exception {
 
 /// Where a stored song's file is: stored paths are relative to the data
 /// folder, so the folder can move and the app can start from anywhere.
-String resolveAudioPath(String dataDir, String storedPath) =>
-    p.isAbsolute(storedPath) ? storedPath : p.join(dataDir, storedPath);
+///
+/// B44: a folder made on Windows stores `cache\vk_....mp3`, and the folder
+/// may move to Linux. Off Windows a backslash in a relative stored path is
+/// read as a separator; the app's own names (`cache/<source>_<key>.mp3`)
+/// never hold one. Windows already reads `/` as a separator. [context] is
+/// for tests; it defaults to this system's.
+String resolveAudioPath(
+  String dataDir,
+  String storedPath, {
+  p.Context? context,
+}) {
+  final paths = context ?? p.context;
+  if (paths.isAbsolute(storedPath)) return storedPath;
+  final relative = paths.style == p.Style.windows
+      ? storedPath
+      : storedPath.replaceAll(r'\', '/');
+  return paths.join(dataDir, relative);
+}
 
 /// Brings [db] to [librarySchemaVersion] in one transaction.
 ///
