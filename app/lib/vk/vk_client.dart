@@ -246,9 +246,9 @@ class VkClient {
   }
 
   /// A link to VK's official release of the song [sourceKey], or null when VK
-  /// names none. Only for the check of saved songs (stored_check.dart), to
-  /// recognize files the old switch saved from the release: never played or
-  /// saved, since the release can be another recording.
+  /// names none. Only for tool/probe_own_file.dart (it was for the one-time
+  /// check of saved songs, removed in session 137): never played or saved,
+  /// since the release can be another recording.
   Future<Uri?> releaseLinkForCheck(String sourceKey, String? accessKey) async {
     final id = accessKey == null ? sourceKey : '${sourceKey}_$accessKey';
     final reply = await call('audio.getById', {'audios': id}) as List;

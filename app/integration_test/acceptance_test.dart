@@ -43,8 +43,6 @@ import 'package:ownsemble/playback/stream_proxy.dart'
     show LostSave, ProxyRequestLog;
 import 'package:ownsemble/storage/audio_storage.dart';
 import 'package:ownsemble/storage/cover_store.dart';
-import 'package:ownsemble/storage/stored_check.dart'
-    show storedCheckDoneSetting;
 import 'package:ownsemble/ui/catalog_search.dart';
 import 'package:ownsemble/ui/cover_tile.dart';
 import 'package:ownsemble/ui/filter_bar.dart';
@@ -461,9 +459,6 @@ void main() {
       read: copied.readSetting,
       write: copied.writeSetting,
     ).dockTo(PlayerDock.bottom);
-    // The one-time check of saved songs (stored_check.dart) runs after the
-    // start sync unless an earlier run finished it.
-    final storedCheckRuns = copied.readSetting(storedCheckDoneSetting) == null;
     copied.close();
     await app.main([
       '--data-dir',
@@ -749,35 +744,24 @@ void main() {
     var slowRetries = 0;
     var playedFromFile = 0;
     final storedButStreamed = <String>[];
-    // That check removes saved files it judges not the song's own, so the
-    // B44 count waits for its last line and counts only songs still stored
-    // when played. (Session 136: it removed 16 of 24 good files of the feel
-    // library, judging by exact size; open check B45.)
-    final perfLog = File(p.join(copyDir, 'perf.log'));
-    final storedCheckEnd = RegExp(r' stored check( stopped)?: (?!song )');
-    String storedCheckSummary() => !perfLog.existsSync()
-        ? ''
-        : perfLog.readAsLinesSync().lastWhere(
-            storedCheckEnd.hasMatch,
-            orElse: () => '',
-          );
-    if (storedCheckRuns) {
-      await waitUntil(
-        tester,
-        () => storedCheckSummary().isNotEmpty,
-        timeout: const Duration(seconds: 120),
-        what: 'the one-time check of saved songs',
-      );
-    }
-    final storedBeforePlays = storedAtStart
-        .where(
-          (id) => storage.hasFile(library.all.firstWhere((t) => t.id == id)),
-        )
-        .length;
+    // B45: nothing removes a saved song before it plays. Until session 137 a
+    // one-time check of saved songs judged them by exact size and, VK
+    // rewriting its files, removed 16 of 24 good files of the feel library
+    // (accept 135e, 136a); a wrong recording is caught when it plays.
+    final lostBeforePlays = [
+      for (final t in library.all)
+        if (storedAtStart.contains(t.id) && !storage.hasFile(t)) songName(t),
+    ];
     // ignore: avoid_print
     print(
-      'saved songs check: ${storedCheckRuns ? storedCheckSummary().split(storedCheckEnd).last : 'done in an earlier run'}; '
-      'stored at start and still stored: $storedBeforePlays of ${storedAtStart.length}',
+      'stored at start and still stored before the plays: '
+      '${storedAtStart.length - lostBeforePlays.length} of '
+      '${storedAtStart.length} ${lostBeforePlays.join('; ')}',
+    );
+    expect(
+      lostBeforePlays,
+      isEmpty,
+      reason: 'no saved song is removed before it plays',
     );
     for (final (index, track)
         in library.all.take(quick ? 15 : 1 << 30).indexed) {
@@ -919,7 +903,7 @@ void main() {
       isEmpty,
       reason: 'a stored song plays from its file (B44)',
     );
-    if (storedBeforePlays > 0 && !quick) {
+    if (storedAtStart.isNotEmpty && !quick) {
       expect(playedFromFile, greaterThan(0), reason: 'B44 was exercised');
     }
     // ignore: avoid_print
