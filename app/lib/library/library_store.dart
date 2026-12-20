@@ -2509,40 +2509,55 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       ),
   };
 
+  /// No choice made for the song's listed length (a choice for an earlier
+  /// length is stale and is replaced, as [swappedToDecide] lists it).
+  static const _noChoiceForListedLength = '''
+    AND NOT EXISTS (SELECT 1 FROM song_versions v
+      WHERE v.track_id = ?1
+        AND v.listed_sec = (SELECT duration_sec FROM tracks WHERE id = ?1))''';
+
   /// Stores [choice], replacing the song's earlier one. Only the user's
   /// pick travels to the other devices; automatic choices are each device's
   /// own.
-  void saveVersionChoice(VersionChoice choice) => _transaction(() {
-    _db.execute(
-      '''
+  ///
+  /// [onlyIfNone]: the choice was decided from a search that started when
+  /// the song had none (the file check); a choice stored meanwhile (the
+  /// user's pick, B0 of plan 24) stays. Returns whether [choice] was stored.
+  bool saveVersionChoice(VersionChoice choice, {bool onlyIfNone = false}) =>
+      _transaction(() {
+        _db.execute(
+          '''
     INSERT OR REPLACE INTO song_versions (track_id, state, file_key,
       file_access_key, file_seconds, own_seconds, own_bytes, listed_sec,
       decided_at_ms)
     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
       SELECT 1 FROM tracks WHERE id = ?1)
+    ${onlyIfNone ? _noChoiceForListedLength : ''}
     ''',
-      [
-        choice.trackId,
-        choice.state.name,
-        choice.fileKey,
-        choice.fileAccessKey,
-        choice.fileSeconds,
-        choice.ownSeconds,
-        choice.ownBytes,
-        choice.listedSec,
-        choice.decidedAtMs,
-      ],
-    );
-    if (_db.updatedRows > 0 &&
-        choice.state == VersionState.picked &&
-        changes.recording) {
-      changes.record(
-        ChangeKind.songVersion,
-        _nameSong(choice.trackId)!,
-        _versionValue(choice.trackId),
-      );
-    }
-  });
+          [
+            choice.trackId,
+            choice.state.name,
+            choice.fileKey,
+            choice.fileAccessKey,
+            choice.fileSeconds,
+            choice.ownSeconds,
+            choice.ownBytes,
+            choice.listedSec,
+            choice.decidedAtMs,
+          ],
+        );
+        final stored = _db.updatedRows > 0;
+        if (stored &&
+            choice.state == VersionState.picked &&
+            changes.recording) {
+          changes.record(
+            ChangeKind.songVersion,
+            _nameSong(choice.trackId)!,
+            _versionValue(choice.trackId),
+          );
+        }
+        return stored;
+      });
 
   /// Forgets the version chosen for [trackId]: its own file plays again.
   /// [byUser]: the user went back to Automatic, which the other devices

@@ -169,7 +169,9 @@ Future<FileCheckOutcome> checkFiles({
       final found = await findVersions(song);
       // Kept, so the song's versions open at once (plan 03).
       store.saveFoundVersions(song.trackId, found, atMs: clock());
-      store.saveVersionChoice(
+      // A version the user picked while VK searched stays (plan 24 B0):
+      // this search began when the song had no choice.
+      final stored = store.saveVersionChoice(
         decideVersion(
           trackId: song.trackId,
           listedSec: song.listedSec,
@@ -178,8 +180,9 @@ Future<FileCheckOutcome> checkFiles({
           found: found,
           nowMs: clock(),
         ),
+        onlyIfNone: true,
       );
-      decided++;
+      if (stored) decided++;
     } on Object catch (error) {
       if (error is VkException && error.slowDown) {
         // VK wants a captcha: more searches only make it last. The rest
@@ -192,7 +195,7 @@ Future<FileCheckOutcome> checkFiles({
     }
     onProgress?.call(
       FileCheckProgress(
-        done: decided + failed,
+        done: index + 1,
         total: swapped.length,
         searching: true,
       ),

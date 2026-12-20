@@ -23,6 +23,7 @@ void main() {
   late List<String> searched;
   late List<List<int>> readBatches;
   Object? searchFails;
+  void Function(String title)? duringSearch;
   late List<DateTime> searchStarts;
   var searchesNow = 0;
   var mostSearchesAtOnce = 0;
@@ -51,6 +52,7 @@ void main() {
       if (searchesNow > mostSearchesAtOnce) mostSearchesAtOnce = searchesNow;
       try {
         await Future<void>.delayed(const Duration(milliseconds: 5));
+        duringSearch?.call(song.title);
         if (searchFails != null) throw searchFails!;
         return uploads[song.title] ?? const [];
       } finally {
@@ -108,6 +110,7 @@ void main() {
     searched = [];
     readBatches = [];
     searchFails = null;
+    duringSearch = null;
     searchStarts = [];
     searchesNow = 0;
     mostSearchesAtOnce = 0;
@@ -242,6 +245,30 @@ void main() {
     expect(store.versionChoices()[song('Романс').id]!.fileKey, '6_1');
   });
 
+  test(
+    'a version picked during the search of the check stays picked',
+    () async {
+      // B0 (plan 24): the check searched, the user picked meanwhile, and the
+      // check's own choice then replaced the pick.
+      final book = VersionBook(
+        store: store,
+        find: (track, route, progress) async => const [],
+        measure: (route) async => null,
+      );
+      duringSearch = (title) {
+        if (title == 'Романс') {
+          book.pick(song('Романс'), upload('6_1', 'Романс', 226.5));
+        }
+      };
+      final outcome = await check();
+      final choice = store.versionChoices()[song('Романс').id]!;
+      expect(choice.state, VersionState.picked);
+      expect(choice.fileKey, '6_1');
+      expect(outcome.decided, 0);
+      expect(outcome.changedChoices, isFalse);
+    },
+  );
+
   test('a new listed length checks the song again', () async {
     await check();
     store.upsertTracks(vk, const [
@@ -262,6 +289,28 @@ void main() {
     // 226.5 s for 226 s listed: the song is not swapped any more.
     expect(searched, isEmpty);
     expect(store.versionChoices().containsKey(song('Романс').id), isFalse);
+  });
+
+  test('a choice made for an earlier listed length is replaced', () async {
+    await check();
+    expect(store.versionChoices()[song('Романс').id]!.listedSec, 219);
+    // VK now lists 223 s and its file plays 216 s: swapped for the new
+    // length too, so the song gets a choice for that length.
+    store.upsertTracks(vk, const [
+      NewTrack(
+        sourceKey: '1_2',
+        artist: 'Сплин',
+        title: 'Романс',
+        durationSec: 223,
+        addedAt: 2,
+      ),
+    ]);
+    files['1_2'] = 216.0;
+    searched.clear();
+    final outcome = await check();
+    expect(searched, ['Романс']);
+    expect(outcome.decided, 1);
+    expect(store.versionChoices()[song('Романс').id]!.listedSec, 223);
   });
 
   test('songs of an account that did not connect wait', () async {
