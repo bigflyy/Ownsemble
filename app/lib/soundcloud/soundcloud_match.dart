@@ -59,12 +59,15 @@ List<String> _neededWords(String text) {
 }
 
 /// Whether [track] is a full copy of the song [query] names.
-bool isSoundCloudMatch(SoundCloudQuery query, SoundCloudTrack track) {
+bool isSoundCloudMatch(SoundCloudQuery query, SoundCloudTrack track) =>
+    (track.seconds - query.seconds).abs() <=
+        soundCloudLengthTolerance(query.seconds) &&
+    isSoundCloudSong(query, track);
+
+/// Whether [track] is a full upload of the song [query] names, whatever its
+/// length (a live cut, a longer edit): the words only.
+bool isSoundCloudSong(SoundCloudQuery query, SoundCloudTrack track) {
   if (!track.full) return false;
-  if ((track.seconds - query.seconds).abs() >
-      soundCloudLengthTolerance(query.seconds)) {
-    return false;
-  }
   final hay = {
     ..._plainWords(track.title),
     ..._plainWords(track.uploader),
@@ -77,14 +80,19 @@ bool isSoundCloudMatch(SoundCloudQuery query, SoundCloudTrack track) {
 }
 
 /// The full copies of [query] among [found], closest length first; equal
-/// lengths keep SoundCloud's order.
+/// lengths keep SoundCloud's order. With [anyLength], every full upload of
+/// the song ([isSoundCloudSong]).
 List<SoundCloudTrack> soundCloudMatches(
   SoundCloudQuery query,
-  Iterable<SoundCloudTrack> found,
-) {
+  Iterable<SoundCloudTrack> found, {
+  bool anyLength = false,
+}) {
   final matches = [
     for (final (index, track) in found.indexed)
-      if (isSoundCloudMatch(query, track)) (index, track),
+      if (anyLength
+          ? isSoundCloudSong(query, track)
+          : isSoundCloudMatch(query, track))
+        (index, track),
   ];
   double distance(SoundCloudTrack track) =>
       (track.seconds - query.seconds).abs();

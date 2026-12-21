@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import '../library/library_store.dart';
 import '../library/song_version.dart';
 import '../library/track.dart';
+import '../library/upload_ref.dart';
 import '../vk/vk_client.dart';
 import '../vk/vk_versions.dart';
 import '../library/clock_text.dart';
@@ -24,6 +25,10 @@ typedef FindVersions = Future<List<SongVersion>> Function(
   VersionProgress? progress,
 );
 
+/// Finds [track]'s song on another service than VK (SoundCloud, plan 24
+/// B3); needs no VK account.
+typedef FindOtherVersions = Future<List<SongVersion>> Function(Track track);
+
 /// Measures the file VK gives for [route]'s key now; null: no audio.
 typedef MeasureVkFile = Future<FileFacts?> Function(StreamRoute route);
 
@@ -37,6 +42,7 @@ class VersionBook extends ChangeNotifier {
     required LibraryStore store,
     required this._find,
     required this._measure,
+    this._findSoundCloud,
     this.persist = true,
     int Function()? now,
   }) : _store = store,
@@ -49,9 +55,11 @@ class VersionBook extends ChangeNotifier {
     LibraryStore store, {
     bool persist = true,
     void Function(String line)? log,
+    FindOtherVersions? findSoundCloud,
   }) => VersionBook(
     store: store,
     persist: persist,
+    findSoundCloud: findSoundCloud,
     find: (track, route, progress) async {
       final stats = VersionSearchStats();
       try {
@@ -83,6 +91,9 @@ class VersionBook extends ChangeNotifier {
   final LibraryStore _store;
   final FindVersions _find;
   final MeasureVkFile _measure;
+
+  /// SoundCloud's search; null where it is not used (tests, the gate).
+  final FindOtherVersions? _findSoundCloud;
   final int Function() _now;
 
   /// Whether choices are written to the library. Off in the speed gate's
@@ -203,22 +214,71 @@ class VersionBook extends ChangeNotifier {
         list._uploads = stored.versions;
         list._foundAtMs = stored.foundAtMs;
       }
+      final storedSc = _store.foundVersions(
+        track.id,
+        provider: UploadProvider.soundcloud,
+      );
+      if (storedSc != null) {
+        list._scUploads = storedSc.versions;
+        list._scFoundAtMs = storedSc.foundAtMs;
+      }
     }
     _lists[track.id] = list;
     while (_lists.length > _listsKept) {
       _lists.remove(_lists.keys.first);
     }
+    final findSoundCloud = _findSoundCloud;
+    if (findSoundCloud != null &&
+        !list._scSearching &&
+        (refresh || _isOld(list._scFoundAtMs))) {
+      _searchSoundCloud(list, track, findSoundCloud);
+    }
     if (route != null) {
       if (list._current?.file == null && !list._measuringCurrent) {
         _measureCurrent(list, route);
       }
-      final foundAt = list._foundAtMs;
-      final old =
-          foundAt == null ||
-          _now() - foundAt > LibraryStore.foundVersionsLifetime.inMilliseconds;
+      final old = _isOld(list._foundAtMs);
       if (!list._searching && (old || refresh)) _search(list, track, route);
     }
     return list;
+  }
+
+  /// Whether a list found at [foundAt] (null: never) is searched again.
+  bool _isOld(int? foundAt) =>
+      foundAt == null ||
+      _now() - foundAt > LibraryStore.foundVersionsLifetime.inMilliseconds;
+
+  /// SoundCloud's search for [list]'s song; kept like VK's, apart from it.
+  /// Nothing found is kept too, so the song is not asked again for a week.
+  Future<void> _searchSoundCloud(
+    VersionList list,
+    Track track,
+    FindOtherVersions find,
+  ) async {
+    list
+      .._scSearching = true
+      .._scError = null
+      .._changed();
+    try {
+      final found = await find(track);
+      if (persist) {
+        _store.saveFoundVersions(
+          track.id,
+          found,
+          provider: UploadProvider.soundcloud,
+          atMs: _now(),
+        );
+      }
+      list
+        .._scUploads = found
+        .._scFoundAtMs = _now();
+    } on Object catch (error) {
+      list._scError = error;
+    } finally {
+      list
+        .._scSearching = false
+        .._changed();
+    }
   }
 
   Future<void> _measureCurrent(VersionList list, StreamRoute route) async {
@@ -467,6 +527,22 @@ class VersionList extends ChangeNotifier {
 
   /// Why the last search failed; null when it did not.
   Object? get error => _error;
+
+  List<SongVersion> _scUploads = const [];
+  bool _scSearching = false;
+  Object? _scError;
+  int? _scFoundAtMs;
+
+  /// The song's full uploads on SoundCloud, closest length first (plan 24
+  /// B3); keys `sc:<id>`.
+  List<SongVersion> get soundCloudUploads => _scUploads;
+
+  /// Whether SoundCloud's search runs now.
+  bool get soundCloudSearching => _scSearching;
+
+  /// Why SoundCloud's last search failed (a SoundCloudException says
+  /// how); null when it did not.
+  Object? get soundCloudError => _scError;
 
   /// When the uploads shown were found; null before the first search ends.
   int? get foundAtMs => _foundAtMs;

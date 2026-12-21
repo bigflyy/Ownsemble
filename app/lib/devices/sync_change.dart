@@ -34,7 +34,7 @@ enum ChangeKind {
 
   /// The format a change of this kind with [value] is written in: the
   /// oldest one that holds it, so older builds read every change they can.
-  /// songVersion: 2 only for a pick of another service's upload ("sc:<id>",
+  /// songVersion: 2 only for a pick of another service's upload (`sc:<id>`,
   /// which builds before plan 24 cannot play: they hold it unread); a VK
   /// pick and a reset (null) stay 1.
   int formatOf(Map<String, Object?>? value) => switch (this) {

@@ -2,7 +2,7 @@
 ///
 /// Upload keys are opaque strings in the library: a version choice's file,
 /// a found version, a lyrics route. VK's are "ownerId_audioId" and never
-/// hold a colon; every other service's carry a prefix, "sc:<track id>" for
+/// hold a colon; every other service's carry a prefix, `sc:<track id>` for
 /// SoundCloud. A key is parsed here once, so VK-only actions (adding to VK,
 /// playlists, VK's lyrics and similar songs) can refuse other services
 /// instead of sending VK a key it cannot read.
