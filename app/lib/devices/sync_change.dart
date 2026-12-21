@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:convert';
 
+import '../library/upload_ref.dart';
 import 'hybrid_clock.dart';
 
 /// The data kinds that sync between the user's devices
@@ -21,12 +22,27 @@ enum ChangeKind {
   savedView,
   device;
 
-  /// The format of this kind's `value` this build writes and reads. A
-  /// change of a newer format is held, never read with fields dropped.
+  /// The newest format of this kind's `value` this build reads. A change
+  /// of a newer format is held, never read with fields dropped.
   /// lyricsFit 2 (plan 18): the fitted text comes along (`body`, `meta`).
+  /// songVersion 2 (plan 24 B3): a pick of an upload on another service
+  /// than VK ([formatOf]).
   int get format => switch (this) {
-    lyricsFit => 2,
+    lyricsFit || songVersion => 2,
     _ => 1,
+  };
+
+  /// The format a change of this kind with [value] is written in: the
+  /// oldest one that holds it, so older builds read every change they can.
+  /// songVersion: 2 only for a pick of another service's upload ("sc:<id>",
+  /// which builds before plan 24 cannot play: they hold it unread); a VK
+  /// pick and a reset (null) stay 1.
+  int formatOf(Map<String, Object?>? value) => switch (this) {
+    songVersion => switch (value?['file']) {
+      final String file when !isVkUploadKey(file) => 2,
+      _ => 1,
+    },
+    _ => format,
   };
 }
 
@@ -72,7 +88,7 @@ class SyncChange {
       'seq': seq,
       'kind': kind.name,
       'key': key,
-      'format': kind.format + debugFormatAhead,
+      'format': kind.formatOf(value) + debugFormatAhead,
       'at': {'ms': atMs, 'offset': offsetSec},
       'hlc': hlc.toJson(),
       'base': base,
@@ -84,7 +100,7 @@ class SyncChange {
       seq: seq,
       kind: kind.name,
       key: key,
-      format: kind.format + debugFormatAhead,
+      format: kind.formatOf(value) + debugFormatAhead,
       atMs: atMs,
       offsetSec: offsetSec,
       hlc: hlc,
