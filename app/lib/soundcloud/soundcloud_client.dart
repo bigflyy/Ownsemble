@@ -23,11 +23,17 @@ const soundcloudUserAgent =
 class SoundCloudException implements Exception {
   const SoundCloudException(this.step, [this.status = 0]);
 
-  /// Which step: 'client id', 'search', 'stream' or 'playlist'.
+  /// SoundCloud answered, but not in a shape the app reads (its site
+  /// changed): status [oddReply].
+  const SoundCloudException.odd(this.step) : status = oddReply;
+
+  /// The [status] of a reply the app could not read.
+  static const oddReply = -1;
+
+  /// Which step: 'client id', 'search', 'track', 'stream' or 'playlist'.
   final String step;
 
-  /// The HTTP status, or 0 for a broken connection or a reply that made no
-  /// sense.
+  /// The HTTP status, 0 for a broken connection, or [oddReply].
   final int status;
 
   /// SoundCloud said no to this client (its id expired, or too many asks).
@@ -148,7 +154,7 @@ class SoundCloudClient {
         return id;
       }
     }
-    throw const SoundCloudException('client id');
+    throw const SoundCloudException.odd('client id');
   }
 
   /// Songs matching [query], as SoundCloud orders them.
@@ -162,11 +168,25 @@ class SoundCloudClient {
       }),
     );
     final collection = (reply as Map<String, Object?>)['collection'];
-    if (collection is! List) throw const SoundCloudException('search');
+    if (collection is! List) throw const SoundCloudException.odd('search');
     return [
       for (final item in collection)
         if (item is Map<String, Object?>) ?trackFromJson(item),
     ];
+  }
+
+  /// The song [id], read as search lists it: how a picked version plays.
+  /// A song SoundCloud removed fails with status 404.
+  Future<SoundCloudTrack> track(int id) async {
+    final reply = await _api(
+      'track',
+      (clientId) => Uri.https('api-v2.soundcloud.com', '/tracks/$id', {
+        'client_id': clientId,
+      }),
+    );
+    final track = reply is Map<String, Object?> ? trackFromJson(reply) : null;
+    if (track == null) throw const SoundCloudException.odd('track');
+    return track;
   }
 
   /// The signed link of [stream]'s HLS playlist, resolved now (it lasts
@@ -179,7 +199,7 @@ class SoundCloudClient {
     });
     final url = reply is Map<String, Object?> ? reply['url'] : null;
     final link = url is String ? Uri.tryParse(url) : null;
-    if (link == null) throw const SoundCloudException('stream');
+    if (link == null) throw const SoundCloudException.odd('stream');
     return link;
   }
 
@@ -190,7 +210,7 @@ class SoundCloudClient {
     try {
       return parseHlsPlaylist(text, link);
     } on FormatException {
-      throw const SoundCloudException('playlist');
+      throw const SoundCloudException.odd('playlist');
     }
   }
 
@@ -206,7 +226,7 @@ class SoundCloudClient {
         }
         if (_clientId == id) _clientId = null;
       } on FormatException {
-        throw SoundCloudException(step);
+        throw SoundCloudException.odd(step);
       }
     }
   }

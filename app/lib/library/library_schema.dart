@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// Schema version this build reads and writes (`PRAGMA user_version`).
 ///
 /// 0 is the speed-gate build's single `tracks` table (or an empty file).
-const librarySchemaVersion = 32;
+const librarySchemaVersion = 33;
 
 /// How many colors sources can have; the theme has one per slot, from 1.
 const sourceColorCount = 6;
@@ -88,6 +88,7 @@ void migrateLibrary(Database db, {String? dataDir}) {
     if (version < 30) _addPlayDevices(db);
     if (version < 31) _addFitLengthsAndChoices(db);
     if (version < 32) _addOutdatedFiles(db);
+    if (version < 33) _addVersionSearches(db);
     db.execute('PRAGMA user_version = $librarySchemaVersion');
     db.execute('COMMIT');
   } catch (_) {
@@ -817,6 +818,22 @@ void _addOutdatedFiles(Database db) {
       'ALTER TABLE audio_files ADD COLUMN outdated INTEGER NOT NULL DEFAULT 0',
     );
   }
+}
+
+/// Version 33 (plan 24 B3): when each song was last searched on another
+/// service than VK, also when nothing was found (found_versions holds only
+/// what was found), so a song SoundCloud lacks is not asked again at every
+/// start. Builds before it refuse the library, so none of them lists
+/// SoundCloud's found rows as VK uploads.
+void _addVersionSearches(Database db) {
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS version_searches (
+      track_id INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
+      provider TEXT NOT NULL,
+      searched_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (track_id, provider)
+    ) WITHOUT ROWID
+  ''');
 }
 
 /// Version 30 (plan 16): which device each play was heard on, for Stats by

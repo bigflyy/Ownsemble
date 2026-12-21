@@ -823,8 +823,12 @@ extension LibraryMerge on LibraryStore {
     var applied = 0;
     if (before != null) {
       for (final kind in _applyOrder) {
-        if ((before[kind.name] ?? 0) >= kind.format) continue;
-        for (final key in changes.keysOf(kind.name)) {
+        final read = before[kind.name] ?? 0;
+        if (read >= kind.format) continue;
+        // Only items a change was held about: the others were applied
+        // when they came, and may have moved on here since (a version
+        // pick the app dropped when its file was gone records no change).
+        for (final key in changes.keysOf(kind.name, aboveFormat: read)) {
           _applyItem(kind, key);
           applied++;
         }

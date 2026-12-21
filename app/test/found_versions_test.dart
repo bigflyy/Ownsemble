@@ -140,5 +140,12 @@ void main() {
       atMs: 40,
     );
     expect(store.foundVersions(songId)!.versions, hasLength(1));
+    // Nothing found on SoundCloud is kept, with its time.
+    final none = store.foundVersions(
+      songId,
+      provider: UploadProvider.soundcloud,
+    )!;
+    expect(none.versions, isEmpty);
+    expect(none.foundAtMs, 40);
   });
 }

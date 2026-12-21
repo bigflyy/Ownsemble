@@ -100,6 +100,25 @@ void main() {
     expect(phone.store.reapplyAfterUpdate(), 0);
   });
 
+  test('the update does not bring back a pick the app dropped', () {
+    pick(pc, '5_6');
+    phone.takeFrom(pc);
+    expect(phone.store.reapplyAfterUpdate(), 0);
+    // The chosen file was gone: the app dropped the pick by itself, which
+    // records no change.
+    phone.store.removeVersionChoice(phone.idOf('vk:-1_2'));
+    final older = {
+      for (final kind in ChangeKind.values) kind.name: kind.format,
+      'songVersion': 1,
+    };
+    phone.store.writeSetting(
+      LibraryMerge.readFormatsSetting,
+      jsonEncode(older),
+    );
+    expect(phone.store.reapplyAfterUpdate(), 0, reason: 'nothing was held');
+    expect(phone.state()['versions'], isEmpty);
+  });
+
   test('a later VK pick still beats an earlier SoundCloud one', () {
     pick(pc, 'sc:98765');
     pick(pc, '7_8');
@@ -107,15 +126,21 @@ void main() {
     expect(phone.state()['versions'], {'vk:-1_2': '7_8'});
   });
 
-  test('a snapshot carries the SoundCloud pick', () {
+  test('a snapshot carries the SoundCloud pick, and the VK pick older '
+      'builds read', () {
     pick(pc, '5_6');
+    pick(pc, '7_8');
     pick(pc, 'sc:98765');
     final snapshot = pc.store.writeSnapshot(group: group, number: 1);
     final picks = [
       for (final wire in snapshot.changes)
         if (SyncChange.parse(wire) case final c when c.kind == 'songVersion') c,
     ];
-    expect([for (final c in picks) c.format], [2], reason: 'the winner only');
+    expect(
+      [for (final c in picks) (c.format, (c.value as Map)['file'])],
+      [(1, '7_8'), (2, 'sc:98765')],
+      reason: "each format's winner",
+    );
     phone.store.applySnapshot(snapshot);
     expect(phone.state()['versions'], {'vk:-1_2': 'sc:98765'});
   });

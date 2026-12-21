@@ -14,7 +14,9 @@ typedef SoundCloudSearch = Future<List<SoundCloudTrack>> Function(String query);
 
 /// The full uploads of [track]'s song that [search] finds, closest length
 /// first ([soundCloudMatches] with any length: a live cut still shows,
-/// below). Each is a [SongVersion] with key `sc:<id>`, the upload's own
+/// below). Only uploads with AAC parts ([SoundCloudTrack.playable]): some
+/// offer MP3 alone (session 141: 2 of 7 uploads of one song), which the
+/// player does not read yet. Each is a [SongVersion] with key `sc:<id>`, the upload's own
 /// title, its listed artist or else the account that uploaded it, and its
 /// whole length as the file's (bytes 0: SoundCloud gives no size). Throws
 /// as the search does.
@@ -30,14 +32,15 @@ Future<List<SongVersion>> findSoundCloudVersions(
   final found = await search(query.text);
   return [
     for (final upload in soundCloudMatches(query, found, anyLength: true))
-      SongVersion(
-        key: UploadRef.soundCloud(upload.id).key,
-        artist: upload.artist ?? upload.uploader,
-        title: upload.title,
-        listedSec: upload.seconds.round(),
-        coverUrl: upload.coverUrl,
-        coverLargeUrl: upload.coverUrl?.replaceFirst('-large.', '-t500x500.'),
-        file: FileFacts(bytes: 0, seconds: upload.seconds),
-      ),
+      if (upload.playable != null)
+        SongVersion(
+          key: UploadRef.soundCloud(upload.id).key,
+          artist: upload.artist ?? upload.uploader,
+          title: upload.title,
+          listedSec: upload.seconds.round(),
+          coverUrl: upload.coverUrl,
+          coverLargeUrl: upload.coverUrl?.replaceFirst('-large.', '-t500x500.'),
+          file: FileFacts(bytes: 0, seconds: upload.seconds),
+        ),
   ];
 }

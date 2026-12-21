@@ -20,6 +20,7 @@ void main() {
     String? artist,
     double seconds = 219.4,
     bool full = true,
+    String mime = 'audio/mp4; codecs="mp4a.40.2"',
   }) => SoundCloudTrack(
     id: id,
     title: title,
@@ -27,7 +28,14 @@ void main() {
     artist: artist,
     seconds: seconds,
     full: full,
-    streams: const [],
+    streams: [
+      SoundCloudStream(
+        resolveUrl: Uri.parse('https://api-v2.soundcloud.example/$id/hls'),
+        protocol: 'hls',
+        mimeType: mime,
+        preset: 'aac_160k',
+      ),
+    ],
     coverUrl: 'https://i1.sndcdn.example/$id-large.jpg',
   );
 
@@ -52,6 +60,12 @@ void main() {
           track(3, 'Операция Пластилин - Ты и я', full: false),
           track(4, 'Операция Пластилин - Другая песня'),
           track(
+            6,
+            'Операция Пластилин - Ты и я',
+            seconds: 219,
+            mime: 'audio/mpeg',
+          ),
+          track(
             5,
             'Ты и я',
             uploader: 'label',
@@ -61,7 +75,11 @@ void main() {
         ];
       }, song);
       expect(asked, 'Операция Пластилин Ты и я');
-      expect(found.map((v) => v.key), ['sc:5', 'sc:2', 'sc:1']);
+      expect(found.map((v) => v.key), [
+        'sc:5',
+        'sc:2',
+        'sc:1',
+      ], reason: 'the MP3-only upload (sc:6) is not listed');
       final first = found.first;
       expect(first.artist, 'Операция Пластилин', reason: 'the listed artist');
       expect(found[1].artist, 'Операция Пластилин', reason: 'the uploader');
@@ -82,6 +100,7 @@ void main() {
     var scSearches = 0;
     var vkSearches = 0;
     Object? scFails;
+    var scNone = false;
     var now = 1000;
 
     VersionBook book() => VersionBook(
@@ -101,6 +120,7 @@ void main() {
       findSoundCloud: (track) async {
         scSearches++;
         if (scFails != null) throw scFails!;
+        if (scNone) return [];
         return [
           SongVersion(
             key: 'sc:5',
@@ -145,6 +165,7 @@ void main() {
       scSearches = 0;
       vkSearches = 0;
       scFails = null;
+      scNone = false;
       now = 1000;
     });
     tearDown(() => store.close());
@@ -185,6 +206,33 @@ void main() {
       book().listOf(row, route);
       await settle();
       expect(scSearches, 2);
+    });
+
+    test('a song SoundCloud lacks is not asked again for a week', () async {
+      scNone = true;
+      book().listOf(row, route);
+      await settle();
+      final again = book().listOf(row, route);
+      await settle();
+      expect(scSearches, 1);
+      expect(again.soundCloudUploads, isEmpty);
+    });
+
+    test('a failed search waits a minute before asking by itself', () async {
+      scFails = const SoundCloudException('search', 429);
+      final versions = book();
+      versions.listOf(row, route);
+      await settle();
+      versions.listOf(row, route);
+      await settle();
+      expect(scSearches, 1);
+      now += 61000;
+      scFails = null;
+      final list = versions.listOf(row, route);
+      await settle();
+      expect(scSearches, 2);
+      expect(list.soundCloudUploads, hasLength(1));
+      expect(list.soundCloudError, isNull);
     });
 
     test('a SoundCloud failure shows apart; VK\'s list is untouched', () async {

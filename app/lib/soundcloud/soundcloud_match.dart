@@ -113,6 +113,10 @@ String soundCloudErrorText(SoundCloudException error) {
   if (error.refused) {
     return 'SoundCloud refused $what, try again in a minute.';
   }
+  if (error.status == SoundCloudException.oddReply) {
+    return 'SoundCloud answered in a way this app does not read. Try again '
+        'later; if it lasts, the app needs an update.';
+  }
   if (error.status == 0) {
     return 'SoundCloud did not answer. Check the connection and try again.';
   }

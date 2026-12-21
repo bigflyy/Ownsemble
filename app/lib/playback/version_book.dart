@@ -228,9 +228,13 @@ class VersionBook extends ChangeNotifier {
       _lists.remove(_lists.keys.first);
     }
     final findSoundCloud = _findSoundCloud;
+    final failedAt = list._scFailedAtMs;
     if (findSoundCloud != null &&
         !list._scSearching &&
-        (refresh || _isOld(list._scFoundAtMs))) {
+        (refresh ||
+            (_isOld(list._scFoundAtMs) &&
+                (failedAt == null ||
+                    _now() - failedAt > _soundCloudRetry.inMilliseconds)))) {
       _searchSoundCloud(list, track, findSoundCloud);
     }
     if (route != null) {
@@ -242,6 +246,11 @@ class VersionBook extends ChangeNotifier {
     }
     return list;
   }
+
+  /// How long after a failed SoundCloud search a song's list waits before
+  /// asking again by itself (Refresh asks at once): a refusal says "too
+  /// many asks".
+  static const _soundCloudRetry = Duration(minutes: 1);
 
   /// Whether a list found at [foundAt] (null: never) is searched again.
   bool _isOld(int? foundAt) =>
@@ -258,6 +267,7 @@ class VersionBook extends ChangeNotifier {
     list
       .._scSearching = true
       .._scError = null
+      .._scFailedAtMs = null
       .._changed();
     try {
       final found = await find(track);
@@ -273,7 +283,9 @@ class VersionBook extends ChangeNotifier {
         .._scUploads = found
         .._scFoundAtMs = _now();
     } on Object catch (error) {
-      list._scError = error;
+      list
+        .._scError = error
+        .._scFailedAtMs = _now();
     } finally {
       list
         .._scSearching = false
@@ -532,6 +544,7 @@ class VersionList extends ChangeNotifier {
   bool _scSearching = false;
   Object? _scError;
   int? _scFoundAtMs;
+  int? _scFailedAtMs;
 
   /// The song's full uploads on SoundCloud, closest length first (plan 24
   /// B3); keys `sc:<id>`.

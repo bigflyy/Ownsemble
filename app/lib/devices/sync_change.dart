@@ -36,7 +36,8 @@ enum ChangeKind {
   /// oldest one that holds it, so older builds read every change they can.
   /// songVersion: 2 only for a pick of another service's upload (`sc:<id>`,
   /// which builds before plan 24 cannot play: they hold it unread); a VK
-  /// pick and a reset (null) stay 1.
+  /// pick and a reset (null) stay 1. A later service must write a newer
+  /// format (3): this build would apply a format-2 pick of it.
   int formatOf(Map<String, Object?>? value) => switch (this) {
     songVersion => switch (value?['file']) {
       final String file when !isVkUploadKey(file) => 2,

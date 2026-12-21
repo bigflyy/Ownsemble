@@ -411,6 +411,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   void _forgetVersion(int from) {
     _db.execute('DELETE FROM song_versions WHERE track_id = ?', [from]);
     _db.execute('DELETE FROM found_versions WHERE track_id = ?', [from]);
+    _db.execute('DELETE FROM version_searches WHERE track_id = ?', [from]);
   }
 
   // Merging songs of several accounts (Stage L).
@@ -2619,6 +2620,17 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
         'AND ${_providerKeys(provider)}',
         [trackId],
       );
+      if (provider != UploadProvider.vk) {
+        // Kept also when nothing was found (VK's search always finds the
+        // song itself, so its time sits on its rows).
+        _db.execute(
+          'INSERT INTO version_searches (track_id, provider, searched_at_ms) '
+          'SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM tracks WHERE id = ?1) '
+          'ON CONFLICT (track_id, provider) '
+          'DO UPDATE SET searched_at_ms = excluded.searched_at_ms',
+          [trackId, provider.name, at],
+        );
+      }
       final insert = _db.prepare('''
         INSERT OR IGNORE INTO found_versions (track_id, position, file_key,
           access_key, artist, title, album, cover_url, cover_large_url,
@@ -2662,8 +2674,8 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   }
 
   /// The uploads of [trackId]'s song [provider]'s search found last, in the
-  /// order found, and when; null when it was never searched there (a search
-  /// that found nothing on another service is not kept either).
+  /// order found, and when; null when it was never searched there. Another
+  /// service's search that found nothing gives an empty list and its time.
   ({List<SongVersion> versions, int foundAtMs})? foundVersions(
     int trackId, {
     UploadProvider provider = UploadProvider.vk,
@@ -2673,7 +2685,19 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
       'AND ${_providerKeys(provider)} ORDER BY position',
       [trackId],
     );
-    if (rows.isEmpty) return null;
+    final int foundAtMs;
+    if (provider == UploadProvider.vk) {
+      if (rows.isEmpty) return null;
+      foundAtMs = rows.first['found_at_ms'] as int;
+    } else {
+      final searched = _db.select(
+        'SELECT searched_at_ms FROM version_searches '
+        'WHERE track_id = ? AND provider = ?',
+        [trackId, provider.name],
+      );
+      if (searched.isEmpty) return null;
+      foundAtMs = searched.first['searched_at_ms'] as int;
+    }
     return (
       versions: [
         for (final row in rows)
@@ -2703,7 +2727,7 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
             },
           ),
       ],
-      foundAtMs: rows.first['found_at_ms'] as int,
+      foundAtMs: foundAtMs,
     );
   }
 

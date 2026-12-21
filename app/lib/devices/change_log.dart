@@ -254,7 +254,9 @@ class ChangeLog {
   /// The changes a snapshot keeps (docs/SYNC-PROTOCOL.md section 5), as
   /// their exact strings in (device, seq) order: per item of a kind this
   /// build reads, the winner among the changes it reads (a removal too, so
-  /// an old value cannot come back); for `lyricsEdit` the heads instead;
+  /// an old value cannot come back), and the winner of each older format
+  /// too, for builds that read only that (plan 24 B3: a VK version pick
+  /// under a newer SoundCloud one); for `lyricsEdit` the heads instead;
   /// and every change held without being read, as it came (section 9).
   List<String> snapshotChanges() {
     final reads =
@@ -265,7 +267,7 @@ class ChangeLog {
       SELECT device, seq, change FROM (
         SELECT device, seq, change, kind, format <= $reads AS readable,
           row_number() OVER (
-            PARTITION BY kind, key, format <= $reads
+            PARTITION BY kind, key, format
             ORDER BY hlc_ms DESC, hlc_n DESC, device ASC, seq ASC
           ) AS place
         FROM sync_changes
@@ -410,11 +412,12 @@ class ChangeLog {
   }
 
   /// The keys of [kind] that changes are held about, for steps that check
-  /// many items at once.
-  Set<String> keysOf(String kind) => {
+  /// many items at once; with [aboveFormat], only keys with a change of a
+  /// newer format than that.
+  Set<String> keysOf(String kind, {int aboveFormat = 0}) => {
     for (final row in _db.select(
-      'SELECT DISTINCT key FROM sync_changes WHERE kind = ?',
-      [kind],
+      'SELECT DISTINCT key FROM sync_changes WHERE kind = ? AND format > ?',
+      [kind, aboveFormat],
     ))
       row['key'] as String,
   };

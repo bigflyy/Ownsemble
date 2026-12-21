@@ -127,6 +127,10 @@ void main() {
         'SoundCloud did not answer. Check the connection and try again.',
       );
       expect(
+        soundCloudErrorText(const SoundCloudException.odd('search')),
+        startsWith('SoundCloud answered in a way this app does not read.'),
+      );
+      expect(
         soundCloudErrorText(const SoundCloudException('stream', 404)),
         'This song is no longer on SoundCloud.',
       );
