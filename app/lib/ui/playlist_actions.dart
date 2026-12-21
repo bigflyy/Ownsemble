@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 
 import '../library/library_records.dart';
 import '../library/track.dart';
+import '../library/upload_ref.dart';
 import '../vk/vk_playlists.dart';
 import 'albums.dart';
 import 'playlists.dart';
@@ -69,8 +70,14 @@ List<SourceInfo> _editingAccounts(VkPlaylists playlists) => [
 /// write with.
 bool canAddToPlaylist(VkPlaylists? playlists, Track track) =>
     playlists != null &&
-    track.source == TrackSource.vk &&
+    isVkPlaylistSong(track) &&
     _editingAccounts(playlists).isNotEmpty;
+
+/// Whether [track] is a VK upload a VK playlist can hold: not a version on
+/// another service (plan 24 B2b), whose row still says VK.
+bool isVkPlaylistSong(Track track) =>
+    track.source == TrackSource.vk &&
+    (track.sourceKey == null || isVkUploadKey(track.sourceKey!));
 
 /// The second menu of "Add to playlist...", at [position]: New playlist...
 /// and the made playlists of each account (a heading per account when

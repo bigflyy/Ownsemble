@@ -46,6 +46,7 @@ import 'package:flutter/foundation.dart';
 
 import '../library/library_records.dart' show StoredLyrics;
 import '../library/track.dart';
+import '../library/upload_ref.dart';
 import '../vk/vk_client.dart';
 import '../vk/vk_lyrics.dart';
 import 'fitted_lines.dart';
@@ -736,6 +737,8 @@ class LyricsController extends ChangeNotifier {
   Future<(Lyrics?, String?)> _askVk(LyricsRoute route) async {
     final fitted = _keptFitted('vk', route.key);
     if (fitted != null) return fitted;
+    // A version on another service (plan 24 B2b): VK cannot read its key.
+    if (!isVkUploadKey(route.key)) return (null, null);
     final call = route.call;
     if (call == null) throw StateError('no VK account for this song');
     final answer = await fetchVkLyrics(

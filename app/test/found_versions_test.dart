@@ -3,6 +3,7 @@ import 'package:ownsemble/library/file_print.dart';
 import 'package:ownsemble/library/library_store.dart';
 import 'package:ownsemble/library/song_version.dart';
 import 'package:ownsemble/library/track.dart';
+import 'package:ownsemble/library/upload_ref.dart';
 import 'package:ownsemble/playback/mp3_length.dart';
 
 /// The uploads VK's search found for a song are kept, so the song's
@@ -103,5 +104,41 @@ void main() {
     });
     expect(store.printedFileOf(songId)?.seconds, 226.5);
     expect(store.printedFileOf(songId)?.bytes, 9000000);
+  });
+
+  test('each service keeps its own found list and time (plan 24 B2b)', () {
+    SongVersion version(String key) => SongVersion(
+      key: key,
+      artist: 'Операция Пластилин',
+      title: 'Ты и я',
+      listedSec: 219,
+    );
+    store.saveFoundVersions(songId, [version('5_9'), version('6_3')], atMs: 10);
+    store.saveFoundVersions(
+      songId,
+      [version('sc:123')],
+      provider: UploadProvider.soundcloud,
+      atMs: 20,
+    );
+    // A new VK search replaces only VK's rows.
+    store.saveFoundVersions(songId, [version('7_1')], atMs: 30);
+
+    final vk = store.foundVersions(songId)!;
+    expect(vk.versions.map((v) => v.key), ['7_1']);
+    expect(vk.foundAtMs, 30);
+    final sc = store.foundVersions(
+      songId,
+      provider: UploadProvider.soundcloud,
+    )!;
+    expect(sc.versions.map((v) => v.key), ['sc:123']);
+    expect(sc.foundAtMs, 20);
+
+    store.saveFoundVersions(
+      songId,
+      const [],
+      provider: UploadProvider.soundcloud,
+      atMs: 40,
+    );
+    expect(store.foundVersions(songId)!.versions, hasLength(1));
   });
 }

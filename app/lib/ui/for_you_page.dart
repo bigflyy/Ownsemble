@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../library/track.dart';
+import '../library/upload_ref.dart';
 import '../playback/playback_controller.dart';
 import '../vk/vk_recommendations.dart';
 import 'albums.dart';
@@ -182,7 +183,13 @@ Future<void> openSimilar(
       sourceId: track.sourceId,
       artist: track.artist,
       title: track.title,
-      sourceKey: track.source == TrackSource.vk ? track.sourceKey : null,
+      // A version on another service (plan 24 B2b) is found by its words.
+      sourceKey:
+          track.source == TrackSource.vk &&
+              track.sourceKey != null &&
+              isVkUploadKey(track.sourceKey!)
+          ? track.sourceKey
+          : null,
     );
     messenger.hideCurrentSnackBar();
     if (ref == null) {

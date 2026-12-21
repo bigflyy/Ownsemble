@@ -25,6 +25,7 @@ import 'play_stats.dart';
 import 'same_song.dart';
 import 'song_version.dart';
 import 'track.dart';
+import 'upload_ref.dart';
 
 export 'library_records.dart';
 export 'library_schema.dart'
@@ -2602,13 +2603,22 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
   /// How long a song's found versions are shown without searching again.
   static const foundVersionsLifetime = Duration(days: 7);
 
-  /// Replaces the uploads of [trackId]'s song that VK's search found with
-  /// [versions] (VK's current file for the row itself is not kept: its
-  /// print says how it plays).
-  void saveFoundVersions(int trackId, List<SongVersion> versions, {int? atMs}) {
+  /// Replaces the uploads of [trackId]'s song that [provider]'s search found
+  /// with [versions] (VK's current file for the row itself is not kept: its
+  /// print says how it plays). Other services' rows stay (plan 24 B2b).
+  void saveFoundVersions(
+    int trackId,
+    List<SongVersion> versions, {
+    UploadProvider provider = UploadProvider.vk,
+    int? atMs,
+  }) {
     final at = atMs ?? _now();
     _transaction(() {
-      _db.execute('DELETE FROM found_versions WHERE track_id = ?', [trackId]);
+      _db.execute(
+        'DELETE FROM found_versions WHERE track_id = ? '
+        'AND ${_providerKeys(provider)}',
+        [trackId],
+      );
       final insert = _db.prepare('''
         INSERT OR IGNORE INTO found_versions (track_id, position, file_key,
           access_key, artist, title, album, cover_url, cover_large_url,
@@ -2651,11 +2661,16 @@ class LibraryStore implements PlayLog, PlayStatsSource, LyricsEditStore {
     });
   }
 
-  /// The uploads of [trackId]'s song found last, in the order found, and
-  /// when; null when it was never searched.
-  ({List<SongVersion> versions, int foundAtMs})? foundVersions(int trackId) {
+  /// The uploads of [trackId]'s song [provider]'s search found last, in the
+  /// order found, and when; null when it was never searched there (a search
+  /// that found nothing on another service is not kept either).
+  ({List<SongVersion> versions, int foundAtMs})? foundVersions(
+    int trackId, {
+    UploadProvider provider = UploadProvider.vk,
+  }) {
     final rows = _db.select(
-      'SELECT * FROM found_versions WHERE track_id = ? ORDER BY position',
+      'SELECT * FROM found_versions WHERE track_id = ? '
+      'AND ${_providerKeys(provider)} ORDER BY position',
       [trackId],
     );
     if (rows.isEmpty) return null;
@@ -2834,3 +2849,14 @@ class ReadableFileRecord {
   final int audioBytes;
   final int bytes;
 }
+
+/// The SQL condition on `file_key` for [provider]'s uploads (see
+/// [UploadRef.parse]: VK keys hold no colon).
+String _providerKeys(UploadProvider provider) => switch (provider) {
+  UploadProvider.vk => "instr(file_key, ':') = 0",
+  UploadProvider.soundcloud =>
+    "file_key LIKE '${UploadRef.soundCloudPrefix}:%'",
+  UploadProvider.unknown =>
+    "instr(file_key, ':') > 0 "
+        "AND file_key NOT LIKE '${UploadRef.soundCloudPrefix}:%'",
+};
