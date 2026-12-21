@@ -131,6 +131,28 @@ void main() {
       expect(measureFile(File('${folder.path}/missing.mp3')), isNull);
     });
 
+    test('an MP4 file is never read as MP3 frames (plan 24 B4)', () {
+      // An ftyp box, then bytes that would pass for MP3 frames.
+      final mp4 = [
+        0,
+        0,
+        0,
+        24,
+        ...'ftypiso6'.codeUnits,
+        0,
+        0,
+        2,
+        0,
+        ...'iso6mp41'.codeUnits,
+        ...plain,
+      ];
+      final file = File('${folder.path}/song.m4a')
+        ..writeAsBytesSync(Uint8List.fromList(mp4));
+      expect(measureFile(file), isNull);
+      expect(isMp4Head(mp4), isTrue);
+      expect(isMp4Head(plain), isFalse);
+    });
+
     test('a remote file takes one range read', () async {
       final facts = (await measureRemote(http, at('/plain')))!;
       expect(facts.bytes, plain.length);

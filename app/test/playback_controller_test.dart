@@ -150,6 +150,10 @@ class FakePlayer implements PlayerService {
   Completer<void>? holdVersionCheck;
 
   @override
+  ({AudioFetch fetch, String extension})? downloadFetchOf(Track track) =>
+      null;
+
+  @override
   Future<void> checkVersion(Track track) async {
     versionChecks.add(track.id);
     await holdVersionCheck?.future;

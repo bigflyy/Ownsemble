@@ -305,6 +305,42 @@ void main() {
         return storage.stateOf(songs[4]).path!;
       }
 
+      test('a SoundCloud version is fetched by its own fetcher as .m4a, and '
+          'replaces a VK download (plan 24 B4)', () async {
+        final old = await downloaded();
+        final heard = <(int, int)>[];
+        await storage.replaceDownload(
+          songs[4],
+          () async => fail('no link for SoundCloud'),
+          extension: AudioStorage.m4aExtension,
+          fetch: (target, onProgress) async {
+            onProgress(1, 4);
+            target.parent.createSync(recursive: true);
+            target.writeAsBytesSync([1, 2, 3]);
+            heard.add((4, 4));
+            return 3;
+          },
+        );
+        final state = storage.stateOf(songs[4]);
+        expect(state.path, endsWith('.m4a'));
+        expect(state.pinned, isTrue);
+        expect(storage.fileAt(state.path!).readAsBytesSync(), [1, 2, 3]);
+        expect(storage.fileAt(old).existsSync(), isFalse);
+        expect(heard, isNotEmpty);
+        // A second SoundCloud replacement takes the other name.
+        await storage.replaceDownload(
+          songs[4],
+          () async => fail('no link for SoundCloud'),
+          extension: AudioStorage.m4aExtension,
+          fetch: (target, onProgress) async {
+            target.writeAsBytesSync([4]);
+            return 1;
+          },
+        );
+        expect(storage.stateOf(songs[4]).path, endsWith('.v2.m4a'));
+        expect(storage.fileAt(state.path!).existsSync(), isFalse);
+      });
+
       test('the new version takes the old file\'s place once whole, under '
           'another name (the old one may be open in the player)', () async {
         final old = await downloaded();

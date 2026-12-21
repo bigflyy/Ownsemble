@@ -75,6 +75,9 @@ import 'ui/outside_songs.dart';
 import 'ui/playlists.dart';
 import 'ui/shell_settings.dart';
 import 'ui/song_filters.dart';
+import 'soundcloud/soundcloud_audio.dart';
+import 'soundcloud/soundcloud_client.dart';
+import 'soundcloud/soundcloud_versions.dart';
 import 'ui/song_remover.dart';
 import 'ui/source_editor.dart';
 import 'ui/sources_scope.dart';
@@ -382,20 +385,42 @@ Future<void> main(List<String> args) async {
     return account.clientFor(source.account);
   }
 
+  // Plan 24: SoundCloud, a second source of a song's versions. Its client
+  // id is kept between runs (finding one takes about 3.5 s); parts of songs
+  // being read go to cache/parts, emptied at each start.
+  final soundCloudHttp = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 8);
+  final soundCloud = SoundCloudAudio(
+    client: SoundCloudClient(
+      http: soundCloudHttp,
+      clientId: store.readSetting(SoundCloudClient.clientIdSetting),
+      onClientId: (id) =>
+          store.writeSetting(SoundCloudClient.clientIdSetting, id),
+    ),
+    http: soundCloudHttp,
+    partsRoot: Directory(p.join(options.dataDir, 'cache', 'parts')),
+  )..cleanUp();
   final versions = VersionBook.vk(
     store,
     persist: options.cacheWhileStreaming,
     log: logPerf,
+    findSoundCloud: (track) =>
+        findSoundCloudVersions(soundCloud.client.search, track),
   );
-  final player = PlayerService(
-    accounts: clientOfSource,
-    muted: options.muted,
-    dataDir: options.dataDir,
-    mpvOptions: options.mpvOptions,
-    mpvLog: options.mpvLog ? File(p.join(options.dataDir, 'mpv.log')) : null,
-    storage: storage,
-    cacheWhileStreaming: options.cacheWhileStreaming,
-  )..versions = versions;
+  final player =
+      PlayerService(
+          accounts: clientOfSource,
+          muted: options.muted,
+          dataDir: options.dataDir,
+          mpvOptions: options.mpvOptions,
+          mpvLog: options.mpvLog
+              ? File(p.join(options.dataDir, 'mpv.log'))
+              : null,
+          storage: storage,
+          cacheWhileStreaming: options.cacheWhileStreaming,
+        )
+        ..versions = versions
+        ..soundCloud = soundCloud;
   final filters = SongFilters(
     store,
     readSetting: store.readSetting,

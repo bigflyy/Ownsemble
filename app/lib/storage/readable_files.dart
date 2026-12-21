@@ -247,7 +247,13 @@ class ReadableFiles extends ChangeNotifier {
     final paths = <String>{};
     for (final song in _store.downloadedSongs()) {
       final path = song.track.localPath;
-      if (path == null || !paths.add(path)) continue;
+      // A SoundCloud version is MP4 audio: an ID3 tag in front would break
+      // it, so it gets no readable copy yet (plan 24 B4b).
+      if (path == null ||
+          path.endsWith(AudioStorage.m4aExtension) ||
+          !paths.add(path)) {
+        continue;
+      }
       wanted[song.track.id] = song;
     }
     final records = {

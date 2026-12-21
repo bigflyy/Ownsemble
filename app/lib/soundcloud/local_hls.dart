@@ -23,9 +23,8 @@ class LocalHls {
   final _random = Random.secure();
 
   /// Serves [reader]'s song; returns the local playlist's address. Only the
-  /// last few songs stay served: an older one's reader is closed. Every
-  /// song is held in memory while served (about 11 MB for 9 min at 160k;
-  /// long mixes are a B4b matter: parts to a file instead).
+  /// last few songs stay served: an older one's reader is closed (and its
+  /// parts' files deleted). [remove] stops serving one sooner.
   Uri add(PartReader reader) {
     final id = List.generate(
       16,
@@ -38,7 +37,20 @@ class LocalHls {
     return Uri.parse('http://127.0.0.1:${_server.port}/h/$id/list.m3u8');
   }
 
-  Future<void> close() => _server.close(force: true);
+  /// Stops serving the song at [address] and closes its reader.
+  void remove(Uri address) {
+    final path = address.pathSegments;
+    if (path.length == 3) _songs.remove(path[1])?.close();
+  }
+
+  /// Stops serving; every reader is closed.
+  Future<void> close() async {
+    for (final reader in _songs.values) {
+      reader.close();
+    }
+    _songs.clear();
+    await _server.close(force: true);
+  }
 
   Future<void> _handle(HttpRequest request) async {
     final response = request.response;
@@ -58,19 +70,34 @@ class LocalHls {
         if (index == null || index < 0 || index >= reader.count) {
           response.statusCode = HttpStatus.notFound;
         } else {
-          final bytes = await reader.part(index);
+          final file = await reader.part(index);
           response.headers.contentType = ContentType('video', 'mp4');
-          response.contentLength = bytes.length;
-          if (request.method != 'HEAD') response.add(bytes);
+          response.contentLength = file.lengthSync();
+          if (request.method != 'HEAD') {
+            await response.addStream(file.openRead());
+          }
         }
       }
     } on PartFailed {
-      response.statusCode = HttpStatus.badGateway;
+      _fail(response, HttpStatus.badGateway);
+    } on FileSystemException {
+      // The reader was closed while the part was read.
+      _fail(response, HttpStatus.notFound);
     }
     try {
       await response.close();
     } on Object {
       // The player hung up.
+    }
+  }
+
+  /// Answers [status], unless part of the answer went out already (then
+  /// the player sees it cut short).
+  static void _fail(HttpResponse response, int status) {
+    try {
+      response.statusCode = status;
+    } on StateError {
+      // Headers sent.
     }
   }
 }

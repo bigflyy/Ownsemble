@@ -11,6 +11,14 @@ import '../library/track.dart';
 /// folder, or absolute) and whether it is downloaded. Null path: not stored.
 typedef StoredState = ({String? path, bool pinned});
 
+/// Fetches a song's whole audio into [target] (whole, or nothing written)
+/// and returns its size; [onProgress] hears how far it got, in any unit.
+/// A SoundCloud version's download (plan 24 B4); VK's goes by link.
+typedef AudioFetch = Future<int> Function(
+  File target,
+  void Function(int done, int total) onProgress,
+);
+
 /// The app's stored audio: songs cached while streaming and downloaded
 /// songs, both in the data folder's `cache` folder under internal names.
 ///
@@ -188,15 +196,21 @@ class AudioStorage extends ChangeNotifier {
     return (ids: ids, bytes: gone);
   }
 
-  /// Where [track]'s audio is stored, relative to the data folder.
-  String relativePathFor(Track track) =>
-      p.join('cache', '${track.source.name}_${track.sourceKey}.mp3');
+  /// Where [track]'s audio is stored, relative to the data folder: an MP3
+  /// from VK, or [m4aExtension] for a SoundCloud version (plan 24 B4).
+  String relativePathFor(Track track, {String extension = '.mp3'}) =>
+      p.join('cache', '${track.source.name}_${track.sourceKey}$extension');
+
+  /// The extension of a SoundCloud version's file: MP4 audio (AAC).
+  static const m4aExtension = '.m4a';
 
   /// Where to save [track] while it streams; null while a Download fetches
   /// it or an earlier play still saves it in the background, because both
   /// would write the same `.part` file.
-  String? streamSavePath(Track track) =>
-      isDownloading(track) || isSaving(track) ? null : relativePathFor(track);
+  String? streamSavePath(Track track, {String extension = '.mp3'}) =>
+      isDownloading(track) || isSaving(track)
+      ? null
+      : relativePathFor(track, extension: extension);
 
   /// The file at a stored [path].
   File fileAt(String path) => File(resolveAudioPath(dataDir, path));
@@ -260,6 +274,8 @@ class AudioStorage extends ChangeNotifier {
     Track track,
     Future<Uri?> Function() resolveUrl, {
     bool pin = true,
+    AudioFetch? fetch,
+    String extension = '.mp3',
   }) async {
     if (hasFile(track)) {
       if (!pin) return;
@@ -291,7 +307,13 @@ class AudioStorage extends ChangeNotifier {
       return;
     }
     notifyListeners();
-    final run = _fetch(track, resolveUrl, pin: pin);
+    final run = _fetch(
+      track,
+      resolveUrl,
+      pin: pin,
+      fetch: fetch,
+      extension: extension,
+    );
     _runs[track.id] = run;
     try {
       await run;
@@ -314,8 +336,10 @@ class AudioStorage extends ChangeNotifier {
   /// one may be open in the player, which Windows does not let go.
   Future<void> replaceDownload(
     Track track,
-    Future<Uri?> Function() resolveUrl,
-  ) async {
+    Future<Uri?> Function() resolveUrl, {
+    AudioFetch? fetch,
+    String extension = '.mp3',
+  }) async {
     final running = _runs[track.id];
     if (running != null) {
       try {
@@ -333,11 +357,18 @@ class AudioStorage extends ChangeNotifier {
     // the usual name's file here too (B44), and must not be deleted as the
     // old one after the new download took that name (live check 137i).
     bool sameFile(String a, String b) => fileAt(a).path == fileAt(b).path;
-    final usual = relativePathFor(track);
+    final usual = relativePathFor(track, extension: extension);
     final target = old != null && sameFile(old, usual)
-        ? p.setExtension(usual, '.v2.mp3')
+        ? p.setExtension(usual, '.v2$extension')
         : usual;
-    final run = _fetch(track, resolveUrl, pin: true, into: target);
+    final run = _fetch(
+      track,
+      resolveUrl,
+      pin: true,
+      into: target,
+      fetch: fetch,
+      extension: extension,
+    );
     _runs[track.id] = run;
     try {
       await run;
@@ -366,6 +397,8 @@ class AudioStorage extends ChangeNotifier {
     Future<Uri?> Function() resolveUrl, {
     required bool pin,
     String? into,
+    AudioFetch? fetch,
+    String extension = '.mp3',
   }) async {
     try {
       // The song is being saved while it streams: wait for that save. A
@@ -380,16 +413,17 @@ class AudioStorage extends ChangeNotifier {
           return;
         }
       }
-      final url = await resolveUrl();
-      if (url == null) throw StateError('VK has no stream for this song');
-      final path = into ?? relativePathFor(track);
+      final path = into ?? relativePathFor(track, extension: extension);
       void onProgress(int bytes, int total) =>
           noteProgress(track, bytes, total);
-      final bytes = await fetchToFile(
-        url,
-        fileAt(path),
-        onProgress: onProgress,
-      );
+      final int bytes;
+      if (fetch != null) {
+        bytes = await fetch(fileAt(path), onProgress);
+      } else {
+        final url = await resolveUrl();
+        if (url == null) throw StateError('VK has no stream for this song');
+        bytes = await fetchToFile(url, fileAt(path), onProgress: onProgress);
+      }
       recordStored(track, path, bytes, pinned: pin);
     } finally {
       _downloading.remove(track.id);

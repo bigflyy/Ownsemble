@@ -152,6 +152,7 @@ void main() {
         list,
         http: http,
         headers: {HttpHeaders.userAgentHeader: soundcloudUserAgent},
+        folder: Directory(p.join(out.path, 'parts-$n')),
       )..start();
       int? wholeAt;
       unawaited(

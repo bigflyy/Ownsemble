@@ -81,6 +81,11 @@ https://cf.example/media/0/3.m4s?sig=d
     late Duration delay;
     late int atOnce;
     late int mostAtOnce;
+    late Directory temp;
+    var folders = 0;
+
+    /// A new parts folder for one reader (made by the reader itself).
+    Directory parts() => Directory(p.join(temp.path, 'parts${folders++}'));
 
     Uint8List bytesOf(int index) =>
         Uint8List.fromList(List.filled(100 + index, index));
@@ -102,6 +107,7 @@ https://cf.example/media/0/3.m4s?sig=d
       delay = const Duration(milliseconds: 20);
       atOnce = 0;
       mostAtOnce = 0;
+      temp = Directory.systemTemp.createTempSync('ownsemble_reader');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
         final name = request.uri.pathSegments.single;
@@ -125,12 +131,49 @@ https://cf.example/media/0/3.m4s?sig=d
     tearDown(() async {
       http.close(force: true);
       await server.close(force: true);
+      temp.deleteSync(recursive: true);
+    });
+
+    test(
+      'parts go to files in the reader\'s folder; close deletes them',
+      () async {
+        final folder = parts();
+        final reader = PartReader(list(3), http: http, folder: folder)..start();
+        await reader.whole;
+        expect(folder.listSync(), hasLength(4));
+        expect((await reader.part(0)).readAsBytesSync(), bytesOf(0));
+        final target = File(p.join(temp.path, 'song.m4a'));
+        await reader.saveTo(target);
+        expect(
+          folder.existsSync(),
+          isTrue,
+          reason: 'still served after a save',
+        );
+        reader.close();
+        expect(folder.existsSync(), isFalse);
+        expect(target.lengthSync(), 100 + 101 + 102 + 103);
+      },
+    );
+
+    test('a reader closed while parts arrive writes nothing after', () async {
+      delay = const Duration(milliseconds: 60);
+      final folder = parts();
+      final reader = PartReader(list(6), http: http, folder: folder)..start();
+      await reader.part(0);
+      reader.close();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(folder.existsSync(), isFalse);
     });
 
     test(
       'reads every part, a few at a time, and joins them in order',
       () async {
-        final reader = PartReader(list(9), http: http, parallel: 3)..start();
+        final reader = PartReader(
+          list(9),
+          http: http,
+          parallel: 3,
+          folder: parts(),
+        )..start();
         await reader.whole;
         expect(mostAtOnce, inInclusiveRange(2, 3));
         expect(asked.toSet(), {for (var i = 0; i < 10; i++) '$i'});
@@ -154,9 +197,14 @@ https://cf.example/media/0/3.m4s?sig=d
       'a part asked for goes first, and the parts after it follow',
       () async {
         delay = const Duration(milliseconds: 40);
-        final reader = PartReader(list(30), http: http, parallel: 2)..start();
+        final reader = PartReader(
+          list(30),
+          http: http,
+          parallel: 2,
+          folder: parts(),
+        )..start();
         final far = await reader.part(25);
-        expect(far, bytesOf(25));
+        expect(far.readAsBytesSync(), bytesOf(25));
         await reader.whole;
         // The two running when it was asked, then it and the part after it
         // (both start as those two end, so they may reach the server in
@@ -173,7 +221,12 @@ https://cf.example/media/0/3.m4s?sig=d
       'a refused part fails at once, with its status; others go on',
       () async {
         refuse['3'] = 403;
-        final reader = PartReader(list(5), http: http, parallel: 2)..start();
+        final reader = PartReader(
+          list(5),
+          http: http,
+          parallel: 2,
+          folder: parts(),
+        )..start();
         await expectLater(
           reader.part(3),
           throwsA(isA<PartFailed>().having((f) => f.status, 'status', 403)),
@@ -184,14 +237,18 @@ https://cf.example/media/0/3.m4s?sig=d
           hasLength(1),
           reason: 'not retried',
         );
-        expect(await reader.part(4), bytesOf(4));
+        expect((await reader.part(4)).readAsBytesSync(), bytesOf(4));
       },
     );
 
     test('a server error is tried again', () async {
       blips['2'] = 1;
-      final reader = PartReader(list(3), http: http, retryPause: Duration.zero)
-        ..start();
+      final reader = PartReader(
+        list(3),
+        http: http,
+        retryPause: Duration.zero,
+        folder: parts(),
+      )..start();
       await reader.whole;
       expect(asked.where((n) => n == '2'), hasLength(2));
     });
@@ -199,16 +256,20 @@ https://cf.example/media/0/3.m4s?sig=d
     test('a part that failed for the line is fetched again when asked; '
         'the song is not saved this time', () async {
       blips['2'] = 2;
-      final reader = PartReader(list(3), http: http, retryPause: Duration.zero)
-        ..start();
+      final reader = PartReader(
+        list(3),
+        http: http,
+        retryPause: Duration.zero,
+        folder: parts(),
+      )..start();
       await expectLater(reader.part(2), throwsA(isA<PartFailed>()));
-      expect(await reader.part(2), bytesOf(2));
+      expect((await reader.part(2)).readAsBytesSync(), bytesOf(2));
       await expectLater(reader.whole, throwsA(isA<PartFailed>()));
     });
 
     test('a song closed early leaves no unhandled error', () async {
       delay = const Duration(milliseconds: 200);
-      final reader = PartReader(list(5), http: http)..start();
+      final reader = PartReader(list(5), http: http, folder: parts())..start();
       await Future<void>.delayed(const Duration(milliseconds: 20));
       reader.close();
       await expectLater(reader.part(4), throwsA(isA<PartFailed>()));
@@ -221,6 +282,7 @@ https://cf.example/media/0/3.m4s?sig=d
         final reader = PartReader(
           list(1),
           http: http,
+          folder: parts(),
           partTimeout: const Duration(milliseconds: 100),
           retryPause: Duration.zero,
         )..start();
@@ -232,7 +294,7 @@ https://cf.example/media/0/3.m4s?sig=d
     test('the local playlist hands the parts to the player', () async {
       final local = await LocalHls.start();
       addTearDown(local.close);
-      final reader = PartReader(list(3), http: http)..start();
+      final reader = PartReader(list(3), http: http, folder: parts())..start();
       final address = local.add(reader);
       Future<(int, List<int>)> get(Uri uri) async {
         final request = await http.getUrl(uri);
@@ -252,7 +314,7 @@ https://cf.example/media/0/3.m4s?sig=d
       expect(part, bytesOf(2));
       expect((await get(address.resolve('9.mp4'))).$1, 404);
       refuse['3'] = 403;
-      final failing = PartReader(list(3), http: http)..start();
+      final failing = PartReader(list(3), http: http, folder: parts())..start();
       final other = local.add(failing);
       expect((await get(other.resolve('3.mp4'))).$1, 502);
     });

@@ -401,7 +401,14 @@ class PlaybackController extends ChangeNotifier {
       // A file already on disk was measured when it played, so it is only
       // marked kept, at once and without asking VK.
       if (!storage.hasFile(track)) await player.checkVersion(track);
-      await storage.download(track, () => _linkOf(track), pin: pin);
+      final soundCloud = player.downloadFetchOf(track);
+      await storage.download(
+        track,
+        () => _linkOf(track),
+        pin: pin,
+        fetch: soundCloud?.fetch,
+        extension: soundCloud?.extension ?? '.mp3',
+      );
       final downloaded = onDownloaded;
       if (pin && downloaded != null) unawaited(downloaded(track));
       return null;
@@ -448,7 +455,13 @@ class PlaybackController extends ChangeNotifier {
         // plays the old recording as the new one nor loses it (plan 24 B0).
         storage.markOutdated(track);
         try {
-          await storage.replaceDownload(track, () => _linkOf(track));
+          final soundCloud = player.downloadFetchOf(track);
+          await storage.replaceDownload(
+            track,
+            () => _linkOf(track),
+            fetch: soundCloud?.fetch,
+            extension: soundCloud?.extension ?? '.mp3',
+          );
           final downloaded = onDownloaded;
           if (downloaded != null) unawaited(downloaded(track));
         } catch (failure) {

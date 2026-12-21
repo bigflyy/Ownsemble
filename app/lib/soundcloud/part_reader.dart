@@ -4,7 +4,9 @@
 /// first sound: 10-18 s through this PC's line (session 139). The reader
 /// asks for [PartReader.parallel] parts at once, the part the player asks
 /// for first (a seek jumps ahead), and joins them into one file once all
-/// are in. No link is logged or kept.
+/// are in. Each part goes to its own file in a folder of the reader's
+/// (plan 24 B4b: a 1-hour mix is about 72 MB, not held in memory), which
+/// [PartReader.close] deletes. No link is logged or kept.
 library;
 
 import 'dart:async';
@@ -37,6 +39,7 @@ class PartReader {
     this.partTimeout = const Duration(seconds: 8),
     this.retryPause = const Duration(milliseconds: 300),
     this._headers = const {},
+    required this.folder,
   }) : _files = playlist.files {
     _parts = [for (final _ in _files) _newPart()];
     // Nobody may wait for the whole song (a song skipped early): its
@@ -44,8 +47,8 @@ class PartReader {
     _whole.future.ignore();
   }
 
-  static Completer<Uint8List> _newPart() {
-    final part = Completer<Uint8List>();
+  static Completer<File> _newPart() {
+    final part = Completer<File>();
     // A part nobody waits for must not report an unhandled error.
     part.future.ignore();
     return part;
@@ -55,7 +58,11 @@ class PartReader {
   final HttpClient _http;
   final Map<String, String> _headers;
   final List<Uri> _files;
-  late final List<Completer<Uint8List>> _parts;
+  late final List<Completer<File>> _parts;
+
+  /// Where the parts are written, one file each; made when the first part
+  /// arrives, deleted by [close].
+  final Directory folder;
 
   /// Parts that failed, by index, with the status: asked for again, one
   /// that failed for the line (not a refusal) is fetched anew.
@@ -95,11 +102,11 @@ class PartReader {
   /// Starts fetching, from the first file.
   void start() => _fill();
 
-  /// The bytes of file [index]; fetched before any other not yet started,
+  /// The file of part [index]; fetched before any other not yet started,
   /// and the parts after it follow (a seek plays on from there).
   /// A part that failed for the line is fetched again (the whole song
   /// stays failed: this play saves nothing); a refused one stays failed.
-  Future<Uint8List> part(int index) {
+  Future<File> part(int index) {
     final status = _failed[index];
     if (status != null && !_refused(status) && !_closed) {
       _failed.remove(index);
@@ -116,7 +123,7 @@ class PartReader {
     return _parts[index].future;
   }
 
-  /// Stops fetching; parts not in fail.
+  /// Stops fetching and deletes the parts' files; parts not in fail.
   void close() {
     if (_closed) return;
     _closed = true;
@@ -124,6 +131,12 @@ class PartReader {
       if (!part.isCompleted) part.completeError(PartFailed(index, 0));
     }
     if (!_whole.isCompleted) _whole.completeError(const PartFailed(-1, 0));
+    try {
+      if (folder.existsSync()) folder.deleteSync(recursive: true);
+    } on FileSystemException {
+      // A part still open for the player (Windows): the next start's
+      // clean-up of the parts folders takes it.
+    }
   }
 
   int? _take() {
@@ -162,7 +175,12 @@ class PartReader {
       try {
         final bytes = await _get(_files[index]);
         if (_closed) return;
-        _parts[index].complete(bytes);
+        // Written at once, before anything else can run: a close meanwhile
+        // cannot delete the folder under the write.
+        folder.createSync(recursive: true);
+        final file = File('${folder.path}${Platform.pathSeparator}$index.part')
+          ..writeAsBytesSync(bytes, flush: false);
+        _parts[index].complete(file);
         _done++;
         if (_done == _files.length && !_whole.isCompleted) _whole.complete();
         return;
@@ -228,9 +246,9 @@ class PartReader {
     var bytes = 0;
     try {
       for (final part in _parts) {
-        final data = await part.future;
-        sink.add(data);
-        bytes += data.length;
+        final file = await part.future;
+        await sink.addStream(file.openRead());
+        bytes += file.lengthSync();
       }
       await sink.close();
     } on Object {

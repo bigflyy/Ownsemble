@@ -7,6 +7,10 @@ import 'package:media_kit/media_kit.dart' hide Track;
 import '../library/library_schema.dart' show resolveAudioPath;
 import '../library/song_version.dart';
 import '../library/track.dart';
+import '../library/upload_ref.dart';
+import '../soundcloud/soundcloud_audio.dart';
+import '../soundcloud/soundcloud_client.dart';
+import '../soundcloud/soundcloud_match.dart';
 import '../storage/audio_storage.dart';
 import '../vk/connection_watch.dart' show mayBeNoConnection;
 import '../vk/vk_client.dart';
@@ -110,6 +114,8 @@ String describePlayError(Object error) => switch (error) {
     "VK's server is not delivering this song right now. Try again later",
   TimeoutException() => "VK's audio server did not answer in time",
   StateError(:final message) => message,
+  SoundCloudException() => soundCloudErrorText(error),
+  SoundCloudGone() => 'SoundCloud no longer plays this song',
   VkException(transient: true) =>
     'VK is not answering right now. Try again in a moment',
   VkException(:final message) => 'VK refused the request ($message)',
@@ -161,6 +167,7 @@ bool failedForConnection(Object error, {required bool cached}) =>
     !cached &&
     switch (error) {
       AudioServerException(:final status) => status == 0,
+      SoundCloudException(:final status) => status == 0,
       _ => mayBeNoConnection(error),
     };
 
@@ -230,6 +237,39 @@ class PlayerService {
   /// length it should have before mpv gets it (Stage K); without it nothing
   /// is checked.
   VersionBook? versions;
+
+  /// SoundCloud, for versions picked there (plan 24 B4); null where it is
+  /// not used: such a song then says it cannot play.
+  SoundCloudAudio? soundCloud;
+
+  /// SoundCloud songs whose save runs, by track id: [stopSaving] closes
+  /// them.
+  final _soundCloudSaves = <int, SoundCloudSong>{};
+
+  /// How a Download fetches [track] when its version is on SoundCloud: the
+  /// whole song read into the file (.m4a); null when VK's link is fetched.
+  ({AudioFetch fetch, String extension})? downloadFetchOf(Track track) {
+    final id = soundCloudIdOf(track);
+    if (id == null) return null;
+    final soundCloud = this.soundCloud;
+    if (soundCloud == null) {
+      throw StateError('this version is on SoundCloud, not used here');
+    }
+    return (
+      fetch: (target, onProgress) =>
+          soundCloud.download(id, target, onProgress: onProgress),
+      extension: AudioStorage.m4aExtension,
+    );
+  }
+
+  /// The SoundCloud song [track] plays: the id of the version picked for it
+  /// there; null when a VK file plays.
+  int? soundCloudIdOf(Track track) => switch (versions?.choiceFor(track)) {
+    VersionChoice(:final String fileKey) => UploadRef.parse(
+      fileKey,
+    ).soundCloudId,
+    _ => null,
+  };
   final bool muted;
 
   /// Extra mpv options (name to value), applied on top of [defaultMpvOptions].
@@ -529,6 +569,12 @@ class PlayerService {
         : null;
     double? fileSeconds;
     var downloadAgain = false;
+    // The version picked on SoundCloud, or a SoundCloud upload played from
+    // a song's versions (a row outside the library with its key).
+    final soundCloudId = switch (choice?.fileKey ?? track.sourceKey) {
+      final String key => UploadRef.parse(key).soundCloudId,
+      null => null,
+    };
     try {
       // Silence the previous song at once: otherwise it keeps playing under
       // the new title while the VK link loads, and forever if loading fails.
@@ -583,6 +629,73 @@ class PlayerService {
       if (hasFile) {
         cached = true;
         uri = localFile!;
+      } else if (soundCloudId != null) {
+        // The version picked on SoundCloud (plan 24 B4): its parts are read
+        // several at a time and handed to mpv as a local playlist, and the
+        // song is saved whole once they are all in.
+        final soundCloud = this.soundCloud;
+        if (soundCloud == null) {
+          throw StateError('this version is on SoundCloud, not used here');
+        }
+        final SoundCloudSong song;
+        try {
+          song = await soundCloud.open(soundCloudId);
+        } on SoundCloudGone {
+          throw const _ChosenFileGone();
+        }
+        resolveMs = clock.elapsedMilliseconds;
+        // Served at once: an unused song is closed with the oldest served.
+        uri = (await soundCloud.serve(song)).toString();
+        // The upload now plays another length: another recording.
+        if (choice != null &&
+            song.seconds > 0 &&
+            (song.seconds - choice.expectSeconds).abs() >
+                otherRecordingSeconds) {
+          song.close();
+          throw const _ChosenFileGone();
+        }
+        fileSeconds = song.seconds;
+        final storage = this.storage;
+        final cachePath =
+            storage != null && cacheWhileStreaming && track.inLibrary
+            ? storage.streamSavePath(
+                track,
+                extension: AudioStorage.m4aExtension,
+              )
+            : null;
+        if (cachePath != null) {
+          _soundCloudSaves[track.id] = song;
+          final stored = song
+              .saveTo(storage!.fileAt(cachePath))
+              .then<int?>(
+                (bytes) => bytes,
+                onError: (Object error) {
+                  // Named by step and status only (no link in them).
+                  _log?.writeln(
+                    '${_logClock.elapsedMilliseconds} saving song '
+                    '${track.id} from SoundCloud failed: $error',
+                  );
+                  return null;
+                },
+              )
+              .whenComplete(() {
+                if (identical(_soundCloudSaves[track.id], song)) {
+                  _soundCloudSaves.remove(track.id);
+                }
+              });
+          storage.noteSaving(track, stored);
+          unawaited(
+            stored.then((bytes) {
+              if (bytes == null) return;
+              storage.recordStored(
+                track,
+                cachePath,
+                bytes,
+                keep: {?_current?.id},
+              );
+            }),
+          );
+        }
       } else if (track.source == TrackSource.vk && accounts != null) {
         // Not cached, or the cached file is gone: stream it, through an
         // account that has the song.
@@ -867,6 +980,7 @@ class PlayerService {
   /// play whose save goes on) for [reason], so it does not store a file
   /// that is no longer wanted.
   void stopSaving(Track track, String reason) {
+    _soundCloudSaves.remove(track.id)?.close();
     final storage = this.storage;
     if (storage == null) return;
     _proxy.stopSavingTo(storage.fileAt(storage.relativePathFor(track)), reason);

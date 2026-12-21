@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../library/track.dart';
+import '../library/upload_ref.dart';
 import '../vk/vk_client.dart';
 
 /// The logged-in client of the account behind source [sourceId], or null
@@ -83,6 +84,8 @@ Future<RoutedStream?> resolveRouted(List<StreamRoute> routes) async {
   StackTrace? refusalTrace;
   var skipped = 0;
   for (final route in routes) {
+    // A version on another service (plan 24 B4) is never asked of VK.
+    if (!isVkUploadKey(route.sourceKey)) continue;
     try {
       final stream = await route.client.resolveStream(
         route.sourceKey,

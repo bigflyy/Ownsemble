@@ -206,14 +206,25 @@ HeadReading readHead(List<int> head, int totalBytes) {
   );
 }
 
-/// Measures the stored file [file]; null when it is missing, unreadable or
-/// holds no MP3 frames. Reads at most a few kilobytes.
+/// Whether [head] (a file's first 8 bytes or more) starts an MP4 file
+/// (a SoundCloud version, plan 24 B4): its first box is `ftyp`.
+bool isMp4Head(List<int> head) =>
+    head.length >= 8 &&
+    head[4] == 0x66 && // f
+    head[5] == 0x74 && // t
+    head[6] == 0x79 && // y
+    head[7] == 0x70; // p
+
+/// Measures the stored file [file]; null when it is missing, unreadable,
+/// MP4 ([isMp4Head]: its bytes could pass for MP3 frames) or holds no MP3
+/// frames. Reads at most a few kilobytes.
 FileFacts? measureFile(File file) {
   RandomAccessFile? open;
   try {
     open = file.openSync();
     final total = open.lengthSync();
     final head = open.readSync(10);
+    if (isMp4Head(head)) return null;
     final start = audioStartOf(head);
     if (start == null || start >= total) return null;
     open.setPositionSync(start);
