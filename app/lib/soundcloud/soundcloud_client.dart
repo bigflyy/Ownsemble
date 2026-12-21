@@ -100,14 +100,22 @@ class SoundCloudClient {
     required this._http,
     this.timeout = const Duration(seconds: 15),
     this._clientId,
+    this.onClientId,
     this.route,
   });
+
+  /// The setting the client id is kept under between runs (finding one
+  /// costs about 3.5 s).
+  static const clientIdSetting = 'soundcloud.client_id';
 
   final HttpClient _http;
 
   /// For tests: where a request for a SoundCloud address really goes.
   final Uri Function(Uri uri)? route;
   final Duration timeout;
+
+  /// Hears each client id found anew, to keep it for the next run.
+  final void Function(String id)? onClientId;
   String? _clientId;
   Future<String>? _finding;
 
@@ -134,7 +142,11 @@ class SoundCloudClient {
     for (final script in scripts.reversed) {
       final text = await _getText(Uri.parse(script), 'client id');
       final id = RegExp(r'client_id:"(\w{32})"').firstMatch(text)?.group(1);
-      if (id != null) return _clientId = id;
+      if (id != null) {
+        _clientId = id;
+        onClientId?.call(id);
+        return id;
+      }
     }
     throw const SoundCloudException('client id');
   }

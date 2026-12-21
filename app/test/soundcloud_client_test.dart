@@ -141,6 +141,30 @@ void main() {
     },
   );
 
+  test('a found client id is handed out to be kept between runs', () async {
+    final heard = <String>[];
+    final kept = SoundCloudClient(
+      http: http,
+      clientId: 'a' * 32,
+      onClientId: heard.add,
+      route: (uri) => Uri.parse('http://127.0.0.1:${server.port}${uri.path}')
+          .replace(queryParameters: {...uri.queryParameters, 'host': uri.host}),
+    );
+    await kept.search('x');
+    expect(homeAsks, 0, reason: 'the kept id is used as it is');
+    expect(heard, isEmpty);
+    goodIds = {'a' * 32};
+    final stale = SoundCloudClient(
+      http: http,
+      clientId: 'b' * 32,
+      onClientId: heard.add,
+      route: (uri) => Uri.parse('http://127.0.0.1:${server.port}${uri.path}')
+          .replace(queryParameters: {...uri.queryParameters, 'host': uri.host}),
+    );
+    await stale.search('x');
+    expect(heard, ['a' * 32], reason: 'a refused id is replaced and kept');
+  });
+
   test('a refused client id is found anew once', () async {
     final sc = client(id: 'b' * 32);
     final found = await sc.search('x');
